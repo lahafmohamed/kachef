@@ -9,7 +9,9 @@
 # Usage: scripts/db-pull.sh [--yes]
 set -euo pipefail
 
-VPS=root@169.58.210.77
+# Alias de ~/.ssh/config (adresse, utilisateur root et clé id_ed25519_225). Ne pas remettre
+# root@<adresse> : ssh prendrait la clé par défaut, que le serveur refuse.
+VPS=stations225
 REMOTE_DB=/var/lib/kachef/scout.db
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
