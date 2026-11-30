@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import { displayError } from '../lib/errors';
-import { useAuth } from '../auth';
+import { useAuth, usePerms } from '../auth';
 import { useFetch } from '../hooks';
 import { fmtDate } from '../utils';
 import { evalText, fmtScore, gradeOf, groupByAxis, scaleKey, SCALE, scoreTone } from '../lib/evaluations';
@@ -102,6 +102,8 @@ function Evaluation({ path, date, onChange }) {
   const toast = useToast();
   const confirm = useConfirm();
   const isAdmin = useAuth().user?.role === 'admin';
+  // Deleting a قائد's evaluation: the admin, or who was given evaluations.delete
+  const canDelete = usePerms().has('evaluations.delete');
   const { data, setData, loading, error, reload } = useFetch(`${path}/evaluation`);
   const [editing, setEditing] = useState(false);
 
@@ -221,7 +223,7 @@ function Evaluation({ path, date, onChange }) {
       <ResultsCard data={data} />
 
       {data.results?.by_leader?.length > 0 && (
-        <ByLeaderCard form={data.form} list={data.results.by_leader} onDelete={removeOne} />
+        <ByLeaderCard form={data.form} list={data.results.by_leader} onDelete={canDelete ? removeOne : null} />
       )}
     </>
   );
@@ -644,7 +646,7 @@ function ResultRow({ item, stat, total }) {
   );
 }
 
-/** Admin only: each قائد's own marks, named, with a way to delete one. */
+/** Each قائد's own marks, named (evaluations.details), with a way to delete one (evaluations.delete). */
 function ByLeaderCard({ form, list, onDelete }) {
   const { t } = useTranslation();
   return (
@@ -656,7 +658,7 @@ function ByLeaderCard({ form, list, onDelete }) {
       <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
         <ul className="divide-y divide-border border-t border-border">
           {list.map((e) => (
-            <ByLeaderRow key={e.id} e={e} form={form} onDelete={() => onDelete(e)} />
+            <ByLeaderRow key={e.id} e={e} form={form} onDelete={onDelete && (() => onDelete(e))} />
           ))}
         </ul>
       </CardContent>
@@ -692,14 +694,16 @@ function ByLeaderRow({ e, form, onDelete }) {
             className={cn('text-muted-foreground transition-[rotate] duration-200', open && 'rotate-180')}
           />
         </button>
-        <Button
-          variant="destructive-ghost"
-          size="icon"
-          onClick={onDelete}
-          aria-label={`${t('common.delete')} — ${e.leader_name}`}
-        >
-          <IconTrash />
-        </Button>
+        {onDelete && (
+          <Button
+            variant="destructive-ghost"
+            size="icon"
+            onClick={onDelete}
+            aria-label={`${t('common.delete')} — ${e.leader_name}`}
+          >
+            <IconTrash />
+          </Button>
+        )}
       </div>
       {open && (
         <ul className="space-y-1.5 px-4 pb-3 sm:px-5">

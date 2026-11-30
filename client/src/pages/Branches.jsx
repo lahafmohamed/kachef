@@ -398,9 +398,9 @@ function PlanRow({ row, index, days, canEdit, validated, removedHere, today, onT
 
 /**
  * حال اعتماد الخطة: مسودّة، أو معتمدة مع نسبة الالتزام بها و ما تغيّر منذ اعتمادها.
- * الاعتماد و سحبه للمسؤول وحده، كما في الخادم.
+ * الاعتماد و سحبه للمسؤول و لمن مُنح branches.validate، كما في الخادم.
  */
-function ValidationBar({ plan, isAdmin, busy, onValidate, onUnvalidate }) {
+function ValidationBar({ plan, canValidate, busy, onValidate, onUnvalidate }) {
   const { t } = useTranslation();
   const v = plan.validation;
   const sum = plan.summary;
@@ -441,7 +441,7 @@ function ValidationBar({ plan, isAdmin, busy, onValidate, onUnvalidate }) {
           <p className="text-xs leading-relaxed text-muted-foreground">{t('branch.planValidateHint')}</p>
         )}
       </div>
-      {isAdmin && (
+      {canValidate && (
         <div className="flex flex-wrap items-center gap-2">
           {v && (
             <Button size="sm" variant="ghost" onClick={onUnvalidate} disabled={busy}>
@@ -586,8 +586,8 @@ function LinkSessionDialog({ branchId, year, item, onClose, onDone }) {
 function AnnualPlan({ branchId, onChange, onDirtyChange }) {
   const { t } = useTranslation();
   const { can } = usePerms();
-  const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  // Validating the plan, and taking it back: the admin, or who was given branches.validate
+  const canValidate = can('branches.validate');
   const confirm = useConfirm();
   const [validating, setValidating] = useState(false);
   const toast = useToast();
@@ -792,7 +792,7 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
 
           <ValidationBar
             plan={plan}
-            isAdmin={isAdmin}
+            canValidate={canValidate}
             busy={validating}
             onValidate={validate}
             onUnvalidate={unvalidate}

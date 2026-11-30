@@ -15,6 +15,7 @@ export const PERM_GROUPS = [
       'members.edit',
       'members.matalib',
       'members.delete',
+      'members.purge',
       'members.dues.read',
       'members.dues.record',
       'members.dues.exempt',
@@ -47,12 +48,21 @@ export const PERM_GROUPS = [
     ],
   },
   { id: 'meetings', keys: ['meetings.read', 'meetings.manage', 'meetings.followup', 'meetings.delete'] },
-  { id: 'evaluations', keys: ['evaluations.read', 'evaluations.details'] },
-  { id: 'branches', keys: ['branches.read', 'branches.plan', 'branches.groups'] },
+  { id: 'evaluations', keys: ['evaluations.read', 'evaluations.details', 'evaluations.delete'] },
+  { id: 'branches', keys: ['branches.read', 'branches.plan', 'branches.groups', 'branches.validate'] },
   { id: 'promotions', keys: ['promotions.read', 'promotions.apply'] },
   {
     id: 'leaders',
-    keys: ['leaders.read', 'leaders.contact', 'leaders.progress.self', 'leaders.progress.manage', 'leaders.attendance'],
+    keys: [
+      'leaders.read',
+      'leaders.contact',
+      'leaders.progress.self',
+      'leaders.progress.manage',
+      'leaders.attendance',
+      'leaders.manage',
+      'leaders.delete',
+      'leaders.purge',
+    ],
   },
   { id: 'dues', keys: ['leaders.dues', 'leaders.dues.record'] },
   { id: 'treasury', keys: ['treasury.read', 'treasury.entries', 'treasury.transfers', 'treasury.counts'] },
@@ -66,6 +76,7 @@ export const PERM_DEPENDENCIES = {
   'members.create': ['members.read'],
   'members.edit': ['members.read'],
   'members.delete': ['members.read'],
+  'members.purge': ['members.delete'],
   'members.contact': ['members.read'],
   'members.followup': ['members.read'],
   'members.health': ['members.read'],
@@ -92,13 +103,18 @@ export const PERM_DEPENDENCIES = {
   'meetings.followup': ['meetings.read'],
   'meetings.delete': ['meetings.read'],
   'evaluations.details': ['evaluations.read'],
+  'evaluations.delete': ['evaluations.details'],
   'branches.plan': ['branches.read'],
   'branches.groups': ['branches.read'],
+  'branches.validate': ['branches.read'],
   'promotions.apply': ['promotions.read', 'members.read'],
   'leaders.contact': ['leaders.read'],
   'leaders.progress.self': ['leaders.read'],
   'leaders.progress.manage': ['leaders.read'],
   'leaders.attendance': ['leaders.read'],
+  'leaders.manage': ['leaders.contact'],
+  'leaders.delete': ['leaders.read'],
+  'leaders.purge': ['leaders.delete'],
   'leaders.dues': ['leaders.read'],
   'leaders.dues.record': ['leaders.dues'],
   'treasury.entries': ['treasury.read'],
@@ -140,9 +156,11 @@ export const PERM_PRESETS = {
 export const PERM_PRESET_KEYS = Object.keys(PERM_PRESETS);
 
 // What a new account starts with: everything but the money handed out by hand (the
-// caisses, the dues), what deletes or names, and the présence of every أمانة (its
-// أمين takes his own team's without it) — those are ticked one by one
-const NOT_BY_DEFAULT = /^(treasury\.|leaders\.dues|leaders\.attendance)|\.delete$|^evaluations\.details$/;
+// caisses, the dues), what deletes or names, the présence of every أمانة (its أمين
+// takes his own team's without it), and what was the admin's alone (the قادة files,
+// validating a plan) — those are ticked one by one
+const NOT_BY_DEFAULT =
+  /^(treasury\.|leaders\.dues|leaders\.attendance|leaders\.manage$|branches\.validate$)|\.delete$|\.purge$|^evaluations\.details$/;
 export const DEFAULT_PERMS = ALL_PERM_KEYS.filter((k) => !NOT_BY_DEFAULT.test(k));
 
 export const permLabelKey = (key) => `admin.perm.${key.replace(/\./g, '_')}`;

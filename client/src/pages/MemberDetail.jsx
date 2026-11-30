@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
-import { useAuth, usePerms } from '../auth';
+import { usePerms } from '../auth';
 import { useBack, useFetch } from '../hooks';
 import { toDate } from '../lib/date';
 import { catalogMap, majalStats } from '../lib/matalib';
@@ -204,8 +204,8 @@ export default function MemberDetail() {
   // L'archivage se fait ici seulement, fiche ouverte : depuis une liste de 200
   // lignes, un clic de travers suffisait à sortir quelqu'un des activités.
   const canArchive = has('members.delete');
-  // La suppression définitive : l'admin seul, actif ou archivé
-  const canPurge = useAuth().user?.role === 'admin';
+  // La suppression définitive, actif ou archivé : l'admin, ou qui a reçu members.purge
+  const canPurge = has('members.purge');
   // المخيمات و الدورات: لمن يرى المخيمات
   const canEvents = has('events.read');
   // الاشتراك الشهري: لمن مُنح رؤيته
@@ -417,7 +417,7 @@ export default function MemberDetail() {
               <span className="sr-only sm:not-sr-only">{t('member.archive')}</span>
             </Button>
           )}
-          {/* Actif : l'admin efface sans archiver d'abord — une icône discrète, le code à taper fait le reste */}
+          {/* Actif : on efface sans archiver d'abord — une icône discrète, le code à taper fait le reste */}
           {canPurge && active && member.code && (
             <Button
               variant="ghost"

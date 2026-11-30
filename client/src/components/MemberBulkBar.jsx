@@ -60,7 +60,7 @@ export async function copyText(text) {
  * الترفيعات. Each action shows only for who may do it:
  * - `groups` (the one filtered فرقة's طلائع) + `branchId`: «Affecter à une طليعة», or none
  * - `canArchive`: archive, after a confirm
- * - `canPurge` (admin): deleting for good, active or archived — after typing how many.
+ * - `canPurge` (members.purge): deleting for good, active or archived — after typing how many.
  *   When every one picked is already archived, it takes archiving's place; next to
  *   archiving it shrinks to a quiet icon on a phone, so a thumb does not land on it
  * - `canCopy`: the parents' numbers, one per line, to paste in a WhatsApp group

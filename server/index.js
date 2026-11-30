@@ -49,8 +49,9 @@ function verifyPassword(password, stored) {
 
 // Granular permission catalog, grouped by page, as fine as the actions themselves: each
 // key opens one thing. Dashboard is always allowed; accounts and their rights, the فرق
-// themselves, the قادة files and accounts, التشكيلة and the settings stay admin-only.
-// The twin catalog, with its wording, is PERM_GROUPS in client/src/pages/Admin.jsx.
+// themselves, the قادة accounts, التشكيلة (it moves the accounts' فرق, followTachkila)
+// and the settings stay admin-only.
+// The twin catalog, with its wording, is PERM_GROUPS in client/src/lib/perms.js.
 const PERM_GROUPS = {
   members: [
     'members.read',
@@ -65,7 +66,10 @@ const PERM_GROUPS = {
     'members.edit',
     // زيادة أو إلغاء مطلب لأي عنصر بشكل يدوي
     'members.matalib',
+    // أرشفة عنصر (يُستعاد بعدها)
     'members.delete',
+    // حذفه نهائيًا، بلا رجعة: كان للأدمن وحده
+    'members.purge',
     // الاشتراك الشهري للعناصر (member_dues): رؤيته، ثم قبضه
     'members.dues.read',
     'members.dues.record',
@@ -107,16 +111,29 @@ const PERM_GROUPS = {
     'meetings.delete',
   ],
   // نتائج تقييم الأنشطة و المخيمات. التقييم نفسه لمن قاد النشاط أو أخذ في المخيم دورًا.
-  evaluations: ['evaluations.read', 'evaluations.details'],
+  // evaluations.delete: حذف تقييم قائد بعينه — يُرى في القائمة المسمّاة (details) وحدها
+  evaluations: ['evaluations.read', 'evaluations.details', 'evaluations.delete'],
   // Reading الفرق, plus writing الخطة السنوية of a فرقة and its مجموعات.
   // branches.groups also moves عناصر between مجموعات: تقسيم الفرقة عمل قائدها،
   // و هو تنظيم داخلي لا يمسّ ملف العنصر، فلا يُشترط له members.edit.
-  branches: ['branches.read', 'branches.plan', 'branches.groups'],
+  // branches.validate: اعتماد الخطة السنوية لفرقة و سحب اعتمادها
+  branches: ['branches.read', 'branches.plan', 'branches.groups', 'branches.validate'],
   promotions: ['promotions.read', 'promotions.apply'],
   // Reading التشكيلة, plus filling in بطاقة تقدم القائد. Creating, assigning and
   // deleting توصيفات stays admin-only.
   // leaders.attendance: حضور فريق أيّ أمانة — أمين الأمانة يسجّل حضور فريقه بلا هذه الصلاحية
-  leaders: ['leaders.read', 'leaders.contact', 'leaders.progress.self', 'leaders.progress.manage', 'leaders.attendance'],
+  // leaders.manage / delete / purge: ملف القائد نفسه — إضافته و تعديله، أرشفته، حذفه
+  // نهائيًا. حسابه يبقى للأدمن، و لا يُمسّ قائد حسابه حساب أدمن.
+  leaders: [
+    'leaders.read',
+    'leaders.contact',
+    'leaders.progress.self',
+    'leaders.progress.manage',
+    'leaders.attendance',
+    'leaders.manage',
+    'leaders.delete',
+    'leaders.purge',
+  ],
   // اشتراك القادة: يُمنح يدويًا لأشخاص بعينهم. مجموعة مستقلة كي لا يرثه من كانت
   // له صفحة القادة كاملة في صيغة الصلاحيات القديمة.
   dues: ['leaders.dues', 'leaders.dues.record'],
@@ -133,6 +150,7 @@ const PERM_DEPENDENCIES = {
   'members.create': ['members.read'],
   'members.edit': ['members.read'],
   'members.delete': ['members.read'],
+  'members.purge': ['members.delete'],
   'members.contact': ['members.read'],
   'members.followup': ['members.read'],
   'members.health': ['members.read'],
@@ -159,13 +177,20 @@ const PERM_DEPENDENCIES = {
   'meetings.followup': ['meetings.read'],
   'meetings.delete': ['meetings.read'],
   'evaluations.details': ['evaluations.read'],
+  'evaluations.delete': ['evaluations.details'],
   'branches.plan': ['branches.read'],
   'branches.groups': ['branches.read'],
+  'branches.validate': ['branches.read'],
   'promotions.apply': ['promotions.read', 'members.read'],
   'leaders.contact': ['leaders.read'],
   'leaders.progress.self': ['leaders.read'],
   'leaders.progress.manage': ['leaders.read'],
   'leaders.attendance': ['leaders.read'],
+  // The form sends the whole file back: without the phone and addresses in hand, saving
+  // would blank them (stripLeaderContact)
+  'leaders.manage': ['leaders.contact'],
+  'leaders.delete': ['leaders.read'],
+  'leaders.purge': ['leaders.delete'],
   'leaders.dues': ['leaders.read'],
   'leaders.dues.record': ['leaders.dues'],
   'treasury.entries': ['treasury.read'],
@@ -2487,9 +2512,10 @@ app.put('/api/branches/:id/plan/month', requirePerm('branches.plan'), (req, res)
 
 // اعتماد خطة فرقة لسنة: تُحفظ نسخة ثابتة منها، و تُقارن بها كل تعديلاتها اللاحقة.
 // إعادة الاعتماد تستبدل النسخة: التعديلات حتى الآن تصير هي الخطة المعتمدة.
-app.post('/api/branches/:id/plan/validate', requireAdmin, (req, res) => {
+app.post('/api/branches/:id/plan/validate', requirePerm('branches.validate'), (req, res) => {
   const branch = db.prepare('SELECT id FROM branches WHERE id = ?').get(req.params.id);
   if (!branch) return res.status(404).json({ error: 'branch not found' });
+  if (!branchOk(req, branch.id)) return res.status(403).json({ error: 'forbidden' });
   const year = normYear(req.body?.year);
   if (!scoutYearRange(year)) return res.status(400).json({ error: 'invalid year' });
   const items = db
@@ -2512,9 +2538,10 @@ app.post('/api/branches/:id/plan/validate', requireAdmin, (req, res) => {
 });
 
 // سحب الاعتماد: الخطة تعود مسودّة، و تُنسى النسخة المعتمدة
-app.delete('/api/branches/:id/plan/validate', requireAdmin, (req, res) => {
+app.delete('/api/branches/:id/plan/validate', requirePerm('branches.validate'), (req, res) => {
   const branch = db.prepare('SELECT id FROM branches WHERE id = ?').get(req.params.id);
   if (!branch) return res.status(404).json({ error: 'branch not found' });
+  if (!branchOk(req, branch.id)) return res.status(403).json({ error: 'forbidden' });
   const year = normYear(req.query.year);
   if (!scoutYearRange(year)) return res.status(400).json({ error: 'invalid year' });
   db.transaction(() => {
@@ -3114,7 +3141,8 @@ function lookupList(kind) {
 }
 
 // Anyone who may open a member file needs the lists — they fill the pickers and the filters.
-app.get('/api/lookups', requirePerm('members.read'), (req, res) => {
+// The قادة form picks its quartiers from the same lists
+app.get('/api/lookups', requireAnyPerm('members.read', 'leaders.manage'), (req, res) => {
   res.json(Object.fromEntries(LOOKUP_KINDS.map((k) => [k, lookupList(k)])));
 });
 
@@ -3127,7 +3155,7 @@ function validateLookup(body) {
 // Adding to a list is part of registering: a quartier missing from the picker must be
 // creatable on the spot, not through a trip to الإعدادات. Renaming and deleting stay
 // admin-only — those rewrite or retire what everybody else already recorded.
-app.post('/api/lookups', requireAnyPerm('members.create', 'members.edit'), (req, res) => {
+app.post('/api/lookups', requireAnyPerm('members.create', 'members.edit', 'leaders.manage'), (req, res) => {
   const err = validateLookup(req.body);
   if (err) return res.status(400).json({ error: err });
   const label = String(req.body.label).trim();
@@ -3739,7 +3767,19 @@ function purgeLeader(req, l) {
   auditEvent(req, 'purge', 'leader', l.id, { code: l.code, name: leaderFullName(l) }, null);
 }
 
-app.post('/api/members/purge', requireAdmin, (req, res) => {
+// Archiving or purging a قائد deactivates his account. Given to an account that is not
+// the admin (leaders.delete / leaders.purge), it stops at his قسم, at a قائد whose account
+// is an admin's, and at his own file — he would lock himself out. null = go ahead.
+function leaderRemovalRefused(req, leader) {
+  if (req.user.role === 'admin') return null;
+  if (!leaderOk(req, leader)) return { status: 403, error: 'forbidden' };
+  const accounts = db.prepare('SELECT id, role FROM users WHERE leader_id = ?').all(leader.id);
+  if (accounts.some((u) => u.role === 'admin')) return { status: 403, error: 'leader_has_admin_account' };
+  if (accounts.some((u) => u.id === req.user.id)) return { status: 400, error: 'leader_is_self' };
+  return null;
+}
+
+app.post('/api/members/purge', requirePerm('members.purge'), (req, res) => {
   const rawIds = req.body?.member_ids;
   if (!Array.isArray(rawIds) || rawIds.length === 0)
     return res.status(400).json({ error: 'member_ids required' });
@@ -3754,9 +3794,11 @@ app.post('/api/members/purge', requireAdmin, (req, res) => {
   res.json({ deleted: rows.length });
 });
 
-app.delete('/api/leaders/:id/purge', requireAdmin, (req, res) => {
+app.delete('/api/leaders/:id/purge', requirePerm('leaders.purge'), (req, res) => {
   const existing = db.prepare('SELECT * FROM leaders WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'leader not found' });
+  const refused = leaderRemovalRefused(req, existing);
+  if (refused) return res.status(refused.status).json({ error: refused.error });
   if (existing.status === 'active') return res.status(409).json({ error: 'purge_active' });
   db.transaction(() => purgeLeader(req, existing))();
   res.status(204).end();
@@ -4832,7 +4874,7 @@ function createLeader(req, b, section) {
   return { created };
 }
 
-app.post('/api/leaders', requireAdmin, (req, res) => {
+app.post('/api/leaders', requirePerm('leaders.manage'), (req, res) => {
   const b = req.body;
   if (b.section !== undefined && !parseSection(b.section))
     return res.status(400).json({ error: 'invalid section' });
@@ -4840,7 +4882,11 @@ app.post('/api/leaders', requireAdmin, (req, res) => {
   // قادة: a قائد added from the FR view is a قائد of الفتيان), or قسم الفتيان as before
   const viewed = activeSection(req);
   const fallback = viewed && (sectionDef(viewed).leadersFrom || viewed);
-  const { created, status, error } = createLeader(req, b, parseSection(b.section) || fallback || 'M');
+  const section = parseSection(b.section) || fallback || 'M';
+  // Given leaders.manage, an account adds قادة to its own قسم only
+  if (req.user.role !== 'admin' && !leaderOk(req, { section }))
+    return res.status(403).json({ error: 'leader_outside_section' });
+  const { created, status, error } = createLeader(req, b, section);
   if (!created) return res.status(status).json({ error });
   res.status(201).json(publicLeader(created));
 });
@@ -5604,7 +5650,7 @@ app.delete('/api/due-rates/:id', requireAdmin, (req, res) => {
   res.json(dueRatesPayload());
 });
 
-app.put('/api/leaders/:id', requireAdmin, (req, res) => {
+app.put('/api/leaders/:id', requirePerm('leaders.manage'), (req, res) => {
   const existing = db.prepare('SELECT * FROM leaders WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'leader not found' });
   const err = validateLeader(req.body);
@@ -5612,6 +5658,18 @@ app.put('/api/leaders/:id', requireAdmin, (req, res) => {
   const b = req.body;
   const section = b.section === undefined ? existing.section : parseSection(b.section);
   if (!section) return res.status(400).json({ error: 'invalid section' });
+  if (req.user.role !== 'admin') {
+    if (!leaderOk(req, existing)) return res.status(403).json({ error: 'leader_outside_section' });
+    // Moving a قائد to the other قسم moves his account and its فرق with him: an account
+    // matter, the admin's like التشكيلة
+    if (section !== existing.section) return res.status(403).json({ error: 'leader_section_admin' });
+    // Archiving through the form is archiving all the same (leaders.delete, and its limits)
+    if (existing.status === 'active' && (b.status || 'active') !== 'active') {
+      if (!hasPerm(req, 'leaders.delete')) return res.status(403).json({ error: 'forbidden' });
+      const refused = leaderRemovalRefused(req, existing);
+      if (refused) return res.status(refused.status).json({ error: refused.error });
+    }
+  }
   db.transaction(() => {
     db.prepare(
       `UPDATE leaders SET ${LEADER_COLUMNS.map((c) => `${c} = ?`).join(', ')}, section = ? WHERE id = ?`
@@ -5640,9 +5698,11 @@ app.put('/api/leaders/:id', requireAdmin, (req, res) => {
   res.json(publicLeader(updated));
 });
 
-app.delete('/api/leaders/:id', requireAdmin, (req, res) => {
+app.delete('/api/leaders/:id', requirePerm('leaders.delete'), (req, res) => {
   const existing = db.prepare('SELECT * FROM leaders WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'leader not found' });
+  const refused = leaderRemovalRefused(req, existing);
+  if (refused) return res.status(refused.status).json({ error: refused.error });
   const actor = req.user.display_name || req.user.username;
   db.transaction(() => {
     db.prepare(
@@ -8209,7 +8269,7 @@ app.delete('/api/sessions/:id/evaluation', requirePerm('sessions.read'), (req, r
   res.json(evalPayload(req, s));
 });
 
-app.delete('/api/sessions/:id/evaluations/:eid', requireAdmin, (req, res) => {
+app.delete('/api/sessions/:id/evaluations/:eid', requirePerm('evaluations.delete'), (req, res) => {
   const s = evalSessionOf(req, res);
   if (!s) return;
   if (!deleteEvaluation(req, s, SESSION_EVAL, intOr(req.params.eid)))
@@ -8467,7 +8527,7 @@ app.delete('/api/events/:id/evaluation', requirePerm('events.read'), (req, res) 
   res.json(evalPayload(req, ev, EVENT_EVAL));
 });
 
-app.delete('/api/events/:id/evaluations/:eid', requireAdmin, (req, res) => {
+app.delete('/api/events/:id/evaluations/:eid', requirePerm('evaluations.delete'), (req, res) => {
   const ev = loadEvent(req, res);
   if (!ev) return;
   if (!deleteEvaluation(req, ev, EVENT_EVAL, intOr(req.params.eid)))
@@ -12638,6 +12698,29 @@ if (fs.existsSync(clientDist)) {
 }
 
 seedAbsenceReminders();
+
+// Une fois (user_version 10, après le 9 juste au-dessus) : les droits qui étaient à l'admin
+// seul — suppression définitive d'un عنصر ou d'un قائد, fiche des قادة, validation du plan,
+// suppression d'une évaluation. Un compte « tous les droits » (perms NULL) les recevrait
+// d'office : sa liste est écrite telle qu'elle était la veille, et l'admin les coche à la main.
+const ADMIN_ONLY_BEFORE_2026_11 = [
+  'members.purge',
+  'leaders.manage',
+  'leaders.delete',
+  'leaders.purge',
+  'branches.validate',
+  'evaluations.delete',
+];
+function pinFullAccountsBefore202611() {
+  if (db.pragma('user_version', { simple: true }) >= 10) return;
+  const kept = JSON.stringify(ALL_PERMS.filter((k) => !ADMIN_ONLY_BEFORE_2026_11.includes(k)));
+  db.transaction(() => {
+    // JSON null too: every right, as SQL NULL (publicUser)
+    db.prepare("UPDATE users SET perms = ? WHERE role != 'admin' AND (perms IS NULL OR perms = 'null')").run(kept);
+    db.pragma('user_version = 10');
+  })();
+}
+pinFullAccountsBefore202611();
 
 const PORT = process.env.PORT || 3001;
 // Corps trop lourd (JSON ou fichier de séance) : une erreur JSON que l'écran sait lire,

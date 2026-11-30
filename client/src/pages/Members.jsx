@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useNavigationType } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useAuth, usePerms } from '../auth';
+import { usePerms } from '../auth';
 import { useDebounced, useFetch, useLocalStorage, useUrlField, useUrlFilters } from '../hooks';
 import { avatarName, birthdayWhen, branchName, fmtAmount, fmtDate, fmtPhone, memberName } from '../utils';
 import { personMatches } from '../lib/nameSearch';
@@ -353,7 +353,7 @@ export default function Members() {
   const canSeeLeaders = has('leaders.read');
   // Bulk actions (bug 31): the «Sélectionner» toggle is for who may change عناصر
   const canArchive = has('members.delete');
-  const canPurge = useAuth().user?.role === 'admin';
+  const canPurge = has('members.purge');
   const canSelect = canModify || canArchive;
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState(() => new Set());

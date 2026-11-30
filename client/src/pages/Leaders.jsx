@@ -106,6 +106,8 @@ const TRAINING_COURSES = ['qaid', 'chara', 'mudarrib', 'qaid_tadrib', 'moed_haqi
 function LeaderForm({ initial, lookups, onCreateLookup, onSaved, onCancel }) {
   const { t } = useTranslation();
   const { section: onScreen } = useSection();
+  const canArchive = usePerms().has('leaders.delete');
+  const isAdmin = useAuth().user?.role === 'admin';
   // A new قائد joins the قسم on screen; the admin can still place them in the other
   const [form, setForm] = useState(() => ({ ...initial, section: initial.section || onScreen || 'M' }));
   const [saving, setSaving] = useState(false);
@@ -186,11 +188,15 @@ function LeaderForm({ initial, lookups, onCreateLookup, onSaved, onCancel }) {
         </div>
       </div>
 
-      <SectionField
-        value={form.section}
-        onChange={(v) => setForm((f) => ({ ...f, section: v }))}
-        hint={t(initial.id && initial.section !== form.section ? 'section.leaderMoveHint' : 'section.leaderHint')}
-      />
+      {/* Moving a قائد already in the file to the other قسم moves his account too: the
+          admin's. Who adds one (leaders.manage) still picks his قسم; the server keeps it in his own. */}
+      {(isAdmin || !initial.id) && (
+        <SectionField
+          value={form.section}
+          onChange={(v) => setForm((f) => ({ ...f, section: v }))}
+          hint={t(initial.id && initial.section !== form.section ? 'section.leaderMoveHint' : 'section.leaderHint')}
+        />
+      )}
 
       {/* نفس القوائم المنسَّقة التي يُسجَّل بها العناصر: حيّ واحد يُكتب بطريقتين
           يفرّق أهله على فلترين */}
@@ -321,13 +327,17 @@ function LeaderForm({ initial, lookups, onCreateLookup, onSaved, onCancel }) {
         label={t('member.photo')}
         onChange={(photo) => setForm((f) => ({ ...f, photo }))}
       />
-      <div className="space-y-1.5">
-        <Label htmlFor="l_status">{t('member.status')}</Label>
-        <Select id="l_status" value={form.status} onChange={set('status')}>
-          <option value="active">{t('member.active')}</option>
-          <option value="inactive">{t('member.inactive')}</option>
-        </Select>
-      </div>
+      {/* Setting an active قائد inactive is archiving him: for who may (leaders.delete).
+          Bringing an archived one back is part of editing his file. */}
+      {(canArchive || initial.status === 'inactive') && (
+        <div className="space-y-1.5">
+          <Label htmlFor="l_status">{t('member.status')}</Label>
+          <Select id="l_status" value={form.status} onChange={set('status')}>
+            <option value="active">{t('member.active')}</option>
+            <option value="inactive">{t('member.inactive')}</option>
+          </Select>
+        </div>
+      )}
       {error && (
         <p role="alert" className="text-sm font-medium text-destructive">
           {error}
@@ -1266,9 +1276,22 @@ const Dash = () => <span className="text-muted-foreground">—</span>;
  */
 function LeaderRow({ l, page, onOpen }) {
   const { t, isAdmin, bothSections, revokeAccount, setAccountFor, setEditingLeader, removeLeader, purgeLeader } = page;
+  const { canManageLeaders, canArchiveLeaders, canPurgeLeaders, leaderMenu } = page;
   const name = memberName(l);
   const href = `/leaders/${l.id}`;
   const inactive = l.status !== 'active';
+  // Each action for who holds its right; the account, the admin's alone
+  const actions = [
+    canManageLeaders && { label: t('common.edit'), icon: <IconPencil />, onSelect: () => setEditingLeader(l) },
+    isAdmin &&
+      (l.account_user_id
+        ? { label: t('leader.accountRevoke'), icon: <IconKey />, onSelect: () => revokeAccount(l) }
+        : { label: t('leader.accountCreate'), icon: <IconKey />, onSelect: () => setAccountFor(l) }),
+    // Archivé : il ne reste qu'à l'effacer pour de bon
+    inactive
+      ? canPurgeLeaders && { label: t('member.purge'), icon: <IconTrash />, danger: true, onSelect: () => purgeLeader(l) }
+      : canArchiveLeaders && { label: t('common.delete'), icon: <IconTrash />, danger: true, onSelect: () => removeLeader(l) },
+  ].filter(Boolean);
   const age = ageOf(l.birth_date);
   const top = topCourse(l.training_level);
   const phone = phoneNumbers(l.phone)[0];
@@ -1425,7 +1448,7 @@ function LeaderRow({ l, page, onOpen }) {
       </td>
 
       {/* Tap to call — gone once the card is wide enough to show the number itself */}
-      <td className={cn('@5xl:hidden', isAdmin ? 'pe-0' : 'pe-2')}>
+      <td className={cn('@5xl:hidden', leaderMenu ? 'pe-0' : 'pe-2')}>
         {phone && (
           <a
             href={telHref(phone)}
@@ -1438,21 +1461,9 @@ function LeaderRow({ l, page, onOpen }) {
         )}
       </td>
 
-      {isAdmin && (
+      {leaderMenu && (
         <td className="pe-2">
-          <RowMenu
-            label={`${t('common.actions')} — ${name}`}
-            items={[
-              { label: t('common.edit'), icon: <IconPencil />, onSelect: () => setEditingLeader(l) },
-              l.account_user_id
-                ? { label: t('leader.accountRevoke'), icon: <IconKey />, onSelect: () => revokeAccount(l) }
-                : { label: t('leader.accountCreate'), icon: <IconKey />, onSelect: () => setAccountFor(l) },
-              // Archivé : il ne reste qu'à l'effacer pour de bon
-              inactive
-                ? { label: t('member.purge'), icon: <IconTrash />, danger: true, onSelect: () => purgeLeader(l) }
-                : { label: t('common.delete'), icon: <IconTrash />, danger: true, onSelect: () => removeLeader(l) },
-            ]}
-          />
+          {actions.length > 0 && <RowMenu label={`${t('common.actions')} — ${name}`} items={actions} />}
         </td>
       )}
     </tr>
@@ -1549,6 +1560,12 @@ export default function Leaders() {
   const canDues = usePerms().has('leaders.dues');
   // حضور فريق أيّ أمانة — الأمين يسجّل حضور فريقه بلا هذه الصلاحية
   const canAnyAmanaRoll = usePerms().has('leaders.attendance');
+  // The قائد's file itself: adding and editing it, archiving it, deleting it for good.
+  // His account stays the admin's (isAdmin).
+  const canManageLeaders = usePerms().has('leaders.manage');
+  const canArchiveLeaders = usePerms().has('leaders.delete');
+  const canPurgeLeaders = usePerms().has('leaders.purge');
+  const leaderMenu = canManageLeaders || canArchiveLeaders || canPurgeLeaders;
   // The أمانة whose présence dialog is open, with the مسؤولية of each قائد of its team.
   // Kept while the dialog closes, so it leaves with its content.
   const [presence, setPresence] = useState(null);
@@ -1588,8 +1605,8 @@ export default function Leaders() {
   // null = both أقسام on screen (an admin who has not narrowed the app to one)
   const { section: onScreen } = useSection();
   const bothSections = !onScreen;
-  // Les listes de quartiers / regions ne servent qu'au formulaire, reserve aux admins
-  const lookupsRes = useFetch('/lookups', { skip: !isAdmin });
+  // Les listes de quartiers / regions ne servent qu'au formulaire (leaders.manage)
+  const lookupsRes = useFetch('/lookups', { skip: !canManageLeaders });
   const tachkilaRes = useFetch(year ? `/tachkila?year=${encodeURIComponent(year)}` : '/tachkila');
 
   const leaders = leadersRes.data || [];
@@ -1643,7 +1660,12 @@ export default function Leaders() {
       ? t('leader.lockedError')
       : err.message === 'leader_outside_section'
         ? t('section.leaderOutside')
-        : displayError(err);
+        : // Archiving or deleting a قائد given to an account: not an admin's, not one's own
+          err.message === 'leader_has_admin_account'
+          ? t('leader.removeAdminRefused')
+          : err.message === 'leader_is_self'
+            ? t('leader.removeSelfRefused')
+            : displayError(err);
 
   function reloadAll() {
     leadersRes.reload({ quiet: true });
@@ -1793,6 +1815,10 @@ export default function Leaders() {
     locked,
     canEdit,
     isAdmin,
+    canManageLeaders,
+    canArchiveLeaders,
+    canPurgeLeaders,
+    leaderMenu,
     bothSections,
     leaders,
     quickAssign,
@@ -1851,7 +1877,7 @@ export default function Leaders() {
             {t('memberForms.title')}
           </Button>
         )}
-        {isAdmin && (
+        {canManageLeaders && (
           <Button variant="brand" onClick={() => setEditingLeader(EMPTY_LEADER)}>
             <IconPlus />
             {t('leader.addLeader')}
@@ -2126,7 +2152,7 @@ export default function Leaders() {
                     title={t('leader.noLeaders')}
                     action={
                       // Outline: the header's «قائد جديد» stays the one filled action on screen
-                      isAdmin ? (
+                      canManageLeaders ? (
                         <Button variant="outline" onClick={() => setEditingLeader(EMPTY_LEADER)}>
                           <IconPlus />
                           {t('leader.addLeader')}
@@ -2151,7 +2177,7 @@ export default function Leaders() {
                       <Th className="@5xl:hidden">
                         <span className="sr-only">{t('member.call')}</span>
                       </Th>
-                      {isAdmin && (
+                      {leaderMenu && (
                         <Th className="pe-3">
                           <span className="sr-only">{t('common.actions')}</span>
                         </Th>
