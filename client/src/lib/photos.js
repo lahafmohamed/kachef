@@ -61,7 +61,9 @@ export function usePhoto(photo, { eager = false } = {}) {
   const [result, setResult] = useState(null); // { photo, src } — src null: it failed
   const address = isAddress(photo);
   const known = address ? loaded.get(photo) : photo || null;
-  const done = result?.photo === photo;
+  // `result &&`: someone whose photo is not even in the answer (undefined) would otherwise
+  // match a result that does not exist yet
+  const done = !!result && result.photo === photo;
 
   useEffect(() => {
     if (!address || loaded.has(photo)) return undefined;

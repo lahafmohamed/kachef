@@ -223,6 +223,12 @@ class ErrorBoundary extends Component {
     console.error(error, info);
   }
 
+  // Opening another page leaves the crash behind: without this, one broken page kept its
+  // error screen over every other one until the app was reloaded
+  componentDidUpdate(previous) {
+    if (this.state.error && previous.page !== this.props.page) this.setState({ error: null });
+  }
+
   render() {
     if (!this.state.error) return this.props.children;
     const screen = (
@@ -305,7 +311,7 @@ function Shell() {
   return (
     <Layout>
       <ScrollManager />
-      <ErrorBoundary key={view || 'all'} title={t('error.crashTitle')} body={t('error.crashBody')} retryLabel={t('error.reload')}>
+      <ErrorBoundary key={view || 'all'} page={location.pathname} title={t('error.crashTitle')} body={t('error.crashBody')} retryLabel={t('error.reload')}>
         {/* A page's first visit: the shell stays put and the page area shows the
             skeleton until its chunk is in. Later visits switch straight over. */}
         <Suspense fallback={<SkeletonPage />}>
