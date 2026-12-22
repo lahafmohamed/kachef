@@ -1162,7 +1162,7 @@ function SessionRow({ s }) {
           <span className="line-clamp-2 font-medium leading-snug sm:line-clamp-1">{s.title}</span>
           <span className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
             {kind && <Badge variant={kind[0]}>{t(kind[1])}</Badge>}
-            {s.leader && <span className="truncate">{s.leader}</span>}
+            {s.leader && <span dir="auto" className="truncate">{s.leader}</span>}
           </span>
         </span>
         {s.kind === 'visit' ? (
@@ -1607,7 +1607,7 @@ function BranchGroups({ branchId }) {
                     cut the French ages short («nés en 20…») */}
                 <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 sm:block">
                   <div className="min-w-0">
-                    <p className="truncate font-medium">{g.name}</p>
+                    <p dir="auto" className="truncate font-medium">{g.name}</p>
                     {isAgeGroup(g) && (
                       <p className="truncate text-xs tabular-nums text-muted-foreground">{ageLabel(g)}</p>
                     )}
@@ -1789,7 +1789,7 @@ function BranchGroups({ branchId }) {
                       onChange={() => togglePick(m.id)}
                     />
                     <Avatar photo={m.photo} name={avatarName(m)} className="h-8 w-8" />
-                    <span className="min-w-0 flex-1 truncate text-sm">
+                    <span dir="auto" className="min-w-0 flex-1 truncate text-sm">
                       {memberName(m)}
                       {m.status !== 'active' && (
                         <span className="ms-1.5 text-xs text-muted-foreground">
@@ -1801,7 +1801,7 @@ function BranchGroups({ branchId }) {
                 ) : (
                   <>
                     <Avatar photo={m.photo} name={avatarName(m)} className="h-8 w-8" />
-                    <span className="min-w-0 flex-1 truncate text-sm">
+                    <span dir="auto" className="min-w-0 flex-1 truncate text-sm">
                       {memberName(m)}
                     </span>
                   </>
@@ -1879,7 +1879,7 @@ function BranchGroups({ branchId }) {
                   )}
                   <Avatar photo={m.photo} name={avatarName(m)} className="h-8 w-8" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm">{memberName(m)}</span>
+                    <span dir="auto" className="block truncate text-sm">{memberName(m)}</span>
                     {/* As in الترفيعات: the arrow is only drawn, and turns with the reading direction */}
                     <span className="sr-only">
                       {t('promotion.transition', { from: groupNameOf(m.group_id), to: to.name })}

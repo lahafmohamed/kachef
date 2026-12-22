@@ -1,5 +1,5 @@
-import { Component, Suspense, lazy, useEffect, useState } from 'react';
-import { Routes, Route, useLocation, useNavigate } from 'react-router-dom';
+import { Component, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Routes, Route, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import Layout from './components/Layout';
@@ -134,12 +134,60 @@ function usePrefetchPages(signedIn) {
   }, [signedIn]); // eslint-disable-line react-hooks/exhaustive-deps -- once per session
 }
 
-/** Keeps deep-linked pages from opening halfway down the previous scroll. */
-function ScrollToTop() {
-  const { pathname } = useLocation();
+// How far down each visited page was, by history entry. In memory: a reload has the
+// browser's own restoration.
+const scrollPositions = new Map();
+
+/**
+ * A new page opens at its top; «back» returns to the line that was left — on a phone the
+ * séances run to ten thousand pixels, and every look at one threw the قائد back to the
+ * first. The list is fetched again on the way back, so its height comes late: the page is
+ * put in place as soon as it is tall enough, unless a finger has moved it meanwhile.
+ */
+function ScrollManager() {
+  const { pathname, key } = useLocation();
+  const navType = useNavigationType();
+  const entry = useRef(key);
+  const page = useRef(pathname);
+  // Filters rewrite the address (a new key, same page): the position follows them
+  useLayoutEffect(() => {
+    if (page.current === pathname && !scrollPositions.has(key)) scrollPositions.set(key, window.scrollY);
+    page.current = pathname;
+    entry.current = key;
+  }, [key, pathname]);
   useEffect(() => {
+    const onScroll = () => scrollPositions.set(entry.current, window.scrollY);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  useLayoutEffect(() => {
+    const y = navType === 'POP' ? scrollPositions.get(key) || 0 : 0;
     window.scrollTo({ top: 0, behavior: 'instant' });
-  }, [pathname]);
+    if (!y) return undefined;
+    const root = document.documentElement;
+    const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+    let observer = null;
+    let timer = null;
+    const stop = () => {
+      observer?.disconnect();
+      clearTimeout(timer);
+      events.forEach((e) => window.removeEventListener(e, stop));
+    };
+    const settle = () => {
+      if (root.scrollHeight - root.clientHeight < y) return;
+      window.scrollTo({ top: y, behavior: 'instant' });
+      // A filter or a banner above the list can still arrive and push it down: held in
+      // place until the page has stopped growing
+      clearTimeout(timer);
+      timer = setTimeout(stop, 800);
+    };
+    observer = new ResizeObserver(settle);
+    observer.observe(document.body);
+    events.forEach((e) => window.addEventListener(e, stop, { passive: true }));
+    timer = setTimeout(stop, 6000);
+    settle();
+    return stop;
+  }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps -- a change of page, not of filter
   return null;
 }
 
@@ -256,7 +304,7 @@ function Shell() {
 
   return (
     <Layout>
-      <ScrollToTop />
+      <ScrollManager />
       <ErrorBoundary key={view || 'all'} title={t('error.crashTitle')} body={t('error.crashBody')} retryLabel={t('error.reload')}>
         {/* A page's first visit: the shell stays put and the page area shows the
             skeleton until its chunk is in. Later visits switch straight over. */}

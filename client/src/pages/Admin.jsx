@@ -389,7 +389,7 @@ function UserRow({ u, me, nameOf, onEdit, onViewAs, onDeactivate, onReactivate, 
         {/* A long name truncates; «(vous)» stays whole beside it. dir=auto: a Latin
             name in Arabic keeps its start and loses its end, not the other way round */}
         <div className="flex min-w-0 items-baseline gap-2">
-          <span id={nameId} dir="auto" className="min-w-0 truncate font-medium">
+          <span id={nameId} dir="auto" className="line-clamp-2 min-w-0 font-medium sm:block sm:truncate">
             {u.display_name || u.username}
           </span>
           {isSelf && <span className="shrink-0 text-xs text-muted-foreground">{t('admin.you')}</span>}

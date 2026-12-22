@@ -30,6 +30,7 @@ import {
   PageHeader,
   Skeleton,
   useToast,
+  IconFilter,
   IconPlus,
   IconStar,
   IconTent,
@@ -262,6 +263,8 @@ export default function Events() {
   const events = useFetch(`/events?${params}`);
   const branches = useFetch('/branches');
   const [creating, setCreating] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const activeFilters = [kind, year, branchId, unpaidOnly].filter(Boolean).length;
 
   const branchList = branches.data || [];
   // The فرق of the قسم on screen; both قسمان for an admin who sees both
@@ -301,42 +304,65 @@ export default function Events() {
         <div className="min-w-0 flex-1 basis-0 sm:basis-64">
           <SearchInput value={q} onChange={setQ} placeholder={t('event.searchPlaceholder')} />
         </div>
-        <FilterSelect
-          value={kind}
-          onChange={(v) => patch({ kind: v })}
-          allLabel={t('event.allKinds')}
-          ariaLabel={t('event.kind')}
-          className="w-full sm:w-auto sm:min-w-40"
-          options={EVENT_KINDS.map((k) => ({ value: k, label: t(`event.kind_${k}`) }))}
-        />
-        <FilterSelect
-          value={year}
-          onChange={(v) => patch({ year: v })}
-          allLabel={t('event.allYears')}
-          ariaLabel={t('event.scoutYear')}
-          className="w-[calc(50%-0.25rem)] sm:w-auto sm:min-w-36"
-          options={years.map((y) => ({ value: y, label: y }))}
-        />
-        {branchOptions.length > 1 && (
+        {/* Phones: the four selects fold, as on the اجتماعات — open, they pushed the list
+            under the fold */}
+        <Button
+          variant={showFilters ? 'secondary' : 'outline'}
+          size="icon"
+          className="relative shrink-0 sm:hidden"
+          aria-expanded={showFilters}
+          aria-controls="event-filters"
+          aria-label={activeFilters > 0 ? `${t('session.filters')} (${activeFilters})` : t('session.filters')}
+          onClick={() => setShowFilters((v) => !v)}
+        >
+          <IconFilter />
+          {activeFilters > 0 && (
+            <span className="absolute -end-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[0.6875rem] font-bold text-primary-foreground">
+              {activeFilters}
+            </span>
+          )}
+        </Button>
+        <div
+          id="event-filters"
+          className={cn('w-full flex-wrap gap-2 max-sm:animate-reveal sm:contents', showFilters ? 'flex' : 'hidden')}
+        >
           <FilterSelect
-            value={branchId}
-            onChange={(v) => patch({ branch: v })}
-            allLabel={t('event.allBranches')}
-            ariaLabel={t('event.branch')}
-            className="w-[calc(50%-0.25rem)] sm:w-auto sm:min-w-40"
-            options={branchOptions}
-          />
-        )}
-        {canFees && (
-          <FilterSelect
-            value={unpaidOnly ? 'unpaid' : ''}
-            onChange={(v) => patch({ pay: v })}
-            allLabel={t('event.allPayments')}
-            ariaLabel={t('event.payment')}
+            value={kind}
+            onChange={(v) => patch({ kind: v })}
+            allLabel={t('event.allKinds')}
+            ariaLabel={t('event.kind')}
             className="w-full sm:w-auto sm:min-w-40"
-            options={[{ value: 'unpaid', label: t('campFile.unpaidFilter') }]}
+            options={EVENT_KINDS.map((k) => ({ value: k, label: t(`event.kind_${k}`) }))}
           />
-        )}
+          <FilterSelect
+            value={year}
+            onChange={(v) => patch({ year: v })}
+            allLabel={t('event.allYears')}
+            ariaLabel={t('event.scoutYear')}
+            className="w-full sm:w-auto sm:min-w-36"
+            options={years.map((y) => ({ value: y, label: y }))}
+          />
+          {branchOptions.length > 1 && (
+            <FilterSelect
+              value={branchId}
+              onChange={(v) => patch({ branch: v })}
+              allLabel={t('event.allBranches')}
+              ariaLabel={t('event.branch')}
+              className="w-full sm:w-auto sm:min-w-40"
+              options={branchOptions}
+            />
+          )}
+          {canFees && (
+            <FilterSelect
+              value={unpaidOnly ? 'unpaid' : ''}
+              onChange={(v) => patch({ pay: v })}
+              allLabel={t('event.allPayments')}
+              ariaLabel={t('event.payment')}
+              className="w-full sm:w-auto sm:min-w-40"
+              options={[{ value: 'unpaid', label: t('campFile.unpaidFilter') }]}
+            />
+          )}
+        </div>
       </div>
 
       {events.error ? (

@@ -302,7 +302,7 @@ export default function LeaderDues() {
                         className="focus-ring flex min-w-36 max-w-48 items-center gap-2.5 rounded-md font-medium hover:text-primary sm:min-w-44 sm:max-w-none"
                       >
                         <Avatar photo={l.photo} name={avatarName(l)} className="h-8 w-8" />
-                        <span className="truncate">{memberName(l)}</span>
+                        <span dir="auto" className="truncate">{memberName(l)}</span>
                         {l.status !== 'active' && <Badge variant="outline">{t('leader.statusInactive')}</Badge>}
                       </Link>
                     </th>

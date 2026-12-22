@@ -615,7 +615,8 @@ export function EventSafetyTab({ ev, setEv, canEdit, canMark, links }) {
                   aria-pressed={!!item.done_at}
                   aria-label={itemLabel(t, item)}
                   className={cn(
-                    'focus-ring mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors',
+                    // The box stays 24px, the thumb gets 44
+                    "focus-ring relative mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors before:absolute before:-inset-2.5 before:content-['']",
                     item.done_at ? 'border-success bg-success text-success-foreground' : 'border-input bg-background',
                     canAct ? 'cursor-pointer' : 'cursor-default opacity-80'
                   )}

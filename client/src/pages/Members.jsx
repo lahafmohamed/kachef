@@ -208,6 +208,20 @@ function RosterRow({ m, lang, t, whereMode, canModify, onEdit, onOpen, threshold
                 <Parts parts={details} />
               </div>
             )}
+            {/* Phones: the presence reads on a line of its own — as a column it left the
+                name 100px on a 320px screen */}
+            {!isChef && (a?.rate != null || a?.recent?.length > 0) && (
+              <div className="mt-1.5 flex items-center gap-2 @2xl:hidden">
+                <AttendanceStrip recent={a?.recent} />
+                <RateValue rate={a?.rate} className="text-xs" />
+                {absences > 0 && (
+                  <span className="text-destructive">
+                    <IconAlert className="h-3.5 w-3.5" />
+                    <span className="sr-only">{t('member.consecutiveAbsences', { count: absences })}</span>
+                  </span>
+                )}
+              </div>
+            )}
             {/* «للمتابعة»: who last called the family, and when the next call is due (A2) */}
             {showContact && !isChef && <LastContactLine contact={m.last_contact} className="mt-0.5 block" />}
           </div>
@@ -233,10 +247,9 @@ function RosterRow({ m, lang, t, whereMode, canModify, onEdit, onOpen, threshold
         </td>
       )}
 
-      <td className="px-2 @2xl:px-3">
+      <td className="hidden px-3 @2xl:table-cell">
         {isChef ? null : (
-          // Phones: the rate over its marks. Wide: marks then rate on one line.
-          <div className="flex flex-col items-end gap-1.5 @2xl:flex-row-reverse @2xl:items-center @2xl:justify-end @2xl:gap-2.5">
+          <div className="flex flex-row-reverse items-center justify-end gap-2.5">
             <span className="inline-flex items-center gap-1">
               {/* Three absences in a row: the trailing rings already show it, the
                   mark makes it findable at a glance — a sentence on every such

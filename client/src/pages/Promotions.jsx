@@ -385,7 +385,7 @@ export default function Promotions() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('promotion.title')} description={t('promotion.subtitle')}>
+      <PageHeader beside title={t('promotion.title')} description={t('promotion.subtitle')}>
         {pendingList.length > 0 && (
           // الفرقة رقمًا في الرابط، و 0 تعني كل الفرق — الورقة تُبنى من نفس
           // القائمة المعروضة هنا، بنفس الفلتر

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fmtDate } from '../utils';
 import { IconWhatsApp, cn } from './ui';
@@ -161,6 +161,49 @@ export function UnderlineTabs({ items, value, onChange, label, idPrefix, panelId
   const anchorRef = useRef(null);
   const picked = useRef(false);
 
+  // The underline is one line that travels from tab to tab. Its place is read off the
+  // chosen tab, again whenever the row changes size (a count arriving, a font, a turned
+  // phone). `ready` comes a frame later: the first placement is not a journey.
+  const listRef = useRef(null);
+  const [line, setLine] = useState(null);
+  const [ready, setReady] = useState(false);
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = refs.current[value];
+      setLine((l) =>
+        !el ? null : l && l.x === el.offsetLeft && l.w === el.offsetWidth ? l : { x: el.offsetLeft, w: el.offsetWidth }
+      );
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(listRef.current);
+    for (const el of Object.values(refs.current)) if (el) watch.observe(el);
+    return () => watch.disconnect();
+  }, [value, items.length]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  // The new panel comes in from the side its tab is on. On the panel itself, found by the
+  // id the tabs already announce, so every page with tabs has it without a line of its own.
+  const shown = useRef(value);
+  useLayoutEffect(() => {
+    const ids = items.map((x) => x.id);
+    const step = Math.sign(ids.indexOf(value) - ids.indexOf(shown.current));
+    shown.current = value;
+    if (!step) return;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const dir = document.documentElement.dir === 'rtl' ? -1 : 1;
+    document.getElementById(panelId)?.animate?.(
+      [
+        { opacity: 0, transform: calm ? 'none' : `translateX(${step * dir * 16}px)` },
+        { opacity: 1, transform: 'none' },
+      ],
+      { duration: calm ? 120 : 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+    );
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of tab
+
   // Sideways only: a tab row below the fold must not drag the page down to itself.
   // Re-run when tabs arrive — ones loaded after mount can push the chosen one out.
   useEffect(() => {
@@ -210,10 +253,12 @@ export function UnderlineTabs({ items, value, onChange, label, idPrefix, panelId
           say. Out of flow, so the parent's space-y gaps stay as they were. */}
       <div ref={anchorRef} aria-hidden="true" className="absolute" />
       <div
+        ref={listRef}
         role="tablist"
         aria-label={label}
         onKeyDown={onKeyDown}
         className={cn(
+          'relative',
           // The base line is an inset shadow, not a border the tabs overlap with -mb-px:
           // that pixel hung below the row and made it scroll up and down by one
           'no-scrollbar -mx-4 flex gap-1 overflow-x-auto px-4 shadow-[inset_0_-1px_0_var(--border)] sm:mx-0 sm:px-0',
@@ -240,7 +285,9 @@ export function UnderlineTabs({ items, value, onChange, label, idPrefix, panelId
               onClick={() => pick(x.id)}
               className={cn(
                 'focus-ring inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-t-lg border-b-2 px-3 text-sm font-medium transition-colors sm:px-4',
-                on ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
+                // The tab keeps its own line until the travelling one is placed
+                on && !line ? 'border-primary' : 'border-transparent',
+                on ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
               )}
             >
               {x.label}
@@ -258,6 +305,16 @@ export function UnderlineTabs({ items, value, onChange, label, idPrefix, panelId
             </button>
           );
         })}
+        {line && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute bottom-0 left-0 h-0.5 w-px origin-left bg-primary',
+              ready && 'transition-transform duration-300 ease-(--ease-out-soft) motion-reduce:transition-none'
+            )}
+            style={{ transform: `translateX(${line.x}px) scaleX(${line.w})` }}
+          />
+        )}
       </div>
     </>
   );

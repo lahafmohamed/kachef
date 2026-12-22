@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth, usePerms } from '../auth';
@@ -99,12 +99,11 @@ function SidebarNav() {
 function TabInner({ Icon, label, active }) {
   return (
     <>
-      {/* Active pill sits behind the icon so the tap target stays full-height */}
+      {/* The pill behind the active icon is the bar's own (BottomNav): it slides */}
       <span
         className={cn(
-          'flex h-8 w-11 items-center justify-center rounded-full transition-[background-color,scale,box-shadow] duration-200',
-          // The soft teal token, as on every other selected surface, not an alpha mix
-          active ? 'bg-primary-soft scale-100 ring-1 ring-primary/20' : 'scale-90 bg-transparent'
+          'flex h-8 w-11 items-center justify-center transition-[scale] duration-200 ease-(--ease-out-soft) short:w-8',
+          active ? 'scale-105' : 'scale-95'
         )}
       >
         <Icon className="h-[1.2rem] w-[1.2rem]" />
@@ -116,7 +115,7 @@ function TabInner({ Icon, label, active }) {
 
 const tabClass = (active) =>
   cn(
-    'focus-ring relative flex h-[4.25rem] w-full flex-col items-center justify-center gap-1 px-0.5 text-[0.6875rem] font-medium leading-tight transition-colors',
+    'focus-ring relative flex h-(--tabbar-h) w-full flex-col items-center justify-center gap-1 px-0.5 text-[0.6875rem] font-medium leading-tight transition-[color,scale] duration-150 active:scale-[0.97] short:flex-row short:gap-0.5',
     active ? 'text-primary' : 'text-muted-foreground'
   );
 
@@ -138,13 +137,33 @@ function BottomNav() {
   const isItemActive = ({ to, end }) =>
     end ? location.pathname === to : location.pathname.startsWith(to);
   const moreActive = overflow.some(isItemActive);
+  const tabs = visible.length + (hasOverflow ? 1 : 0);
+  const at = visible.findIndex(isItemActive);
+  // Where the pill rests; -1 on a page no tab leads to (nothing is lit then)
+  const pill = at >= 0 ? at : moreActive ? visible.length : -1;
 
   return (
     <nav
       aria-label={t('nav.primary')}
-      className="glass safe-b fixed inset-x-0 bottom-0 z-40 border-t border-border lg:hidden"
+      className="glass safe-b safe-x fixed inset-x-0 bottom-0 z-40 border-t border-border lg:hidden"
     >
-      <ul className="flex items-stretch">
+      <ul className="relative flex items-stretch">
+        {/* One pill for the whole bar, gliding from tab to tab. It moves by whole tabs
+            (its box is one tab wide), so it needs no measuring, in either direction. */}
+        <li
+          aria-hidden="true"
+          role="presentation"
+          className={cn(
+            'pointer-events-none absolute inset-y-0 start-0 flex flex-col items-center justify-center gap-1 transition-[translate,opacity] duration-300 ease-(--ease-out-soft) motion-reduce:transition-none short:hidden',
+            pill < 0 && 'opacity-0'
+          )}
+          style={{ width: `${100 / tabs}%`, translate: `calc(${Math.max(0, pill)} * 100% * var(--dir))` }}
+        >
+          {/* The soft teal token, as on every other selected surface, not an alpha mix */}
+          <span className="h-8 w-11 rounded-full bg-primary-soft ring-1 ring-primary/20" />
+          {/* Stands in for the label, so the pill sits exactly behind the icon */}
+          <span className="text-[0.6875rem] leading-tight">&nbsp;</span>
+        </li>
         {visible.map(({ to, short, Icon, end }) => (
           <li key={to} className="flex-1">
             <NavLink to={to} end={end} className={({ isActive }) => tabClass(isActive)}>
@@ -169,25 +188,34 @@ function BottomNav() {
 
       {hasOverflow && (
         <Dialog open={moreOpen} onClose={() => setMoreOpen(false)} title={t('nav.more')} size="sm">
-          <ul className="space-y-1">
-            {overflow.map((item) => {
+          {/* Tiles, three abreast: the nine pages an admin has here fit under the thumb
+              without scrolling, and each is a far bigger target than a row of text */}
+          <ul className="grid grid-cols-3 gap-2 short:grid-cols-5">
+            {overflow.map((item, i) => {
               const { to, key, Icon } = item;
               const active = isItemActive(item);
               return (
-                <li key={to}>
+                <li key={to} className="animate-tile-in" style={{ animationDelay: `${60 + i * 25}ms` }}>
                   <Link
                     to={to}
                     onClick={() => setMoreOpen(false)}
                     className={cn(
-                      'focus-ring flex min-h-12 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors',
+                      'focus-ring group flex h-full min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border px-1.5 py-3 text-center text-xs font-medium leading-snug transition-[color,background-color,border-color,scale] duration-150 active:scale-[0.97]',
                       active
-                        ? 'bg-primary-soft text-primary'
-                        : 'text-foreground hover:bg-accent hover:text-accent-foreground'
+                        ? 'border-primary/30 bg-primary-soft text-primary'
+                        : 'border-border text-foreground hover:bg-accent hover:text-accent-foreground'
                     )}
                     aria-current={active ? 'page' : undefined}
                   >
-                    <Icon className="h-5 w-5" />
-                    {t(key)}
+                    <span
+                      className={cn(
+                        'flex h-10 w-10 items-center justify-center rounded-xl',
+                        active ? 'bg-card text-primary' : 'bg-primary-soft text-primary'
+                      )}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </span>
+                    <span className="line-clamp-2 [overflow-wrap:anywhere]">{t(key)}</span>
                   </Link>
                 </li>
               );
@@ -209,9 +237,12 @@ function Brand({ className, sub }) {
   return (
     <span className={cn('flex items-center gap-2.5', className)}>
       {/* The name is written right beside it: alt text would only say it twice */}
-      <img src="/logo-mark.png" alt="" width={44} height={44} className="h-11 w-11 shrink-0" />
+      <img src="/logo-mark.png" alt="" width={44} height={44} className="h-11 w-11 shrink-0 max-[359.98px]:size-9 short:size-9" />
       <span className="min-w-0">
-        <span className="block truncate text-base font-semibold text-foreground">{t('app.name')}</span>
+        {/* The narrowest phones have no room for the name on one line («Kachef Al…») */}
+        <span className="block truncate text-base font-semibold text-foreground max-[359.98px]:line-clamp-2 max-[359.98px]:whitespace-normal max-[359.98px]:text-sm max-[359.98px]:leading-tight">
+          {t('app.name')}
+        </span>
         {/* Two lines before an ellipsis: «Section francophone garçons» is wider than the sidebar's column */}
         {sub && <span className="line-clamp-2 text-xs font-medium text-muted-foreground">{sub}</span>}
       </span>
@@ -572,6 +603,36 @@ function useOnline() {
   return online;
 }
 
+const depthOf = (path) => path.split('/').filter(Boolean).length;
+
+/**
+ * Each page arrives with a short move that says where it comes from: a file opened from
+ * a list slides in from ahead, going back brings the list from behind, and pages side by
+ * side in the menu just rise into place. Played on the element (no key, no remount: a
+ * page that stays mounted between two files keeps its state), and over once it ends, so
+ * nothing sticky inside is disturbed. Only the path counts — a filter or a tab written in
+ * the address is not a new page.
+ */
+function usePageTransition(ref, pathname) {
+  const previous = useRef(pathname);
+  useLayoutEffect(() => {
+    const from = previous.current;
+    previous.current = pathname;
+    if (from === pathname || !ref.current?.animate) return;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const step = from === '/' || pathname === '/' ? 0 : Math.sign(depthOf(pathname) - depthOf(from));
+    const dir = document.documentElement.dir === 'rtl' ? -1 : 1;
+    const start = calm ? 'none' : step ? `translateX(${step * dir * 28}px)` : 'translateY(10px)';
+    ref.current.animate(
+      [
+        { opacity: 0, transform: start },
+        { opacity: 1, transform: 'none' },
+      ],
+      { duration: calm ? 120 : 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+    );
+  }, [pathname, ref]);
+}
+
 /**
  * A thin strip under the app bar while the phone has no network: on weak 3G the
  * leader otherwise taps «enregistrer» into the void. Sticky, so it stays in view
@@ -639,6 +700,8 @@ export default function Layout({ children }) {
   // its link into the nav's view (only the nav — the aside is fixed, the page stays put)
   const navRef = useRef(null);
   const mainRef = useRef(null);
+  const pageRef = useRef(null);
+  usePageTransition(pageRef, pathname);
   const previousPath = useRef(pathname);
   // Route changes should leave keyboard users at the new content, not in the
   // sidebar. A later lazy heading also updates the browser's tab title.
@@ -705,7 +768,7 @@ export default function Layout({ children }) {
           is a round ghost beside the round initials — a bordered square there read
           as a second, unrelated control. */}
       <header data-app-bar className="glass safe-t sticky top-0 z-30 border-b border-border lg:hidden">
-        <div className="flex h-16 items-center justify-between gap-2 px-3 sm:px-4">
+        <div className="safe-x flex h-(--header-h) items-center justify-between gap-2 [--gutter:0.75rem] sm:[--gutter:1rem]">
           <Brand className="min-w-0" sub={pickedName} />
           <div className="flex shrink-0 items-center gap-1">
             <PresenceButton navItems={NAV_ITEMS} />
@@ -723,13 +786,15 @@ export default function Layout({ children }) {
           id="main"
           tabIndex={-1}
           className={cn(
-            'relative mx-auto p-4 pb-[calc(var(--bottomnav-h)+1.5rem)] sm:p-6 lg:p-8 lg:pb-10',
+            // overflow-x-clip: a page sliding in from the side must not make the screen
+            // scroll sideways; clip, not hidden, so sticky bars still stick
+            'safe-x relative mx-auto overflow-x-clip py-4 pb-[calc(var(--bottomnav-h)+1.5rem)] [--gutter:1rem] sm:py-6 sm:[--gutter:1.5rem] lg:py-8 lg:pb-10 lg:[--gutter:2rem]',
             wide ? 'max-w-[100rem]' : 'max-w-6xl'
           )}
         >
           {/* Once, above the dashboard: switch push on for this device */}
           {pathname === '/' && !user?.impersonated_by && <PushPrompt className="mb-6" />}
-          {children}
+          <div ref={pageRef}>{children}</div>
         </main>
       </div>
 

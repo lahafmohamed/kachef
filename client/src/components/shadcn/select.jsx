@@ -5,6 +5,7 @@
  */
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { cn } from '../../lib/utils';
+import { BackDismiss } from '../../lib/backDismiss';
 
 export const Select = SelectPrimitive.Root;
 export const SelectGroup = SelectPrimitive.Group;
@@ -87,6 +88,7 @@ export function SelectContent({ className, children, position = 'popper', ...pro
         )}
         {...props}
       >
+        <BackDismiss />
         <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>

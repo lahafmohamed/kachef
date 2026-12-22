@@ -1610,7 +1610,7 @@ function AddParticipantsDialog({ ev, open, onClose, onAdded, t, lng }) {
                 className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-accent/60 sm:min-h-9"
               >
                 <input type="checkbox" checked={picked.includes(r.id)} onChange={() => toggle(setter)(r.id)} />
-                <span className="min-w-0 flex-1 truncate">{memberName(r)}</span>
+                <span dir="auto" className="min-w-0 flex-1 truncate">{memberName(r)}</span>
                 {line && <span className="shrink-0 truncate text-xs text-muted-foreground">{line(r)}</span>}
               </label>
             ))}

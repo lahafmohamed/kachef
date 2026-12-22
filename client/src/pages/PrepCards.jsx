@@ -158,7 +158,7 @@ export default function PrepCards() {
 
         <div
           className={cn(
-            'flex-col gap-2 sm:flex sm:flex-row sm:flex-wrap sm:items-center',
+            'flex-col gap-2 max-sm:animate-reveal sm:flex sm:flex-row sm:flex-wrap sm:items-center',
             showFilters ? 'flex' : 'hidden'
           )}
         >

@@ -1095,12 +1095,12 @@ function TrendChart({ points, height = 176 }) {
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'w-full max-w-6 rounded-t-[4px] transition-colors duration-150',
+                    'animate-grow-y w-full max-w-6 origin-bottom rounded-t-[4px] transition-colors duration-150',
                     latest
                       ? 'bg-primary group-hover:bg-primary-hover group-focus-visible:bg-primary-hover'
                       : 'bg-[var(--dash-deemph)] group-hover:bg-muted-foreground group-focus-visible:bg-muted-foreground'
                   )}
-                  style={{ height: `${Math.max(p.rate, 1.5)}%` }}
+                  style={{ height: `${Math.max(p.rate, 1.5)}%`, animationDelay: `${i * 40}ms` }}
                 />
                 {latest && !open && (
                   <span
@@ -1165,7 +1165,7 @@ function Meter({ value, className }) {
   const pct = Math.max(0, Math.min(100, value || 0));
   return (
     <span aria-hidden="true" className={cn('block h-2 overflow-hidden rounded-full bg-muted', className)}>
-      <span className="block h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+      <span className="animate-grow-x block h-full origin-left rounded-full bg-primary rtl:origin-right" style={{ width: `${pct}%` }} />
     </span>
   );
 }
@@ -1531,7 +1531,7 @@ export default function Dashboard() {
       {/* grid-cols-1, not the implicit auto column: an auto track grows to its
           widest child's min-content (the chart's eight date labels), and the
           whole column — «À traiter» included — then ran past a phone's edge */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3 xl:items-start">
+      <div className="animate-reveal grid grid-cols-1 gap-4 [animation-delay:120ms] xl:grid-cols-3 xl:items-start">
         {/* First in the source so a phone reaches it right after the figures;
             placed in the end column from xl up — any narrower and a third of
             the width leaves its titles breaking mid-word */}
@@ -1672,6 +1672,7 @@ export default function Dashboard() {
                           {/* One line: a wrapped name splits mid-name in a narrow column */}
                           {b.leader_name && (
                             <span
+                              dir="auto"
                               className="block max-w-40 truncate text-xs text-muted-foreground"
                               title={b.leader_name}
                             >

@@ -275,7 +275,7 @@ function MemberRow({ kind, m, branch, onSend, onReview }) {
       <Avatar photo={m.photo} name={avatarName(m)} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Link to={kind.profile(m.id)} className="focus-ring truncate rounded font-medium hover:underline">
+          <Link to={kind.profile(m.id)} dir="auto" className="focus-ring line-clamp-2 rounded font-medium hover:underline sm:block sm:truncate">
             {memberName(m)}
           </Link>
           <StatusBadge form={m.form} />
@@ -589,7 +589,7 @@ function ReviewCard({ kind, f, onDone }) {
       <div className="flex items-center gap-3 border-b border-border px-4 py-3">
         <Avatar photo={f.person.photo} name={avatarName(f.person)} />
         <div className="min-w-0 flex-1">
-          <Link to={kind.profile(f.person.id)} className="focus-ring block truncate rounded font-medium hover:underline">
+          <Link to={kind.profile(f.person.id)} dir="auto" className="focus-ring block truncate rounded font-medium hover:underline">
             {memberName(f.person)}
           </Link>
           <p className="text-xs text-muted-foreground">
@@ -678,7 +678,8 @@ function ValueEditor({ id, k, value, onChange, disabled }) {
         ]}
         value={value ? 'yes' : 'no'}
         onChange={(v) => !disabled && onChange(v === 'yes')}
-        className={cn(disabled && 'pointer-events-none opacity-60')}
+        // «لا» alone is 27px wide: too little for a thumb
+        className={cn('[&>button]:min-w-14', disabled && 'pointer-events-none opacity-60')}
       />
     );
   if (k === 'blood_type')
@@ -850,11 +851,11 @@ function Signups({ sk, list, pending, shared, onChanged }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     {f[sk.createdKey] ? (
-                      <Link to={sk.profile(f[sk.createdKey])} className="focus-ring truncate rounded font-medium hover:underline">
+                      <Link to={sk.profile(f[sk.createdKey])} dir="auto" className="focus-ring truncate rounded font-medium hover:underline">
                         {f.label || t(tk(sk, 'signupNoName'))}
                       </Link>
                     ) : (
-                      <span className="truncate font-medium">{f.label || t(tk(sk, 'signupNoName'))}</span>
+                      <span dir="auto" className="truncate font-medium">{f.label || t(tk(sk, 'signupNoName'))}</span>
                     )}
                     <StatusBadge form={f} prefix={`memberForms.signupStatus${sk.suffix}`} />
                   </div>

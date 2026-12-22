@@ -13,10 +13,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
 import { displayError } from '../lib/errors';
+import { useBackDismiss } from '../lib/backDismiss';
 import {
   Select as SelectRoot,
   SelectContent,
@@ -524,6 +525,24 @@ function readPref() {
   }
 }
 
+/**
+ * Day ↔ night as one cross-fade of the whole screen, where the browser can take the
+ * picture (view transitions); a clean cut elsewhere, and for whoever asked for less
+ * motion. Either way no element runs its own colour transition meanwhile: hundreds of
+ * them at their own pace is what made the switch look smeared.
+ */
+function crossfade(apply) {
+  const root = document.documentElement;
+  root.classList.add('theme-switching');
+  const done = () => requestAnimationFrame(() => root.classList.remove('theme-switching'));
+  if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    flushSync(apply);
+    done();
+    return;
+  }
+  document.startViewTransition(() => flushSync(apply)).finished.then(done, done);
+}
+
 export function ThemeProvider({ children }) {
   // 'system' | 'light' | 'dark' — what the user chose. `theme` is what renders.
   const [pref, setPrefState] = useState(readPref);
@@ -558,7 +577,7 @@ export function ThemeProvider({ children }) {
     } catch {
       // Storage blocked: the choice still applies for this visit
     }
-    setPrefState(next === 'light' || next === 'dark' ? next : 'system');
+    crossfade(() => setPrefState(next === 'light' || next === 'dark' ? next : 'system'));
   }, []);
 
   useEffect(() => {
@@ -1043,7 +1062,7 @@ export function ProgressBar({ value, className, label }) {
       aria-label={label}
     >
       <div
-        className="bg-primary h-full rounded-full transition-[width] duration-500 ease-out"
+        className="animate-grow-x bg-primary h-full origin-left rounded-full transition-[width] duration-500 ease-out rtl:origin-right"
         style={{ width: `${pct}%` }}
       />
     </div>
@@ -1063,6 +1082,117 @@ const FOCUSABLE =
 let openOverlays = 0;
 const inertBackgrounds = new Map();
 
+const TEXT_FIELD =
+  'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), textarea, [contenteditable="true"]';
+
+/** The field of this panel that holds the phone keyboard open, if one does. */
+function typingIn(panel) {
+  const field = document.activeElement;
+  return panel?.contains(field) && field.matches?.(TEXT_FIELD) && window.matchMedia?.('(pointer: coarse)').matches
+    ? field
+    : null;
+}
+
+/**
+ * Keeps a sheet above the phone keyboard. The keyboard covers the page without resizing
+ * it (iPhone always, Android by default), so a sheet glued to the bottom kept its save
+ * button, and often the field being typed in, underneath. While it is up, the overlay
+ * takes the part of the screen still visible, and the field is brought back in view.
+ */
+function useAboveKeyboard(active, panelRef) {
+  useEffect(() => {
+    const view = window.visualViewport;
+    const overlay = panelRef.current?.parentElement;
+    if (!active || !view || !overlay) return undefined;
+    let raised = 0;
+    const fit = () => {
+      const hidden = document.documentElement.clientHeight - view.height;
+      // Under 120px it is the address bar; zoomed in, the visible part says nothing
+      const up = hidden > 120 && Math.abs(view.scale - 1) < 0.05 && !!typingIn(panelRef.current);
+      const height = up ? Math.round(view.height) : 0;
+      overlay.style.top = up ? `${Math.round(view.offsetTop)}px` : '';
+      overlay.style.bottom = up ? 'auto' : '';
+      overlay.style.height = up ? `${height}px` : '';
+      if (up) overlay.style.setProperty('--sheet-max', `${height - 8}px`);
+      else overlay.style.removeProperty('--sheet-max');
+      if (up && height !== raised) document.activeElement.scrollIntoView({ block: 'center' });
+      raised = height;
+    };
+    view.addEventListener('resize', fit);
+    view.addEventListener('scroll', fit);
+    return () => {
+      view.removeEventListener('resize', fit);
+      view.removeEventListener('scroll', fit);
+    };
+  }, [active, panelRef]);
+}
+
+/**
+ * The grab handle keeps its promise: on a phone, pulling a sheet down by its handle or
+ * title follows the finger and closes it past a third of its height, or on a flick.
+ * Let go earlier, it settles back. The body is left alone — there, a finger scrolls.
+ */
+function useSheetDrag({ open, panelRef, scrimRef, onCloseRef }) {
+  const drag = useRef(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  const place = (y, moving) => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    panel.style.transition = moving ? 'none' : 'translate var(--dur-base) var(--ease-out-soft)';
+    panel.style.translate = y ? `0 ${y}` : '0 0';
+    // Let go past the line, the scrim fades out from where the finger left it
+    if (scrimRef.current && (moving || !y)) {
+      scrimRef.current.style.transition = moving ? 'none' : 'opacity var(--dur-base) ease-out';
+      scrimRef.current.style.opacity = moving ? String(1 - 0.6 * Math.min(1, parseFloat(y) / panel.offsetHeight)) : '';
+    }
+  };
+
+  // Opened again while it was still leaving: back to its place
+  useEffect(() => {
+    if (!open) return;
+    if (panelRef.current) panelRef.current.style.translate = '';
+    if (scrimRef.current) scrimRef.current.style.opacity = '';
+  }, [open, panelRef, scrimRef]);
+
+  function onPointerDown(e) {
+    if (!open || e.pointerType === 'mouse' || !e.isPrimary || e.target.closest('button, a')) return;
+    if (!window.matchMedia('(max-width: 639.98px)').matches) return;
+    // As on the backdrop: with the keyboard up, the first gesture only puts it away
+    const field = typingIn(panelRef.current);
+    if (field) return field.blur();
+    drag.current = { id: e.pointerId, from: e.clientY, y: e.clientY, at: e.timeStamp, speed: 0 };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  }
+  function onPointerMove(e) {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    const dt = Math.max(1, e.timeStamp - d.at);
+    d.speed = 0.6 * ((e.clientY - d.y) / dt) + 0.4 * d.speed; // px per ms, smoothed
+    d.y = e.clientY;
+    d.at = e.timeStamp;
+    place(`${Math.max(0, d.y - d.from)}px`, true);
+  }
+  function onPointerUp(e) {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    drag.current = null;
+    const pulled = Math.max(0, d.y - d.from);
+    const height = panelRef.current?.offsetHeight || 0;
+    const flick = d.speed > 0.4 && pulled > 24 && e.timeStamp - d.at < 100;
+    if (e.type === 'pointercancel' || !(flick || pulled > Math.min(220, height / 3))) {
+      place(0);
+      return;
+    }
+    place('100%');
+    onCloseRef.current?.();
+    // The page may refuse (a save in progress) or ask first: then the sheet comes back
+    setTimeout(() => openRef.current && place(0), 80);
+  }
+  return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp };
+}
+
 /**
  * Accessible modal. Renders as a centered dialog on tablet+ and as a
  * bottom sheet on phones (thumb-reachable, native-feeling).
@@ -1070,10 +1200,14 @@ const inertBackgrounds = new Map();
  * button in reach without scrolling to the end (buttons use `form="<id>"`).
  * `autoFocus={false}` parks focus on the panel instead of the first field: a list
  * whose first control is a search box would otherwise pop the phone keyboard open.
+ * `guard={false}`: a gesture closes it even with text typed in it (see `dismiss`).
  */
-export function Dialog({ open, onClose, title, description, children, footer, size = 'md', autoFocus = true }) {
+export function Dialog({ open, onClose, title, description, children, footer, size = 'md', autoFocus = true, guard = true }) {
   const { t } = useTranslation();
+  const confirm = useContext(ConfirmContext);
+  const typedIn = useRef(false);
   const panelRef = useRef(null);
+  const scrimRef = useRef(null);
   const contentRef = useRef(null);
   const restoreRef = useRef(null);
   // Did the current tap start on the backdrop (onBackdropClick below)
@@ -1099,6 +1233,34 @@ export function Dialog({ open, onClose, title, description, children, footer, si
     const id = setTimeout(() => setRender(false), 200); // --dur-base
     return () => clearTimeout(id);
   }, [open]);
+
+  // Pulled down, «back», a tap outside: easy to do by accident, so with something typed
+  // they ask first. ✕ and «Annuler» are meant, and close at once.
+  const dismissRef = useRef(null);
+  dismissRef.current = async () => {
+    if (guard && typedIn.current && confirm) {
+      const leave = await confirm({
+        title: t('common.discardTitle'),
+        message: t('common.discardMessage'),
+        confirmLabel: t('common.discard'),
+        cancelLabel: t('common.keepEditing'),
+      });
+      if (!leave) return;
+    }
+    onCloseRef.current?.();
+  };
+  useEffect(() => {
+    if (open) typedIn.current = false;
+  }, [open]);
+  function onInput(e) {
+    // Not a search box, nor a field of another dialog opened from this one
+    if (e.target.matches?.(TEXT_FIELD) && e.target.type !== 'search' && panelRef.current?.contains(e.target)) typedIn.current = true;
+  }
+
+  const grab = useSheetDrag({ open, panelRef, scrimRef, onCloseRef: dismissRef });
+  useAboveKeyboard(open && render, panelRef);
+  // «Back» on the phone closes the sheet on top, not the page under it
+  useBackDismiss(open, () => dismissRef.current());
 
   // Callers almost all write `{editing && <Form/>}` and clear `editing` on the
   // same tick that closes the dialog, and titles read `editing?.id ? … : …`.
@@ -1142,6 +1304,9 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         // otherwise closing a dropdown would throw the whole form away.
         if (document.querySelector('[data-radix-popper-content-wrapper]')) return;
         e.stopPropagation();
+        // Answered here: the browser must not pass it on to the dialog underneath
+        // as a close request of its own (useBackDismiss)
+        e.preventDefault();
         onCloseRef.current?.();
         return;
       }
@@ -1200,16 +1365,12 @@ export function Dialog({ open, onClose, title, description, children, footer, si
     const pressed = pressedBackdrop.current;
     pressedBackdrop.current = false;
     if (!pressed || e.target !== e.currentTarget) return;
-    const field = document.activeElement;
-    if (
-      panelRef.current?.contains(field) &&
-      field.matches?.('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), textarea, [contenteditable="true"]') &&
-      window.matchMedia?.('(pointer: coarse)').matches
-    ) {
+    const field = typingIn(panelRef.current);
+    if (field) {
       field.blur();
       return;
     }
-    onClose?.();
+    dismissRef.current();
   }
 
   return createPortal(
@@ -1221,6 +1382,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
       )}
     >
       <div
+        ref={scrimRef}
         className={cn(
           // A plain scrim, no backdrop blur: blurring the whole page behind a sheet
           // that is sliding in drops frames on the low-end phones leaders carry.
@@ -1239,41 +1401,44 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         aria-describedby={frame.description ? descriptionId : undefined}
         tabIndex={-1}
         className={cn(
-          'relative flex max-h-[92dvh] w-full flex-col',
+          'relative flex max-h-(--sheet-max,92dvh) w-full flex-col',
           leaving ? 'animate-sheet-out sm:animate-dialog-out' : 'animate-sheet-in sm:animate-dialog-in',
           'rounded-t-3xl border border-border bg-card shadow-xl outline-none',
           'sm:max-h-[88dvh] sm:rounded-2xl',
           widths[size]
         )}
       >
-        {/* Grab handle — signals the sheet is dismissible on touch */}
-        <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-border sm:hidden" />
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3 sm:px-5 sm:py-4">
-          <div className="min-w-0">
-            <h2 id={titleId} className="line-clamp-2 font-semibold [overflow-wrap:anywhere]">
-              {frame.title}
-            </h2>
-            {frame.description && (
-              <p id={descriptionId} className="mt-0.5 text-sm text-muted-foreground">{frame.description}</p>
-            )}
+        {/* Handle and title row: where a phone takes hold of the sheet to pull it down */}
+        <div {...grab} className="shrink-0 touch-none select-none sm:touch-auto sm:select-auto">
+          <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-border sm:hidden" />
+          <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3 sm:px-5 sm:py-4">
+            <div className="min-w-0">
+              <h2 id={titleId} className="line-clamp-2 font-semibold [overflow-wrap:anywhere]">
+                {frame.title}
+              </h2>
+              {frame.description && (
+                <p id={descriptionId} className="mt-0.5 text-sm text-muted-foreground">{frame.description}</p>
+              )}
+            </div>
+            {/* shrink-0: a long title squeezed it under 30px wide. The negative margins
+                keep the 44px (phone) / 32px hit area but centre the X on the title's
+                first line instead of hanging below it */}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={onClose}
+              aria-label={t('common.close')}
+              className="-my-2.5 shrink-0 sm:-my-1"
+            >
+              <IconX />
+            </Button>
           </div>
-          {/* shrink-0: a long title squeezed it under 30px wide. The negative margins
-              keep the 44px (phone) / 32px hit area but centre the X on the title's
-              first line instead of hanging below it */}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={onClose}
-            aria-label={t('common.close')}
-            className="-my-2.5 shrink-0 sm:-my-1"
-          >
-            <IconX />
-          </Button>
         </div>
         {/* max(), as on the footer: safe-b alone zeroes the bottom padding on phones
             without a home indicator, so a form's own buttons sat on the screen edge */}
         <div
           ref={contentRef}
+          onInput={onInput}
           data-dialog-body={frame.footer ? undefined : ''}
           className={cn(
             'flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5',
@@ -1285,7 +1450,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         </div>
         {frame.footer && (
           // max(): safe-b alone would zero the padding on phones without a home indicator
-          <div className="shrink-0 border-t border-border bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:rounded-b-2xl sm:px-5">
+          <div data-dialog-footer="" className="shrink-0 border-t border-border bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:rounded-b-2xl sm:px-5">
             {frame.footer}
           </div>
         )}
@@ -1332,6 +1497,7 @@ export function ConfirmProvider({ children, labels }) {
         onClose={() => settle(false)}
         title={state?.title || labels.confirmTitle}
         size="sm"
+        guard={false}
       >
         <p className="text-sm text-muted-foreground">{state?.message}</p>
         {expected && (
@@ -1498,12 +1664,13 @@ export function ErrorState({ message, onRetry, retryLabel, alert = true }) {
    ============================================================ */
 
 /** Sticky page title row with optional actions. */
-export function PageHeader({ title, description, children, className }) {
+/** `beside`: the page's one action is an icon — on a phone it stays on the title's row. */
+export function PageHeader({ title, description, children, beside = false, className }) {
   return (
     <div className={cn('flex flex-wrap items-start justify-between gap-3', className)}>
       {/* basis-full below sm: the actions always take the row under the title, rather
           than jumping up beside it whenever a filter swaps in a shorter description */}
-      <div className="min-w-0 basis-full sm:basis-auto">
+      <div className={cn('min-w-0 sm:flex-initial sm:basis-auto', beside ? 'flex-1' : 'basis-full')}>
         <h1 className="text-2xl font-medium sm:text-3xl">{title}</h1>
         {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
       </div>

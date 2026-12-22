@@ -78,7 +78,7 @@ function Meter({ value, className, tone = 'bg-primary' }) {
   const pct = Math.max(0, Math.min(100, value || 0));
   return (
     <span aria-hidden="true" className={cn('block h-1.5 overflow-hidden rounded-full bg-muted', className)}>
-      <span className={cn('block h-full rounded-full', tone)} style={{ width: `${pct}%` }} />
+      <span className={cn('animate-grow-x block h-full origin-left rounded-full rtl:origin-right', tone)} style={{ width: `${pct}%` }} />
     </span>
   );
 }

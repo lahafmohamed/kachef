@@ -1051,7 +1051,8 @@ export default function Sessions() {
           {(todoCount > 0 || todoFilter) && (
             <Button
               variant={todoFilter ? 'secondary' : 'outline'}
-              className="shrink-0 px-3"
+              // Phones: a row of its own, so the search keeps the first one with الفلاتر
+              className="shrink-0 px-3 max-sm:order-1 max-sm:w-full"
               aria-pressed={!!todoFilter}
               onClick={() => patch({ todo: todoFilter ? '' : '1' })}
             >
@@ -1085,7 +1086,7 @@ export default function Sessions() {
         </div>
 
         {showFilters && (
-          <div id="session-more-filters" className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div id="session-more-filters" className="animate-reveal flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             {/* Searchable: the قادة list runs to 40+ names, and this is the "what did
                 he actually run this year" question — it matches مساعدين too. */}
             <SearchSelect

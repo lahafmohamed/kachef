@@ -329,7 +329,7 @@ function GuestsCard({ session, editable, hint, linkable, locked, branchList, onC
           <ul className="divide-y divide-border rounded-lg border border-border">
             {guests.map((g) => (
               <li key={g.id} className="flex min-h-11 items-center gap-2 px-3 py-1.5 sm:gap-3">
-                <span className="min-w-0 flex-1 truncate font-medium">{g.name}</span>
+                <span dir="auto" className="min-w-0 flex-1 truncate font-medium">{g.name}</span>
                 {/* On a phone the row needs the room for «Rattacher» */}
                 <Badge variant="outline" className={cn(canLink && 'max-sm:hidden')}>
                   {t('session.guest')}
@@ -507,7 +507,7 @@ function LinkGuestDialog({ session, guest, branchList, onClose, onLinked }) {
                     checked={picked === m.id}
                     onChange={() => setPicked(m.id)}
                   />
-                  <span className="min-w-0 flex-1 truncate font-medium">{memberName(m)}</span>
+                  <span dir="auto" className="min-w-0 flex-1 truncate font-medium">{memberName(m)}</span>
                   {m.score > 0 && <Badge variant="success">{t('session.linkGuestClose')}</Badge>}
                   {line(m) && <span className="shrink-0 truncate text-xs text-muted-foreground">{line(m)}</span>}
                 </label>

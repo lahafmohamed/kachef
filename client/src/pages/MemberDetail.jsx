@@ -170,7 +170,11 @@ function FactGroup({ title, children }) {
 function PhoneValue({ value }) {
   if (!value) return null;
   return (
-    <a href={telHref(value)} dir="ltr" className="focus-ring rounded-sm tabular-nums text-primary hover:underline">
+    <a
+      href={telHref(value)}
+      dir="ltr"
+      className="focus-ring relative rounded-sm tabular-nums text-primary before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:underline sm:before:content-none"
+    >
       {fmtPhone(value)}
     </a>
   );

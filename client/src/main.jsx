@@ -34,7 +34,14 @@ function DevAnnotation() {
     if (!import.meta.env.DEV) return;
     import('agentation').then((m) => setTool(() => m.Agentation)).catch(() => {});
   }, []);
-  return Tool ? <Tool endpoint="http://localhost:4747" /> : null;
+  if (!Tool) return null;
+  return (
+    <>
+      {/* Phones: above the bottom tabs — in Arabic the button sat on the first of them */}
+      <style>{`@media (max-width: 1023.98px) { [class*="styles-module__toolbar___"] { bottom: calc(var(--bottomnav-h) + 0.75rem) !important; } }`}</style>
+      <Tool endpoint="http://localhost:4747" />
+    </>
+  );
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(
