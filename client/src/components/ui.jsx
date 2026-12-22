@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
 import { displayError } from '../lib/errors';
 import { useBackDismiss } from '../lib/backDismiss';
+import { usePhoto } from '../lib/photos';
 import {
   Select as SelectRoot,
   SelectContent,
@@ -986,12 +987,14 @@ export function Badge({ variant = 'default', className, ...props }) {
   );
 }
 
-export function Avatar({ photo, name, className }) {
+/** A face, or the initials — which also stand in while the photo is on its way. */
+export function Avatar({ photo, name, className, eager }) {
   const base = 'h-10 w-10 shrink-0 rounded-full';
-  if (photo) {
+  const { ref, src, pending } = usePhoto(photo, { eager });
+  if (src) {
     return (
       <img
-        src={photo}
+        src={src}
         alt=""
         loading="lazy"
         className={cn(base, 'img-outline object-cover', className)}
@@ -1007,7 +1010,10 @@ export function Avatar({ photo, name, className }) {
     .toUpperCase();
   return (
     <div
+      ref={ref}
       aria-hidden="true"
+      // The PDF export waits for these (server/pdf.js)
+      data-photo-pending={pending ? '' : undefined}
       className={cn(
         base,
         'bg-primary ring-inset-light flex items-center justify-center text-xs font-semibold text-primary-foreground',

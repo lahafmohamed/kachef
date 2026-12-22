@@ -400,7 +400,7 @@ function PersonHeader({ person, children }) {
   const { t } = useTranslation();
   return (
     <div className="mt-5 flex items-start gap-4">
-      <Avatar photo={person.photo} name={avatarName(person)} className="h-16 w-16 text-xl" />
+      <Avatar photo={person.photo} name={avatarName(person)} className="h-16 w-16 text-xl" eager />
       <div className="min-w-0 flex-1">
         <H1 className="mt-0">{memberName(person)}</H1>
         {person.code && (

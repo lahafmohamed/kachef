@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fileToDataUrl } from '../utils';
+import { usePhoto } from '../lib/photos';
 import { Button, IconCamera, IconImage } from './ui';
 
 /* Profile photo: shoot it with the camera or pick an existing picture
@@ -11,6 +12,7 @@ export default function PhotoPicker({ value, onChange, label }) {
   const { t } = useTranslation();
   const cameraRef = useRef(null);
   const fileRef = useRef(null);
+  const { src } = usePhoto(value, { eager: true });
 
   async function pick(e) {
     const file = e.target.files?.[0];
@@ -28,8 +30,8 @@ export default function PhotoPicker({ value, onChange, label }) {
         aria-label={t(value ? 'member.changePhoto' : 'member.addPhoto')}
         className="focus-ring flex h-16 w-16 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-dashed border-input bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
       >
-        {value ? (
-          <img src={value} alt="" className="img-outline h-full w-full object-cover" />
+        {src ? (
+          <img src={src} alt="" className="img-outline h-full w-full object-cover" />
         ) : (
           <IconCamera className="h-6 w-6" />
         )}

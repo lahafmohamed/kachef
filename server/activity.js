@@ -21,6 +21,7 @@ const IGNORED = [
   /^\/api\/members\/filters$/,
   /^\/api\/push/,
   /^\/api\/presence/,
+  /^\/api\/photos/,
 ];
 // Loaded as form data behind other pages: a read of them is not a visit
 const IGNORED_READS = [/^\/api\/lookups/, /^\/api\/due-rates$/, /^\/api\/branches$/, /^\/api\/leaders$/];

@@ -2270,4 +2270,27 @@ function seedLeaders() {
   migrateAmanaHelpers();
 }
 
-module.exports = { db, seed, seedLeaders, migrate, migrateAmanaHelpers, tachkilaTemplate, SECTION_DEFS, sectionDef, leaderSections, leaderSectionSQL };
+// ---------- Requêtes préparées gardées ----------
+// Presque chaque route écrit db.prepare(`…`).get() sur place : SQLite relisait et planifiait
+// le même texte à chaque appel (456 fois pour un seul tableau de bord). Le texte est la clé :
+// un même texte rend la requête déjà préparée. Les textes qui portent une date ou des
+// identifiants changent sans fin, d'où la limite — la moins récemment servie sort.
+// À appeler après les migrations. Une requête est partagée : ne jamais changer son mode
+// (.pluck(), .raw(), .expand(), .bind()) ni la parcourir par .iterate().
+const STATEMENTS_MAX = 800;
+function cacheStatements() {
+  const prepare = db.prepare;
+  const kept = new Map();
+  db.prepare = function (sql) {
+    let stmt = kept.get(sql);
+    if (stmt) kept.delete(sql); // remise en fin de file, ci-dessous
+    else {
+      stmt = prepare.call(db, sql);
+      if (kept.size >= STATEMENTS_MAX) kept.delete(kept.keys().next().value);
+    }
+    kept.set(sql, stmt);
+    return stmt;
+  };
+}
+
+module.exports = { db, cacheStatements, seed, seedLeaders, migrate, migrateAmanaHelpers, tachkilaTemplate, SECTION_DEFS, sectionDef, leaderSections, leaderSectionSQL };

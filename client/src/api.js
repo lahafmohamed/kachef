@@ -197,6 +197,17 @@ async function download(path) {
   return { blob: await res.blob(), filename: m ? decodeURIComponent(m[1]) : null };
 }
 
+/** One face, by the address a list gave it (lib/photos.js). After the page's own data. */
+async function photo(address) {
+  const res = await send(address, { headers: authHeaders(), priority: 'low' });
+  if (!res.ok) throw await failure(res, address);
+  try {
+    return await res.blob();
+  } catch (e) {
+    throw networkError(e);
+  }
+}
+
 /** POST raw bytes (a file upload), with extra headers; JSON back. */
 async function upload(path, body, headers = {}) {
   const res = await send(
@@ -218,5 +229,6 @@ export const api = {
   put: (path, body) => request(path, { method: 'PUT', body: JSON.stringify(body) }),
   del: (path) => request(path, { method: 'DELETE' }),
   download,
+  photo,
   upload,
 };

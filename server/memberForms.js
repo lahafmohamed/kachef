@@ -14,6 +14,7 @@
 // qui ne change rien est une confirmation : elle se clôt seule, sans relecture.
 
 const crypto = require('crypto');
+const { columnsSQL, namePhoto } = require('./photos');
 
 const LINK_DAYS = 30;
 const PUBLIC_WINDOW_MS = 10 * 60 * 1000;
@@ -289,7 +290,7 @@ module.exports = function setupMemberForms(app, publicApi, deps) {
     list: (req, branch) =>
       db
         .prepare(
-          `SELECT m.*, b.section FROM members m JOIN branches b ON b.id = m.branch_id
+          `SELECT ${columnsSQL('m', 'm')}, b.section FROM members m JOIN branches b ON b.id = m.branch_id
             WHERE m.status = 'active' ${branch !== null ? 'AND m.branch_id = @branch' : ''}
             ${branchFilterSQL(req, 'm.branch_id')}
             ORDER BY b.sort_order, m.last_name, m.first_name`
@@ -302,7 +303,7 @@ module.exports = function setupMemberForms(app, publicApi, deps) {
       father_name: m.father_name,
       last_name: m.last_name,
       sex: m.sex,
-      photo: m.photo,
+      photo: namePhoto('m', m).photo,
       branch_id: m.branch_id,
       section: m.section,
       birth_date: m.birth_date,
@@ -338,7 +339,7 @@ module.exports = function setupMemberForms(app, publicApi, deps) {
     inScope: (req, l) => leaderOk(req, l),
     list: (req) =>
       db
-        .prepare(`SELECT l.* FROM leaders l WHERE l.status = 'active' ${leaderScopeSQL(req, 'l')} ORDER BY l.last_name, l.first_name`)
+        .prepare(`SELECT ${columnsSQL('l', 'l')} FROM leaders l WHERE l.status = 'active' ${leaderScopeSQL(req, 'l')} ORDER BY l.last_name, l.first_name`)
         .all(),
     scopeSQL: (req) => `JOIN leaders p ON p.id = f.leader_id WHERE 1=1 ${leaderScopeSQL(req, 'p')}`,
     row: (l) => ({
@@ -346,7 +347,7 @@ module.exports = function setupMemberForms(app, publicApi, deps) {
       first_name: l.first_name,
       father_name: l.father_name,
       last_name: l.last_name,
-      photo: l.photo,
+      photo: namePhoto('l', l).photo,
       section: l.section,
       birth_date: l.birth_date,
       phones: { self: l.phone },
@@ -497,6 +498,7 @@ module.exports = function setupMemberForms(app, publicApi, deps) {
   for (const kind of KINDS) {
     const { table, fk, route, guard, FIELDS } = kind;
     const latest = db.prepare(`SELECT * FROM ${table} WHERE id = (SELECT MAX(id) FROM ${table} WHERE ${fk} = ?)`);
+    const latestOfAll = db.prepare(`SELECT * FROM ${table} WHERE id IN (SELECT MAX(id) FROM ${table} GROUP BY ${fk})`);
     const byId = db.prepare(`SELECT * FROM ${table} WHERE id = ?`);
 
     // Les fiches actives de mon périmètre, ce qui manque à chacune, et où en est son dernier lien
@@ -505,8 +507,9 @@ module.exports = function setupMemberForms(app, publicApi, deps) {
       if (branch !== null && !branchOk(req, branch)) return res.status(403).json({ error: 'forbidden' });
       const keys = kind.keysFor(req);
       const now = new Date();
+      const forms = new Map(latestOfAll.all().map((f) => [f[fk], f]));
       const people = kind.list(req, branch).map((p) => {
-        const f = latest.get(p.id);
+        const f = forms.get(p.id);
         return {
           ...kind.row(p),
           missing: keys.filter((k) => kind.isMissing(p, k, now)),

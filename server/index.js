@@ -1,16 +1,19 @@
 const express = require('express');
+const compression = require('compression');
 const path = require('path');
 const fs = require('fs');
 const { renderPdf, chromiumMissing } = require('./pdf');
 const presence = require('./presence');
 const { setupCalendar } = require('./calendar');
 const crypto = require('crypto');
-const { db, seed, seedLeaders, migrate, migrateAmanaHelpers, tachkilaTemplate, SECTION_DEFS, sectionDef, leaderSections, leaderSectionSQL } = require('./db');
+const { db, cacheStatements, seed, seedLeaders, migrate, migrateAmanaHelpers, tachkilaTemplate, SECTION_DEFS, sectionDef, leaderSections, leaderSectionSQL } = require('./db');
 const { nameScore } = require('./nameSearch');
+const { setupPhotos, photoAddresses, photoSQL, columnsSQL, namePhoto, photoFromBody } = require('./photos');
 
 migrate();
 seed();
 seedLeaders();
+cacheStatements();
 
 // name_match(q, first, father, last): how well a search reads as a name — «mohamed
 // lahaf» finds محمد علي الحاف, in either script and any word order. 0 = not at all.
@@ -18,6 +21,9 @@ db.function('name_match', { deterministic: true, varargs: true }, (q, ...parts) 
 
 const app = express();
 app.set('trust proxy', 1);
+// JSON, scripts and styles travel compressed (nginx only did it for the HTML): a members
+// list or the app's code is 4 to 10 times lighter on a phone in 3G. Images already are.
+app.use(compression());
 // Answered by this very process only — the startup check below asks 127.0.0.1 for it
 const instanceProbe = crypto.randomBytes(16).toString('hex');
 app.use((req, res, next) =>
@@ -837,6 +843,10 @@ app.use('/api', (req, res, next) => {
     ? next()
     : res.status(403).json({ error: 'password_change_required' });
 });
+
+// The faces: lists name them, the browser fetches each one it shows (server/photos.js)
+app.use('/api', photoAddresses);
+setupPhotos(app);
 
 const requireAdmin = (req, res, next) =>
   req.user.role === 'admin' ? next() : res.status(403).json({ error: 'admin_only' });
@@ -1770,7 +1780,13 @@ function pendingPromotions({ ref } = {}) {
   const ladders = Object.fromEntries(SECTIONS.map((s) => [s, branches.filter((b) => b.section === s)]));
   // موقع كل فرقة في الفوج — الترقية تصعد فقط، و المقارنة بالموقع لا بالسنّ
   const rank = new Map(branches.map((b, i) => [b.id, i]));
-  const members = db.prepare("SELECT * FROM members WHERE status = 'active'").all();
+  const members = db
+    .prepare(
+      `SELECT m.id, m.code, m.first_name, m.father_name, m.last_name, m.birth_date, m.branch_id,
+              ${photoSQL('m', 'm')} AS photo
+         FROM members m WHERE m.status = 'active'`
+    )
+    .all();
   const out = [];
   for (const m of members) {
     const cur = byId[m.branch_id];
@@ -1838,7 +1854,7 @@ function upcomingBirthdays() {
 
   const members = db
     .prepare(
-      `SELECT m.id, m.first_name, m.father_name, m.last_name, m.photo, m.birth_date, m.branch_id,
+      `SELECT m.id, m.first_name, m.father_name, m.last_name, ${photoSQL('m', 'm')} AS photo, m.birth_date, m.branch_id,
               b.name_fr AS branch_name_fr, b.name_ar AS branch_name_ar
          FROM members m LEFT JOIN branches b ON b.id = m.branch_id
         WHERE m.status = 'active' AND substr(m.birth_date, 6, 5) IN (?, ?)`
@@ -1849,7 +1865,7 @@ function upcomingBirthdays() {
   // إلى ملف القائد.
   const leaders = db
     .prepare(
-      `SELECT l.id, l.first_name, l.father_name, l.last_name, l.photo, l.birth_date, l.section,
+      `SELECT l.id, l.first_name, l.father_name, l.last_name, ${photoSQL('l', 'l')} AS photo, l.birth_date, l.section,
               NULL AS branch_id, NULL AS branch_name_fr, NULL AS branch_name_ar
          FROM leaders l
         WHERE l.status = 'active' AND substr(l.birth_date, 6, 5) IN (?, ?)`
@@ -2020,9 +2036,11 @@ function attributedAttendanceMany(members, opts = {}) {
     if (!periods.has(id)) periods.set(id, []);
     periods.get(id).push(p);
   }
-  for (const { member_id: id, ...r } of attendanceRowsManyStmt.all(ids, todayISO())) {
-    if (!raw.has(id)) raw.set(id, []);
-    raw.get(id).push(r);
+  // La ligne telle quelle : en copier 3 000 pour en ôter member_id coûtait autant que la requête
+  for (const r of attendanceRowsManyStmt.all(ids, todayISO())) {
+    const mine = raw.get(r.member_id);
+    if (mine) mine.push(r);
+    else raw.set(r.member_id, [r]);
   }
   for (const m of members) {
     const periodsAsc = periods.get(m.id) || [];
@@ -2132,7 +2150,7 @@ app.get('/api/branches/overview', requirePerm('branches.read'), (req, res) => {
       )
       .get();
   const leadersStmt = db.prepare(
-    `SELECT a.id, a.title, a.leader_id, l.code, l.first_name, l.father_name, l.last_name, l.photo
+    `SELECT a.id, a.title, a.leader_id, l.code, l.first_name, l.father_name, l.last_name, ${photoSQL('l', 'l')} AS photo
      FROM assignments a LEFT JOIN leaders l ON l.id = a.leader_id
      WHERE a.branch_id = ? AND a.year = ?
      ORDER BY a.sort_order, a.id`
@@ -2201,7 +2219,7 @@ app.get('/api/branches/:id/sessions', requirePerm('branches.read'), (req, res) =
     .map((s) => ({ ...s, counted: !!s.counted, unconfirmed: !!s.unconfirmed, matalib: JSON.parse(s.matalib || '[]') }));
 
   const attendeesStmt = db.prepare(
-    `SELECT a.status, m.id, m.first_name, m.father_name, m.last_name, m.photo
+    `SELECT a.status, m.id, m.first_name, m.father_name, m.last_name, ${photoSQL('m', 'm')} AS photo
      FROM attendance a JOIN members m ON m.id = a.member_id
      WHERE a.session_id = ? AND COALESCE(a.branch_id, m.branch_id) = ?
        AND a.status != 'unmarked'
@@ -2786,7 +2804,7 @@ app.get('/api/branches/:id/groups', requirePerm('branches.read'), (req, res) => 
     // العناصر غير النشطين يظهرون أيضًا: توزيعهم محفوظ، و عودتهم لا تحتاج إعادة توزيع
     members: db
       .prepare(
-        `SELECT id, first_name, father_name, last_name, photo, status, group_id, birth_date FROM members
+        `SELECT id, first_name, father_name, last_name, ${photoSQL('m')} AS photo, status, group_id, birth_date FROM members
          WHERE branch_id = ? ORDER BY status != 'active', last_name, first_name`
       )
       .all(branch.id),
@@ -2918,7 +2936,7 @@ const RESP_LIMIT_DEFAULTS = { group_min: 5, group_max: 8, unit_max: 33 };
 
 const responsibilitySQL = `SELECT r.id, r.member_id, r.branch_id, r.group_id, r.role, r.label, r.start_date,
     r.end_date, r.end_reason, r.assigned_by, r.ended_by, COALESCE(g.name, r.group_name) AS group_name,
-    m.first_name, m.father_name, m.last_name, m.photo
+    m.first_name, m.father_name, m.last_name, ${photoSQL('m', 'm')} AS photo
   FROM member_responsibilities r JOIN members m ON m.id = r.member_id
   LEFT JOIN branch_groups g ON g.id = r.group_id`;
 
@@ -3219,9 +3237,13 @@ const LOOKUP_KINDS = Object.keys(LOOKUP_COLUMNS);
 function lookupList(kind) {
   return db
     .prepare(
-      `SELECT lv.*,
-              (SELECT COUNT(*) FROM members m WHERE TRIM(m.${LOOKUP_COLUMNS[kind]}) = lv.label) AS usage_count
-         FROM lookup_values lv WHERE lv.kind = ? ORDER BY lv.sort_order, lv.label`
+      // Les fiches comptées en une lecture, pas une par valeur de la liste ; NOCASE comme
+      // lookup_values.label : «Zone 4» et «zone 4» sont la même valeur
+      `WITH used AS MATERIALIZED (
+         SELECT TRIM(${LOOKUP_COLUMNS[kind]}) COLLATE NOCASE AS label, COUNT(*) AS n FROM members GROUP BY 1)
+       SELECT lv.*, COALESCE(u.n, 0) AS usage_count
+         FROM lookup_values lv LEFT JOIN used u ON lv.label = u.label
+        WHERE lv.kind = ? ORDER BY lv.sort_order, lv.label`
     )
     .all(kind);
 }
@@ -3428,7 +3450,7 @@ app.get('/api/members', requirePerm('members.read'), (req, res) => {
     missing, follow,
   } = req.query;
   const canContact = hasPerm(req, 'members.contact');
-  let sql = `SELECT m.*, b.name_fr AS branch_name_fr, b.name_ar AS branch_name_ar,
+  let sql = `SELECT ${columnsSQL('m', 'm')}, b.name_fr AS branch_name_fr, b.name_ar AS branch_name_ar,
                g.name AS group_name,
                (SELECT json_group_array(json_object('role', r.role, 'label', r.label))
                   FROM member_responsibilities r WHERE r.member_id = m.id AND r.end_date IS NULL) AS roles_json
@@ -3635,7 +3657,7 @@ app.get('/api/members/:id', requirePerm('members.read'), (req, res) => {
   });
   res.json(
     stripContact(req, {
-      ...m,
+      ...namePhoto('m', m),
       age: calcAge(m.birth_date),
       stats: { ...currentStats, requirements_earned: earned.length, earned_numbers: earned },
       // الاشتراكات المدفوعة تراكميًّا منذ الانتساب — عبر الفرق كلها، فالترقية لا تصفّر
@@ -3711,12 +3733,13 @@ function createMember(req, b) {
 app.post('/api/members', requirePerm('members.create'), (req, res) => {
   const { created, status, ...error } = createMember(req, req.body);
   if (!created) return res.status(status).json(error);
-  res.status(201).json(stripContact(req, created));
+  res.status(201).json(stripContact(req, namePhoto('m', created)));
 });
 
 app.put('/api/members/:id', requirePerm('members.edit'), (req, res) => {
   const existing = db.prepare('SELECT * FROM members WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'member not found' });
+  req.body.photo = photoFromBody(req.body.photo, 'm', existing);
   const err = validateMember(req.body, existing);
   if (err) return res.status(400).json({ error: err });
   // Both the member's current فرقة and the one being assigned must be in scope
@@ -3797,7 +3820,7 @@ app.put('/api/members/:id', requirePerm('members.edit'), (req, res) => {
   })();
   const updated = db.prepare('SELECT * FROM members WHERE id = ?').get(req.params.id);
   auditEvent(req, 'update', 'member', existing.id, existing, updated);
-  res.json(stripContact(req, updated));
+  res.json(stripContact(req, namePhoto('m', updated)));
 });
 
 // الأرشفة لا تمحو شيئًا: العنصر يخرج من الأنشطة و الترفيعات و العدّ، و يبقى
@@ -3845,7 +3868,7 @@ app.post('/api/members/:id/restore', requirePerm('members.edit'), (req, res) => 
   ).run(existing.id);
   const updated = db.prepare('SELECT * FROM members WHERE id = ?').get(existing.id);
   auditEvent(req, 'restore', 'member', existing.id, existing, updated);
-  res.json(stripContact(req, updated));
+  res.json(stripContact(req, namePhoto('m', updated)));
 });
 
 // ---------- Suppression définitive (admin) ----------
@@ -4203,7 +4226,7 @@ const missingBirthDateSQL = (req) => `FROM members m JOIN branches b ON b.id = m
 app.get('/api/promotions/missing-birth-date', requirePerm('promotions.read'), (req, res) => {
   const rows = db
     .prepare(
-      `SELECT m.id, m.first_name, m.father_name, m.last_name, m.photo, m.branch_id,
+      `SELECT m.id, m.first_name, m.father_name, m.last_name, ${photoSQL('m', 'm')} AS photo, m.branch_id,
               b.name_fr AS branch_name_fr, b.name_ar AS branch_name_ar
         ${missingBirthDateSQL(req)}
         ORDER BY b.sort_order, m.last_name, m.first_name`
@@ -4227,7 +4250,7 @@ function ageGroupRealignments(req) {
     const byId = Object.fromEntries(groups.map((g) => [g.id, g]));
     const moves = db
       .prepare(
-        `SELECT id, first_name, father_name, last_name, photo, birth_date, group_id
+        `SELECT id, first_name, father_name, last_name, ${photoSQL('m')} AS photo, birth_date, group_id
            FROM members WHERE branch_id = ? AND status = 'active' AND birth_date IS NOT NULL
           ORDER BY last_name, first_name`
       )
@@ -4436,7 +4459,7 @@ function assignmentsForYear(year, section = null) {
   if (!year) return [];
   return db
     .prepare(
-      `SELECT a.*, l.first_name, l.father_name, l.last_name, l.photo,
+      `SELECT a.*, l.first_name, l.father_name, l.last_name, ${photoSQL('l', 'l')} AS photo,
         b.name_fr AS branch_name_fr, b.name_ar AS branch_name_ar, g.name AS group_name
        FROM assignments a
        LEFT JOIN leaders l ON l.id = a.leader_id
@@ -4693,7 +4716,7 @@ app.get(
     res.json(
       db
         .prepare(
-          `SELECT id, first_name, father_name, last_name, photo, status, section
+          `SELECT id, first_name, father_name, last_name, ${photoSQL('l', 'l')} AS photo, status, section
            FROM leaders l WHERE 1=1${leaderScopeSQL(req)} ORDER BY status != 'active', last_name, first_name`
         )
         .all()
@@ -4711,7 +4734,7 @@ app.get('/api/leaders', requirePerm('leaders.read'), (req, res) => {
        WHERE ls.leader_id = l.id AND s.date <= @today AND ${cond}${periodSQL(period)})`;
   const rows = db
     .prepare(
-      `SELECT l.*,
+      `SELECT ${columnsSQL('l', 'l')},
         (SELECT u.id FROM users u WHERE u.leader_id = l.id AND u.active = 1 LIMIT 1) AS account_user_id,
         (SELECT u.username FROM users u WHERE u.leader_id = l.id AND u.active = 1 LIMIT 1) AS account_username,
         ${mine("s.kind != 'visit'")} AS sessions_count,
@@ -4836,7 +4859,7 @@ app.get('/api/leaders/:id', requirePerm('leaders.read'), (req, res) => {
   const years = cardYears();
   const selectedYear = years.includes(normYear(req.query.year)) ? normYear(req.query.year) : years[0];
   res.json({
-    ...publicLeader(stripLeaderContact(req, l)),
+    ...publicLeader(stripLeaderContact(req, namePhoto('l', l))),
     year,
     current_roles: assignments.filter((a) => a.year === year),
     assignments,
@@ -5040,7 +5063,7 @@ app.post('/api/leaders', requirePerm('leaders.manage'), (req, res) => {
     return res.status(403).json({ error: 'leader_outside_section' });
   const { created, status, error } = createLeader(req, b, section);
   if (!created) return res.status(status).json({ error });
-  res.status(201).json(publicLeader(created));
+  res.status(201).json(publicLeader(namePhoto('l', created)));
 });
 
 // ---------- اشتراك القادة الشهري ----------
@@ -5117,7 +5140,7 @@ app.get('/api/leader-dues', requirePerm('leaders.dues'), (req, res) => {
   // القادة الفعّالون، و من أُرشف منهم و قد دفع شيئًا في هذه السنة — دفعه لا يختفي من الجدول
   const leaders = db
     .prepare(
-      `SELECT l.id, l.first_name, l.father_name, l.last_name, l.photo, l.status, l.section
+      `SELECT l.id, l.first_name, l.father_name, l.last_name, ${photoSQL('l', 'l')} AS photo, l.status, l.section
        FROM leaders l
        WHERE (l.status = 'active' OR EXISTS (
                SELECT 1 FROM leader_dues d WHERE d.leader_id = l.id AND d.month >= ? AND d.month <= ?))
@@ -5678,7 +5701,7 @@ const isLate = (months, current = currentMonth()) => months.some((m) => m < curr
 // withCurrent : aussi ceux qui ne doivent que le mois en cours.
 function duesArrears(req, { branch = null, year = null, withCurrent = false } = {}) {
   const params = [];
-  let sql = `SELECT m.id, m.code, m.first_name, m.father_name, m.last_name, m.branch_id, m.photo,
+  let sql = `SELECT m.id, m.code, m.first_name, m.father_name, m.last_name, m.branch_id, ${photoSQL('m', 'm')} AS photo,
                m.member_phone, m.father_phone, m.mother_phone,
                ${MEMBER_DUES_COLS.split(', ').map((c) => `m.${c}`).join(', ')},
                b.name_fr AS branch_name_fr, b.name_ar AS branch_name_ar, b.sort_order AS branch_sort,
@@ -5813,6 +5836,7 @@ app.delete('/api/due-rates/:id', requireAdmin, (req, res) => {
 app.put('/api/leaders/:id', requirePerm('leaders.manage'), (req, res) => {
   const existing = db.prepare('SELECT * FROM leaders WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'leader not found' });
+  req.body.photo = photoFromBody(req.body.photo, 'l', existing);
   const err = validateLeader(req.body);
   if (err) return res.status(400).json({ error: err });
   const b = req.body;
@@ -5855,7 +5879,7 @@ app.put('/api/leaders/:id', requirePerm('leaders.manage'), (req, res) => {
   );
   const updated = db.prepare('SELECT * FROM leaders WHERE id = ?').get(req.params.id);
   auditEvent(req, 'update', 'leader', existing.id, publicLeader(existing), publicLeader(updated));
-  res.json(publicLeader(updated));
+  res.json(publicLeader(namePhoto('l', updated)));
 });
 
 app.delete('/api/leaders/:id', requirePerm('leaders.delete'), (req, res) => {
@@ -6237,7 +6261,7 @@ function syncAmanaRoll(roll) {
 }
 
 const amanaRollEntriesStmt = db.prepare(
-  `SELECT e.leader_id, e.role, e.status, e.reason, l.first_name, l.father_name, l.last_name, l.photo
+  `SELECT e.leader_id, e.role, e.status, e.reason, l.first_name, l.father_name, l.last_name, ${photoSQL('l', 'l')} AS photo
    FROM amana_roll_entries e JOIN leaders l ON l.id = e.leader_id
    WHERE e.roll_id = ?
    ORDER BY e.role = 'helper', l.first_name, l.last_name`
@@ -6370,7 +6394,7 @@ app.get('/api/amanat/:id/rolls', requirePerm('leaders.read'), (req, res) => {
   const ids = [...new Set([...team.map((m) => m.leader_id), ...counts.keys()])];
   const people = new Map(
     (ids.length
-      ? db.prepare(`SELECT id, code, first_name, father_name, last_name, photo FROM leaders WHERE id IN (${ids.join(',')})`).all()
+      ? db.prepare(`SELECT id, code, first_name, father_name, last_name, ${photoSQL('l')} AS photo FROM leaders WHERE id IN (${ids.join(',')})`).all()
       : []
     ).map((l) => [l.id, l])
   );
@@ -7198,7 +7222,7 @@ app.get('/api/sessions/:id', requirePerm('sessions.read'), (req, res) => {
   const lastPromotionStmt = db.prepare('SELECT MAX(effective_date) AS d FROM member_branch_history WHERE member_id = ?');
   const roster = s.kind === 'group' ? [] : db
     .prepare(
-      `SELECT m.id, m.code, m.first_name, m.father_name, m.last_name, m.photo,
+      `SELECT m.id, m.code, m.first_name, m.father_name, m.last_name, ${photoSQL('m', 'm')} AS photo,
               COALESCE(a.branch_id, m.branch_id) AS branch_id,
               a.group_id, g.name AS group_name, NULLIF(a.status, 'unmarked') AS status,
               a.paid, a.reason, a.visit_met, a.visit_topics, a.visit_note, a.visit_followup
@@ -7224,7 +7248,7 @@ app.get('/api/sessions/:id', requirePerm('sessions.read'), (req, res) => {
     s.kind === 'leaders'
       ? db
           .prepare(
-            `SELECT l.id AS leader_id, l.code, sl.role, sl.status, l.first_name, l.father_name, l.last_name, l.photo
+            `SELECT l.id AS leader_id, l.code, sl.role, sl.status, l.first_name, l.father_name, l.last_name, ${photoSQL('l', 'l')} AS photo
              FROM leaders l LEFT JOIN session_leaders sl ON sl.leader_id = l.id AND sl.session_id = ?
              WHERE ${leaderSectionSQL(s.section, 'l.section')} AND (l.status = 'active' OR sl.status IS NOT NULL)
              ORDER BY sl.role = 'main' DESC, l.last_name, l.first_name`
@@ -7232,7 +7256,7 @@ app.get('/api/sessions/:id', requirePerm('sessions.read'), (req, res) => {
           .all(s.id)
       : db
           .prepare(
-            `SELECT sl.leader_id, l.code, sl.role, sl.status, l.first_name, l.father_name, l.last_name, l.photo
+            `SELECT sl.leader_id, l.code, sl.role, sl.status, l.first_name, l.father_name, l.last_name, ${photoSQL('l', 'l')} AS photo
              FROM session_leaders sl JOIN leaders l ON l.id = sl.leader_id
              WHERE sl.session_id = ?
              ORDER BY sl.role = 'helper', l.last_name, l.first_name`
@@ -7452,7 +7476,7 @@ app.get('/api/sessions/:id/guests/:guestId/candidates', requirePerm('sessions.at
   const list = myBranchesOfSession(req, t.s.id).map(intOr).join(',') || -1;
   const members = db
     .prepare(
-      `SELECT m.id, m.code, m.first_name, m.father_name, m.last_name, m.photo, m.branch_id, m.group_id,
+      `SELECT m.id, m.code, m.first_name, m.father_name, m.last_name, ${photoSQL('m', 'm')} AS photo, m.branch_id, m.group_id,
               g.name AS group_name, NULLIF(a.status, 'unmarked') AS status
        FROM members m
        LEFT JOIN branch_groups g ON g.id = m.group_id
@@ -9112,7 +9136,7 @@ const EVENT_PARTICIPANT_SQL = `
     COALESCE(m.first_name, l.first_name) AS first_name,
     COALESCE(m.father_name, l.father_name) AS father_name,
     COALESCE(m.last_name, l.last_name) AS last_name,
-    COALESCE(m.photo, l.photo) AS photo,
+    COALESCE(${photoSQL('m', 'm')}, ${photoSQL('l', 'l')}) AS photo,
     COALESCE(m.status, l.status) AS status,
     m.branch_id, m.group_id, g.name AS group_name,
     b.name_fr AS branch_name_fr, b.name_ar AS branch_name_ar,
@@ -9156,7 +9180,7 @@ const staffOf = (eventId) =>
   db
     .prepare(
       `SELECT st.id, st.role, st.title, st.leader_id, st.name,
-         l.first_name, l.father_name, l.last_name, l.photo, l.status AS leader_status
+         l.first_name, l.father_name, l.last_name, ${photoSQL('l', 'l')} AS photo, l.status AS leader_status
        FROM event_staff st LEFT JOIN leaders l ON l.id = st.leader_id
        WHERE st.event_id = ? ORDER BY st.id`
     )
@@ -10174,7 +10198,7 @@ function eventHealthMap(req, ev) {
   const out = new Map();
   for (const m of db
     .prepare(
-      `SELECT m.* FROM members m JOIN event_participants p ON p.member_id = m.id
+      `SELECT ${columnsSQL('m', 'm')} FROM members m JOIN event_participants p ON p.member_id = m.id
        WHERE p.event_id = ? AND p.withdrawn_at IS NULL`
     )
     .all(ev.id))
@@ -10624,7 +10648,7 @@ const attendeesOf = (meetingId) =>
   db
     .prepare(
       `SELECT a.id, a.guest, a.leader_id, a.status, COALESCE(${fullNameSQL('l')}, a.name) AS name,
-         l.first_name, l.father_name, l.last_name, l.photo, l.status AS leader_status
+         l.first_name, l.father_name, l.last_name, ${photoSQL('l', 'l')} AS photo, l.status AS leader_status
        FROM meeting_attendees a LEFT JOIN leaders l ON l.id = a.leader_id
        WHERE a.meeting_id = ?
        ORDER BY a.guest, CASE WHEN a.guest = 1 THEN a.id END, COALESCE(l.last_name, a.name), l.first_name, a.id`

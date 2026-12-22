@@ -93,7 +93,9 @@ async function renderPdf({ url, token, lang = 'fr', section = null, timeoutMs = 
       err.code = 'pdf_page_error';
       throw err;
     }
-    // Fonts and photos still loading would print as boxes and blanks
+    // Fonts and photos still loading would print as boxes and blanks. A photo is first
+    // fetched with the token (client/src/lib/photos.js), then drawn as an image.
+    await page.waitForFunction(() => !document.querySelector('[data-photo-pending]'), { timeout: timeoutMs });
     await page.evaluate(
       () =>
         Promise.all([
