@@ -103,6 +103,52 @@ const BLOOD_TYPES = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 // الدورات التدريبية، بترتيب تدرّجها — مطابقة لـ TRAINING_COURSES في الخادم
 const TRAINING_COURSES = ['qaid', 'chara', 'mudarrib', 'qaid_tadrib', 'moed_haqiba'];
 
+/**
+ * The quartier lists of the form. SearchSelect takes bare labels; a value taken off
+ * the list stays shown on the قائد who has it, it is just no longer offered. A
+ * quartier added mid-form joins the list; a duplicate is no failure, it is there.
+ */
+function useLeaderLookups(skip) {
+  const toast = useToast();
+  const res = useFetch('/lookups', { skip });
+  const lists = {
+    residence_abidjan: (res.data?.residence_abidjan || []).map((v) => v.label),
+    residence_lebanon: (res.data?.residence_lebanon || []).map((v) => v.label),
+  };
+  async function create(kind, label) {
+    const wanted = String(label).trim();
+    try {
+      const row = await api.post('/lookups', { kind, label: wanted });
+      res.reload({ quiet: true });
+      return row.label;
+    } catch (err) {
+      if (err.message === 'duplicate label') {
+        const existing = (res.data?.[kind] || []).find((v) => v.label.toLowerCase() === wanted.toLowerCase());
+        return existing?.label || wanted;
+      }
+      toast.error(displayError(err));
+      return null;
+    }
+  }
+  return { lists, create };
+}
+
+/**
+ * The same form, opened from the قائد's own page (LeaderDetail loads it on demand).
+ * Only the file's own fields go back: the page's record also carries his أنشطة,
+ * his بطاقة and the rest, which the PUT has no use for.
+ */
+export function LeaderEditForm({ leader, onSaved, onCancel }) {
+  const { lists, create } = useLeaderLookups(false);
+  const initial = {
+    ...Object.fromEntries(Object.keys(EMPTY_LEADER).map((k) => [k, leader[k] ?? EMPTY_LEADER[k]])),
+    id: leader.id,
+    section: leader.section,
+    roles: leader.current_roles,
+  };
+  return <LeaderForm initial={initial} lookups={lists} onCreateLookup={create} onSaved={onSaved} onCancel={onCancel} />;
+}
+
 function LeaderForm({ initial, lookups, onCreateLookup, onSaved, onCancel }) {
   const { t } = useTranslation();
   const { section: onScreen } = useSection();
@@ -1606,37 +1652,11 @@ export default function Leaders() {
   const { section: onScreen } = useSection();
   const bothSections = !onScreen;
   // Les listes de quartiers / regions ne servent qu'au formulaire (leaders.manage)
-  const lookupsRes = useFetch('/lookups', { skip: !canManageLeaders });
+  const { lists: lookupLists, create: createLookup } = useLeaderLookups(!canManageLeaders);
   const tachkilaRes = useFetch(year ? `/tachkila?year=${encodeURIComponent(year)}` : '/tachkila');
 
   const leaders = leadersRes.data || [];
   const branches = branchesRes.data || [];
-  // SearchSelect prend des libelles nus ; une valeur retiree de la liste reste
-  // affichee sur le chef qui la porte, elle n'est simplement plus proposable.
-  const lookupLists = {
-    residence_abidjan: (lookupsRes.data?.residence_abidjan || []).map((v) => v.label),
-    residence_lebanon: (lookupsRes.data?.residence_lebanon || []).map((v) => v.label),
-  };
-
-  // Un quartier ajoute en pleine saisie rejoint la liste : le prochain formulaire
-  // le trouve pret. Un doublon n'est pas un echec, l'entree existe deja.
-  async function createLookup(kind, label) {
-    const wanted = String(label).trim();
-    try {
-      const row = await api.post('/lookups', { kind, label: wanted });
-      lookupsRes.reload({ quiet: true });
-      return row.label;
-    } catch (err) {
-      if (err.message === 'duplicate label') {
-        const existing = (lookupsRes.data?.[kind] || []).find(
-          (v) => v.label.toLowerCase() === wanted.toLowerCase()
-        );
-        return existing?.label || wanted;
-      }
-      toast.error(displayError(err));
-      return null;
-    }
-  }
   const tachkila = tachkilaRes.data || {
     years: [],
     year: null,

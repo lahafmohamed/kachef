@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { renderPdf, chromiumMissing } = require('./pdf');
 const presence = require('./presence');
+const { setupCalendar } = require('./calendar');
 const crypto = require('crypto');
 const { db, seed, seedLeaders, migrate, migrateAmanaHelpers, tachkilaTemplate, SECTION_DEFS, sectionDef, leaderSections, leaderSectionSQL } = require('./db');
 const { nameScore } = require('./nameSearch');
@@ -23,6 +24,12 @@ app.use((req, res, next) =>
   req.headers['x-instance-probe'] === instanceProbe ? res.status(204).end() : next()
 );
 app.use(express.json({ limit: '10mb' }));
+// Un paramètre de requête est une chaîne : ?branch=a&branch=b (tableau) ou ?x[y]=1 (objet)
+// sont ignorés, au lieu de faire tomber les routes qui l'attendent en texte
+app.use((req, res, next) => {
+  for (const k of Object.keys(req.query)) if (typeof req.query[k] !== 'string') delete req.query[k];
+  next();
+});
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -629,8 +636,20 @@ const passwordError = (password) => {
   return null;
 };
 
+// The address rate limits count by. Behind nginx (TCP peer on loopback) its X-Real-IP,
+// which nginx overwrites; otherwise the peer itself. If a local proxy sends no X-Real-IP,
+// fall back to req.ip rather than lumping every visitor under 127.0.0.1 (one shared
+// counter would lock all parents out of the public form at once).
+function clientIp(req) {
+  const peer = req.socket.remoteAddress;
+  const real = req.headers['x-real-ip'];
+  if (['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer))
+    return real ? String(real) : req.ip || peer;
+  return peer || 'unknown';
+}
+
 function loginAttemptKey(req, username) {
-  return `${req.ip || req.socket.remoteAddress || 'unknown'}:${String(username || '').trim().toLowerCase()}`;
+  return `${clientIp(req)}:${String(username || '').trim().toLowerCase()}`;
 }
 
 function loginBlocked(key) {
@@ -824,6 +843,9 @@ const requireAdmin = (req, res, next) =>
 
 // Who has the app open, and on which page: the admin's «en ligne» pill (server/presence.js)
 presence.setupPresence(app, { db, requireAdmin });
+
+// التقويم: hijri events, public holidays, and the day each month began (server/calendar.js)
+setupCalendar(app, { db, requireAdmin, auditEvent });
 
 // ---------- الأقسام: الفتيان، الفتيات، الفرنكوفون ----------
 // كل فرقة و كل قائد و كل نشاط و كل توصيف من قسم واحد (SECTION_DEFS في db.js). الحساب
@@ -1725,12 +1747,20 @@ function matalibProgress(memberId, branch) {
   };
 }
 
+// Un عنصر est signalé un mois avant d'atteindre l'âge de la فرقة suivante, pour que le
+// ترفيع se prépare : il apparaît «Éligible le …», sans case à cocher.
+const PROMOTION_NOTICE_MONTHS = 1;
+
 // ref (YYYY-MM-DD, défaut aujourd'hui) : l'âge se compte à cette date — «fin d'année
-// scoute» montre qui sera éligible au 31 août. Ceux qui ne le sont qu'à ref portent
-// upcoming:true + eligible_on ; la validation rappelle sans ref, donc compte aujourd'hui.
+// scoute» montre qui sera éligible au 31 août. La liste regarde jusqu'à ref ou à un mois,
+// le plus loin des deux. Ceux qui ne sont éligibles qu'à cette date portent upcoming:true
+// + eligible_on ; la validation les écarte, l'âge y compte au jour même.
 function pendingPromotions({ ref } = {}) {
   const today = new Date();
   const refDate = ref && ref > todayISO() ? new Date(ref + 'T00:00:00') : null;
+  const notice = new Date(today);
+  notice.setMonth(notice.getMonth() + PROMOTION_NOTICE_MONTHS);
+  const ahead = refDate && refDate > notice ? refDate : notice;
   // فرقة كل الأعمار خارج سلّم السنّ: عناصرها يبقون فيها، و لا يُرقّى إليها أحد.
   // عنصرٌ فيها يسقط أدناه عند !cur.
   const branches = getBranches().filter((b) => !b.all_ages);
@@ -1745,27 +1775,34 @@ function pendingPromotions({ ref } = {}) {
   for (const m of members) {
     const cur = byId[m.branch_id];
     if (!cur || cur.max_age === null) continue;
-    const age = calcAge(m.birth_date, refDate || today);
+    const ageNow = calcAge(m.birth_date, today);
     // بلا تاريخ ميلاد لا يُعرف السنّ، فلا تُقترح ترفيعة: الفرقة تُغيَّر يدويًا من ملفّه
-    if (age === null) continue;
+    if (ageNow === null) continue;
     // حدود الفرق متقاطعة قصدًا (الكشافة ١٢–١٤، الجوالة ١٤–١٨): ابن الأربعة عشر
     // بلغ أدنى سنّ الجوالة و هو بعدُ في سنّ الكشافة. فالترقية تُقترح ببلوغ الفرقة
     // الأعلى لا بتجاوز أقصى سنّ فرقته — و إلا ظلّ المتقاطعون بلا ترقية أبدًا.
     const ladder = ladders[cur.section] || [];
-    const target = targetBranchFor(age, ladder);
+    // Jamais plus haut que la فرقة suivante : les âges se chevauchent (14 ans = الكشافة et
+    // الجوالة), un عنصر de الأشبال ne saute pas الكشافة
+    const next = ladder[ladder.findIndex((b) => b.id === cur.id) + 1];
+    const capped = (t) => (t && next && rank.get(t.id) > rank.get(next.id) ? next : t);
+    // Déjà éligible aujourd'hui : la cible est celle du jour, pas celle dans `ahead`
+    // (sinon un عنصر de 13 ans qui en aura 14 sauterait la فرقة suivante)
+    const nowTarget = capped(targetBranchFor(ageNow, ladder));
+    const readyNow = nowTarget && rank.get(nowTarget.id) > rank.get(cur.id);
+    const target = readyNow ? nowTarget : capped(targetBranchFor(calcAge(m.birth_date, ahead), ladder));
     // فرقة أدنى تعني عنصرًا وُضع فوق سنّه: ذاك تصحيح يدوي لا ترقية
     if (!target || rank.get(target.id) <= rank.get(cur.id)) continue;
-    // Éligible à ref mais pas encore aujourd'hui : à venir, date = anniversaire de min_age
+    // Éligible d'ici `ahead` mais pas encore aujourd'hui : à venir, date = anniversaire de min_age
     let upcoming = false;
     let eligibleOn = null;
-    if (refDate) {
-      const nowTarget = targetBranchFor(calcAge(m.birth_date, today), ladder);
-      if (!nowTarget || rank.get(nowTarget.id) <= rank.get(cur.id)) {
-        upcoming = true;
-        const y = Number(m.birth_date.slice(0, 4)) + target.min_age;
-        eligibleOn = `${y}${m.birth_date.slice(4, 10)}`;
-      }
+    if (!readyNow) {
+      upcoming = true;
+      const y = Number(m.birth_date.slice(0, 4)) + target.min_age;
+      eligibleOn = `${y}${m.birth_date.slice(4, 10)}`;
     }
+    // L'âge affiché : à ref («fin d'année»), sinon celui du jour — pas celui dans un mois
+    const age = refDate ? calcAge(m.birth_date, refDate) : ageNow;
     out.push({
       upcoming,
       eligible_on: eligibleOn,
@@ -2113,10 +2150,10 @@ app.get('/api/branches/overview', requirePerm('branches.read'), (req, res) => {
     db
       .prepare(
         `SELECT id, title, date FROM sessions s
-          WHERE kind = 'activity' AND ${sessionInBranchSQL(id)}
+          WHERE kind = 'activity' AND ${sessionInBranchSQL(id)} AND date <= ?
           ORDER BY date DESC, id DESC LIMIT 1`
       )
-      .get();
+      .get(todayISO());
 
   const rows = branches.map((b) => {
     const members = membersStmt.get(b.id);
@@ -2191,8 +2228,8 @@ app.get('/api/branches/:id/sessions', requirePerm('branches.read'), (req, res) =
 });
 
 // ---------- الخطة السنوية ----------
-// خطة كل فرقة على مدار السنة الكشفية، مكتوبة بالأيام: عادةً نشاط كل سبت، مع إمكانية
-// برمجة أي يوم آخر. التحقيق لا يُخزَّن أبدًا، بل يُستنتج من الأنشطة:
+// خطة كل فرقة على مدار السنة الميلادية (كانون الثاني → كانون الأول)، مكتوبة بالأيام:
+// عادةً نشاط كل سبت، مع إمكانية برمجة أي يوم آخر. خطة السنة التالية تُقرَّر في كانون الأول. التحقيق لا يُخزَّن أبدًا، بل يُستنتج من الأنشطة:
 //   - القائد يختار بند الخطة عند إنشاء النشاط  → ربط صريح (plan_item_id)
 //   - أو ينشئ نشاطًا بنفس الاسم داخل السنة    → يُحتسب أيضًا، للقائد الذي لم يختر
 // So a قائد who never opens the picker still moves the percentage.
@@ -2208,6 +2245,15 @@ function currentScoutYear() {
   const start = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
   return `${start}-${start + 1}`;
 }
+
+// The annual plan alone runs January to December — "2026". Statistics, dues and the
+// تشكيلة keep the scout year above.
+function planYearRange(year) {
+  const y = normYear(year);
+  return /^\d{4}$/.test(y) ? { from: `${y}-01-01`, to: `${y}-12-31` } : null;
+}
+const currentPlanYear = () => todayISO().slice(0, 4);
+const nextPlanYear = () => String(Number(currentPlanYear()) + 1);
 
 // Bug 13 : les statistiques des فرق et des قادة portent sur l'année scoute en cours
 // (septembre → août). ?period=all les cumule depuis toujours, ?period=2025-2026 vise une
@@ -2267,12 +2313,10 @@ function planDiff(branchId, year, items) {
   };
 }
 
-// Years offered in the picker: every year that has plan rows, the current scout
-// year, and the next one — an annual plan is written before its year starts.
+// Years offered in the picker: every year that has plan rows, the current year, and
+// the next one — its plan is decided in December, before it starts.
 function planYears() {
-  const cur = currentScoutYear();
-  const next = `${Number(cur.slice(0, 4)) + 1}-${Number(cur.slice(5)) + 1}`;
-  const years = new Set([cur, next]);
+  const years = new Set([currentPlanYear(), nextPlanYear()]);
   for (const r of db.prepare('SELECT DISTINCT year FROM annual_plan').all()) years.add(r.year);
   return [...years].sort().reverse();
 }
@@ -2290,6 +2334,25 @@ function syncPrimaryPlanItem(sessionId) {
   ).run(sessionId);
 }
 
+// في كانون الأول، خطة السنة الجارية تقول أين وصلت خطة السنة التالية: فارغة، مسودّة، أو
+// معتمدة. null خارج كانون الأول، و في أي سنة أخرى.
+function nextPlanState(branchId, year) {
+  if (year !== currentPlanYear() || todayISO().slice(5, 7) !== '12') return null;
+  const next = nextPlanYear();
+  return {
+    year: next,
+    total: db.prepare('SELECT COUNT(*) AS n FROM annual_plan WHERE branch_id = ? AND year = ?').get(branchId, next).n,
+    validated: !!db.prepare('SELECT 1 FROM plan_validations WHERE branch_id = ? AND year = ?').get(branchId, next),
+  };
+}
+
+// ما هو قادم في الخطة: السنة تنتهي في وسط الموسم، فآخر كانون الأول ينظر إلى خطة السنة
+// التالية أيضًا — و إلا بدا أول سبت من كانون الثاني بلا برنامج.
+const nextPlanItem = (branchId, today, items = planFor(branchId, today.slice(0, 4)).items) =>
+  items.find((i) => i.date >= today) ||
+  planFor(branchId, String(Number(today.slice(0, 4)) + 1)).items[0] ||
+  null;
+
 // الخطة الكاملة لفرقة في سنة، مع النشاط الذي حقّق كل بند إن وُجد
 function planFor(branchId, year) {
   const items = db
@@ -2300,7 +2363,7 @@ function planFor(branchId, year) {
         WHERE p.branch_id = ? AND p.year = ? ORDER BY p.date, p.id`
     )
     .all(branchId, year);
-  const range = scoutYearRange(year);
+  const range = planYearRange(year);
   const sessions = range
     ? db
         .prepare(
@@ -2331,9 +2394,23 @@ function planFor(branchId, year) {
       byTitle.get(k).push(s);
     }
   }
+  // A name repeats over twelve months («رحلة»): each نشاط goes to the بند of that name
+  // nearest its own day, so a missed one in March never takes November's
+  const byName = new Map();
+  for (const [k, named] of byTitle) {
+    const pairs = items
+      .filter((i) => !byPlan.has(i.id) && planTitleKey(i.title) === k)
+      .flatMap((i) => named.map((s) => ({ i, s, gap: Math.abs(Date.parse(i.date) - Date.parse(s.date)) })))
+      .sort((a, b) => a.gap - b.gap);
+    const used = new Set();
+    for (const { i, s } of pairs) {
+      if (byName.has(i.id) || used.has(s.id)) continue;
+      byName.set(i.id, s);
+      used.add(s.id);
+    }
+  }
   const rows = items.map(({ base_date, base_title, ...i }) => {
-    const titleMatches = byTitle.get(planTitleKey(i.title));
-    const s = byPlan.get(i.id) || (titleMatches?.length ? titleMatches.shift() : null);
+    const s = byPlan.get(i.id) || byName.get(i.id) || null;
     // البند كما اعتُمد، و هل تغيّر منذ الاعتماد
     const base = i.baseline_id ? { id: i.baseline_id, date: base_date, title: base_title } : null;
     return {
@@ -2347,6 +2424,7 @@ function planFor(branchId, year) {
   return {
     year,
     years: planYears(),
+    next_year: nextPlanState(branchId, year),
     items: rows,
     ...planDiff(branchId, year, rows),
     total: rows.length,
@@ -2360,34 +2438,42 @@ app.get('/api/branches/:id/plan', requirePerm('branches.read'), (req, res) => {
   if (!branch) return res.status(404).json({ error: 'branch not found' });
   if (!branchOk(req, branch.id)) return res.status(403).json({ error: 'forbidden' });
   const wanted = normYear(req.query.year);
-  const year = scoutYearRange(wanted) ? wanted : currentScoutYear();
+  const year = planYearRange(wanted) ? wanted : currentPlanYear();
   res.json(planFor(branch.id, year));
 });
 
 // بنود الخطة المتاحة عند إنشاء نشاط: ما لم يُنفَّذ بعد، مرتّبة بالتاريخ. القائد يختار
-// البند فيُملأ الاسم و التاريخ تلقائيًا و يُربط النشاط بالخطة.
+// البند فيُملأ الاسم و التاريخ تلقائيًا و يُربط النشاط بالخطة. بلا سنة محدّدة: السنة
+// الجارية و التالية، و في كانون الثاني كانونُ الأول الذي سبقه — نشاط يُسجَّل متأخرًا.
 app.get('/api/branches/:id/plan/options', requireAnyPerm('sessions.create', 'sessions.edit'), (req, res) => {
   const branch = db.prepare('SELECT id FROM branches WHERE id = ?').get(req.params.id);
   if (!branch) return res.status(404).json({ error: 'branch not found' });
   if (!branchOk(req, branch.id)) return res.status(403).json({ error: 'forbidden' });
   const wanted = normYear(req.query.year);
-  const year = scoutYearRange(wanted) ? wanted : currentScoutYear();
-  const plan = planFor(branch.id, year);
+  const year = planYearRange(wanted) ? wanted : currentPlanYear();
+  const items = planFor(branch.id, year).items;
+  if (!planYearRange(wanted)) {
+    items.push(...planFor(branch.id, nextPlanYear()).items);
+    if (todayISO().slice(5, 7) === '01') {
+      const last = String(Number(year) - 1);
+      items.unshift(...planFor(branch.id, last).items.filter((i) => i.date >= `${last}-12-01`));
+    }
+  }
   res.json({
-    year: plan.year,
-    items: plan.items.filter((i) => !i.session).map((i) => ({ id: i.id, date: i.date, title: i.title })),
+    year,
+    items: items.filter((i) => !i.session).map((i) => ({ id: i.id, date: i.date, title: i.title })),
   });
 });
 
-// أنشطة الفرقة في السنة الكشفية — قائمة الاختيار عند ربط نشاط موجود ببند من الخطة.
+// أنشطة الفرقة في سنة الخطة — قائمة الاختيار عند ربط نشاط موجود ببند من الخطة.
 // النشاط المربوط ببند آخر يبقى معروضًا مع اسم بنده: القائد يرى أنه سيُنقل، لا أنه ضائع.
 app.get('/api/branches/:id/plan/sessions', requirePerm('branches.read'), (req, res) => {
   const branch = db.prepare('SELECT id FROM branches WHERE id = ?').get(req.params.id);
   if (!branch) return res.status(404).json({ error: 'branch not found' });
   if (!branchOk(req, branch.id)) return res.status(403).json({ error: 'forbidden' });
   const wanted = normYear(req.query.year);
-  const year = scoutYearRange(wanted) ? wanted : currentScoutYear();
-  const range = scoutYearRange(year);
+  const year = planYearRange(wanted) ? wanted : currentPlanYear();
+  const range = planYearRange(year);
   const sessions = db
     .prepare(
       // البند المعروض هو بند خطة هذه الفرقة: ربط النشاط ببند فرقة أخرى لا يعني هنا شيئًا.
@@ -2418,7 +2504,7 @@ app.put('/api/branches/:id/plan/:itemId/session', requirePerm('branches.plan'), 
     .get(req.params.itemId);
   if (!item || item.branch_id !== branch.id)
     return res.status(404).json({ error: 'plan item not found' });
-  const range = scoutYearRange(item.year);
+  const range = planYearRange(item.year);
   if (!range) return res.status(400).json({ error: 'invalid year' });
 
   const raw = req.body?.session_id;
@@ -2433,7 +2519,7 @@ app.put('/api/branches/:id/plan/:itemId/session', requirePerm('branches.plan'), 
     // النشاط المشترك يخصّ عدة فرق: يكفي أن تكون فرقة الخطة إحداها
     if (!session || session.kind !== 'activity' || !branchIdsOfSession(session.id).includes(branch.id))
       return res.status(400).json({ error: 'invalid session_id' });
-    // خارج السنة الكشفية للبند: الربط سيبدو بلا أثر، فالخطة لا تقرأ إلا أنشطة سنتها
+    // خارج سنة البند: الربط سيبدو بلا أثر، فالخطة لا تقرأ إلا أنشطة سنتها
     if (session.date < range.from || session.date > range.to)
       return res.status(400).json({ error: 'session_outside_year' });
   }
@@ -2469,7 +2555,7 @@ app.put('/api/branches/:id/plan/month', requirePerm('branches.plan'), (req, res)
   if (!branch) return res.status(404).json({ error: 'branch not found' });
   if (!branchOk(req, branch.id)) return res.status(403).json({ error: 'forbidden' });
   const year = normYear(req.body?.year);
-  const range = scoutYearRange(year);
+  const range = planYearRange(year);
   if (!range) return res.status(400).json({ error: 'invalid year' });
   const month = String(req.body?.month || '');
   if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: 'invalid month' });
@@ -2517,7 +2603,7 @@ app.post('/api/branches/:id/plan/validate', requirePerm('branches.validate'), (r
   if (!branch) return res.status(404).json({ error: 'branch not found' });
   if (!branchOk(req, branch.id)) return res.status(403).json({ error: 'forbidden' });
   const year = normYear(req.body?.year);
-  if (!scoutYearRange(year)) return res.status(400).json({ error: 'invalid year' });
+  if (!planYearRange(year)) return res.status(400).json({ error: 'invalid year' });
   const items = db
     .prepare('SELECT id, date, title FROM annual_plan WHERE branch_id = ? AND year = ? ORDER BY date, id')
     .all(branch.id, year);
@@ -2543,7 +2629,7 @@ app.delete('/api/branches/:id/plan/validate', requirePerm('branches.validate'), 
   if (!branch) return res.status(404).json({ error: 'branch not found' });
   if (!branchOk(req, branch.id)) return res.status(403).json({ error: 'forbidden' });
   const year = normYear(req.query.year);
-  if (!scoutYearRange(year)) return res.status(400).json({ error: 'invalid year' });
+  if (!planYearRange(year)) return res.status(400).json({ error: 'invalid year' });
   db.transaction(() => {
     db.prepare('DELETE FROM plan_baseline WHERE branch_id = ? AND year = ?').run(branch.id, year);
     db.prepare('DELETE FROM plan_validations WHERE branch_id = ? AND year = ?').run(branch.id, year);
@@ -2591,7 +2677,7 @@ app.post('/api/branches/:id/plan/restore', requirePerm('branches.plan'), (req, r
 // منذ الاعتماد
 app.get('/api/plans/overview', requirePerm('branches.read'), (req, res) => {
   const wanted = normYear(req.query.year);
-  const year = scoutYearRange(wanted) ? wanted : currentScoutYear();
+  const year = planYearRange(wanted) ? wanted : currentPlanYear();
   const branches = db
     .prepare(`SELECT id, name_fr, name_ar, section FROM branches ORDER BY ${sectionOrderSQL('section')}, sort_order, id`)
     .all()
@@ -3214,6 +3300,11 @@ const MEMBER_FIELDS = ['first_name', 'last_name', 'sex', 'branch_id'];
 // free-text field would fill up with "O positif", "o+", "O +" for the same thing.
 const BLOOD_TYPES = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
+const MEMBER_TEXT_MAX = [
+  ['first_name', 100], ['last_name', 100], ['father_name', 100], ['mother_name', 200],
+  ['birth_place', 200], ['address_abidjan', 200], ['address_lebanon', 200], ['school', 200],
+];
+
 function validISODate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
   const d = new Date(`${value}T12:00:00Z`);
@@ -3232,17 +3323,38 @@ function validPhoto(value) {
   return text.length <= 1500000 && (/^data:image\/(png|jpeg|webp);base64,/i.test(text) || /^https?:\/\//i.test(text));
 }
 
-function validateMember(body) {
+// existing : la fiche enregistrée, à la modification
+function validateMember(body, existing = null) {
   for (const f of MEMBER_FIELDS) {
     if (body[f] === undefined || body[f] === null || body[f] === '') return `missing field: ${f}`;
   }
   if (body.blood_type && !BLOOD_TYPES.includes(body.blood_type)) return 'invalid blood_type';
   if (!['M', 'F'].includes(body.sex)) return 'invalid sex';
   if (!['active', 'inactive'].includes(body.status || 'active')) return 'invalid status';
+  // Champs texte : des chaînes, de longueur raisonnable (noms 100, le reste 200)
+  for (const [f, max] of MEMBER_TEXT_MAX) {
+    const v = body[f];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== 'string') return `invalid field: ${f}`;
+    if (v.length > max) return 'text too long';
+  }
+  for (const f of ['join_date', 'birth_date', 'photo'])
+    if (![undefined, null].includes(body[f]) && typeof body[f] !== 'string') return `invalid field: ${f}`;
+  for (const f of ['member_phone', 'father_phone', 'mother_phone'])
+    if (![undefined, null].includes(body[f]) && !['string', 'number'].includes(typeof body[f])) return 'invalid phone';
+  if (!['string', 'number'].includes(typeof body.branch_id)) return 'invalid branch_id';
   if (!String(body.first_name).trim() || !String(body.last_name).trim()) return 'invalid name';
   if (body.join_date && !validISODate(body.join_date)) return 'invalid date';
   if (body.birth_date && (!validISODate(body.birth_date) || body.birth_date > todayISO()))
     return 'invalid birth_date';
+  // Entré au فوج ni dans le futur, ni avant sa naissance — à la modification, seulement si
+  // l'une des deux dates change : une fiche ancienne fautive reste modifiable
+  const datesChanged =
+    !existing ||
+    (body.join_date || null) !== (existing.join_date || null) ||
+    (body.birth_date || null) !== (existing.birth_date || null);
+  if (datesChanged && body.join_date && (body.join_date > todayISO() || (body.birth_date && body.join_date < body.birth_date)))
+    return 'invalid date';
   if (![body.member_phone, body.father_phone, body.mother_phone].every(validPhone)) return 'invalid phone';
   if (!validPhoto(body.photo)) return 'invalid photo';
   if (!db.prepare('SELECT id FROM branches WHERE id = ?').get(body.branch_id)) return 'invalid branch_id';
@@ -3251,9 +3363,9 @@ function validateMember(body) {
 
 // جنس العنصر من قسم الطلب: حساب الفتيات لا يسجّل ذكرًا، و حساب الفتيان (أو الفرنكوفون،
 // ما دام قسمهم للفتيان) لا يسجّل أنثى.
-const sexOutsideSection = (req, sex = req.body.sex) => {
-  // قسمٌ مختلط (gender null) يقبل الجنسين
-  const gender = sectionDef(activeSection(req))?.gender;
+const sexOutsideSection = (req, sex = req.body.sex, branchId = req.body.branch_id) => {
+  // قسمٌ مختلط (gender null) يقبل الجنسين. القسم: قسم الفرقة المقصودة، لا القسم المعروض
+  const gender = sectionDef(sectionOfBranch(branchId))?.gender;
   return !!gender && sex !== gender;
 };
 
@@ -3561,7 +3673,7 @@ function createMember(req, b) {
   const err = validateMember(b);
   if (err) return { status: 400, error: err };
   if (!branchOk(req, b.branch_id)) return { status: 403, error: 'forbidden' };
-  if (sexOutsideSection(req, b.sex)) return { status: 403, error: 'sex_outside_section' };
+  if (sexOutsideSection(req, b.sex, b.branch_id)) return { status: 403, error: 'sex_outside_section' };
   // IS, not =: two entries with the same name and no birth date are the same عنصر
   // registered twice — the date is what tells real homonyms apart. Looked for in the
   // new عنصر's own قسم only: the answer names a record, and the other قسم's stay unseen.
@@ -3605,12 +3717,36 @@ app.post('/api/members', requirePerm('members.create'), (req, res) => {
 app.put('/api/members/:id', requirePerm('members.edit'), (req, res) => {
   const existing = db.prepare('SELECT * FROM members WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'member not found' });
-  const err = validateMember(req.body);
+  const err = validateMember(req.body, existing);
   if (err) return res.status(400).json({ error: err });
   // Both the member's current فرقة and the one being assigned must be in scope
   if (!branchOk(req, existing.branch_id) || !branchOk(req, req.body.branch_id))
     return res.status(403).json({ error: 'forbidden' });
   if (sexOutsideSection(req)) return res.status(403).json({ error: 'sex_outside_section' });
+  // Renommé (ou redaté, ou passé à l'autre قسم) en un autre عنصر déjà inscrit : le même
+  // doublon qu'à la création. Une fiche qui ne change ni de nom ni de date n'est pas bloquée
+  // par un doublon qui existait déjà.
+  const norm = (v) => String(v ?? '').trim().toLowerCase();
+  const identityChanged =
+    norm(req.body.first_name) !== norm(existing.first_name) ||
+    norm(req.body.last_name) !== norm(existing.last_name) ||
+    (req.body.birth_date || null) !== (existing.birth_date || null) ||
+    sectionOfBranch(req.body.branch_id) !== sectionOfBranch(existing.branch_id);
+  const duplicate =
+    identityChanged &&
+    db
+      .prepare(
+        `SELECT id FROM members
+         WHERE id != ? AND lower(trim(first_name)) = lower(trim(?))
+           AND lower(trim(last_name)) = lower(trim(?)) AND birth_date IS ?
+           AND branch_id IN (SELECT id FROM branches WHERE section = ?)
+         LIMIT 1`
+      )
+      .get(existing.id, req.body.first_name, req.body.last_name, req.body.birth_date || null, sectionOfBranch(req.body.branch_id));
+  if (duplicate) return res.status(409).json({ error: 'member_duplicate', member_id: duplicate.id });
+  // Archiver passe par le même droit que la route d'archivage
+  if (existing.status === 'active' && req.body.status === 'inactive' && !hasPerm(req, 'members.delete'))
+    return res.status(403).json({ error: 'forbidden' });
   // بلا members.contact لم يصل الهاتف و السكن إلى النموذج أصلًا (stripContact)، فيعودان
   // فارغين: حفظهما كما هما يمحو ما في القاعدة. تبقى القيم المسجّلة إذن.
   const b = hasPerm(req, 'members.contact')
@@ -3625,7 +3761,8 @@ app.put('/api/members/:id', requirePerm('members.edit'), (req, res) => {
   if (branchChanged && !['transfer', 'correction'].includes(changeReason))
     return res.status(400).json({ error: 'branch_change_reason_required' });
   const effectiveDate = req.body.branch_change_date || todayISO();
-  if (branchChanged && !validISODate(effectiveDate))
+  // Jamais dans le futur : la date bloquerait ensuite tout ترفيع (promotion_date_before_last_move)
+  if (branchChanged && (typeof effectiveDate !== 'string' || !validISODate(effectiveDate) || effectiveDate > todayISO()))
     return res.status(400).json({ error: 'invalid branch_change_date' });
   db.transaction(() => {
     db.prepare(
@@ -4123,8 +4260,12 @@ app.post('/api/promotions/validate', requirePerm('promotions.apply'), (req, res)
   const rawIds = req.body?.member_ids;
   if (!Array.isArray(rawIds) || rawIds.length === 0)
     return res.status(400).json({ error: 'member_ids required' });
-  const ids = [...new Set(rawIds)];
-  const pending = pendingPromotions().filter((p) => branchOk(req, p.current_branch.id));
+  // 626 et "626" sont le même عنصر : normalisés avant dédoublonnage
+  const ids = [
+    ...new Set(rawIds.map((id) => (typeof id === 'number' || typeof id === 'string' ? Number(id) : NaN))),
+  ];
+  // Les عناصر signalés d'avance (upcoming) ne sont pas encore à l'âge : refusés comme non éligibles
+  const pending = pendingPromotions().filter((p) => !p.upcoming && branchOk(req, p.current_branch.id));
   const byId = Object.fromEntries(pending.map((p) => [p.id, p]));
   const insert = db.prepare(
     `INSERT INTO promotions (member_id, old_branch_id, new_branch_id, promoted_at, matalib, override, override_reason)
@@ -4863,6 +5004,17 @@ const LEADER_COLUMNS = [
 function createLeader(req, b, section) {
   const err = validateLeader(b);
   if (err) return { status: 400, error: err };
+  // Comme pour un عنصر : même nom et même date de naissance (IS : toutes deux absentes
+  // comptent) dans le même قسم = le même قائد saisi deux fois
+  const duplicate = db
+    .prepare(
+      `SELECT id FROM leaders
+       WHERE status = 'active' AND lower(trim(first_name)) = lower(trim(?))
+         AND lower(trim(last_name)) = lower(trim(?)) AND birth_date IS ? AND section = ?
+       LIMIT 1`
+    )
+    .get(String(b.first_name), String(b.last_name), b.birth_date || null, section);
+  if (duplicate) return { status: 409, error: 'leader_duplicate', leader_id: duplicate.id };
   const info = db
     .prepare(
       `INSERT INTO leaders (${LEADER_COLUMNS.join(', ')}, section)
@@ -4905,6 +5057,8 @@ const YEAR_RE = /^\d{4}$/;
 // '2026' -> ['2026-01', ..., '2026-12']
 const yearMonths = (year) => Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
 const currentMonth = () => todayISO().slice(0, 7);
+// Le plus loin qu'on paie d'avance : 12 mois après le mois en cours
+const duesMonthMax = () => `${Number(currentMonth().slice(0, 4)) + 1}${currentMonth().slice(4)}`;
 // مستحقّ = حلّ و ليس قبل بدء الاشتراك
 const monthOwed = (month) => month >= DUES_START && month <= currentMonth();
 
@@ -5055,6 +5209,9 @@ app.put('/api/leaders/:id/dues/:month', requirePerm('leaders.dues.record'), (req
   const month = req.params.month;
   if (!MONTH_RE.test(month)) return res.status(400).json({ error: 'invalid month' });
   if (typeof req.body?.paid !== 'boolean') return res.status(400).json({ error: 'invalid paid' });
+  // Payer : pas avant le début du اشتراك, pas plus de 12 mois d'avance (effacer reste libre)
+  if (req.body.paid && (month < DUES_START || month > duesMonthMax()))
+    return res.status(400).json({ error: 'invalid month' });
   const before = db.prepare('SELECT * FROM leader_dues WHERE leader_id = ? AND month = ?').get(l.id, month) || null;
   if (req.body.paid) {
     if (!before)
@@ -5432,13 +5589,15 @@ app.post('/api/members/:id/dues/:month', (req, res) => {
   if (!m) return;
   const month = req.params.month;
   if (!MONTH_RE.test(month)) return res.status(400).json({ error: 'invalid month' });
+  // Ni avant son début (l'argent ne réduirait aucun dû), ni plus de 12 mois d'avance
+  if (month < memberDuesFrom(m) || month > duesMonthMax()) return res.status(400).json({ error: 'invalid month' });
   const session = duesSession(req, res, m);
   if (session === undefined) return;
   const left = monthLeft(m, month);
   if (left === 0) return res.status(400).json({ error: 'already paid' });
   const given = req.body?.amount;
   const amount = given === undefined || given === null || given === '' ? left : parsePaid(given);
-  if (!amount) return res.status(400).json({ error: 'invalid amount' });
+  if (!amount || !Number.isInteger(amount)) return res.status(400).json({ error: 'invalid amount' });
   if (amount > left) return res.status(400).json({ error: 'more than owed' });
   insertMemberDue(req, m, month, amount, session);
   res.status(201).json(memberMonthPayload(m, month));
@@ -5468,6 +5627,7 @@ app.put('/api/members/:id/dues/:month', (req, res) => {
   const session = duesSession(req, res, m);
   if (session === undefined) return;
   if (req.body.paid) {
+    if (month < memberDuesFrom(m) || month > duesMonthMax()) return res.status(400).json({ error: 'invalid month' });
     const left = monthLeft(m, month);
     if (left > 0) insertMemberDue(req, m, month, left, session);
   } else
@@ -6430,7 +6590,7 @@ const notifications = require('./push')(app, {
     return p.role === 'admin' || !p.perms || p.perms.includes(key);
   },
   // The next نشاط of a فرقة's annual plan from `today`, for the reminder of its بطاقة
-  nextPlanned: (branchId, today) => planFor(branchId, currentScoutYear()).items.find((i) => i.date >= today) || null,
+  nextPlanned: (branchId, today) => nextPlanItem(branchId, today),
 });
 
 // Fiche à compléter: a personal link, sent by WhatsApp, where the family fills in what
@@ -6439,7 +6599,7 @@ const notifications = require('./push')(app, {
 require('./memberForms')(app, publicApi, {
   db, hasPerm, requirePerm, requireAdmin, branchOk, branchFilterSQL, leaderScopeSQL, leaderOk, auditEvent,
   notifications, validISODate, validPhone, BLOOD_TYPES, todayISO, intOr, createMember, createLeader, ageGroupIdFor, sectionDef,
-  sectionOfBranch,
+  sectionOfBranch, clientIp,
 });
 
 // ---------- Sessions & attendance ----------
@@ -6472,7 +6632,7 @@ function parseBranchCounts(v) {
   return out;
 }
 
-// ضيوف نشاط القادة: أسماء حرّة، مقصوصة الأطراف، بلا فراغ و بلا تكرار. null = طلب فاسد.
+// ضيوف النشاط: أسماء حرّة، مقصوصة الأطراف، بلا فراغ و بلا تكرار. null = طلب فاسد.
 const GUEST_NAME_MAX = 120;
 function parseGuestName(v) {
   if (typeof v !== 'string') return null;
@@ -6682,8 +6842,18 @@ app.post('/api/sessions', requirePerm('sessions.create'), (req, res) => {
     : [branch_id].filter((v) => v !== undefined && v !== null && v !== '');
   const branchIds = kind === 'group' ? [] : [...new Set(rawBranchIds.map(Number))];
   const branchId = branchless ? null : (branchIds[0] ?? null);
-  if (!title || !String(title).trim() || !validISODate(date))
+  // Mêmes règles qu'à la modification : titre ≤ 200, heure HH:MM
+  const sessionTitle = typeof title === 'string' ? optionalText(title, 200) : null;
+  if (!sessionTitle || typeof date !== 'string' || !validISODate(date))
     return res.status(400).json({ error: 'invalid title or date' });
+  const { start_time: rawStart } = req.body;
+  const startTime = rawStart === undefined || rawStart === null || rawStart === '' ? null : String(rawStart).slice(0, 5);
+  if (startTime !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)) return res.status(400).json({ error: 'invalid start_time' });
+  // Un objet deviendrait «[object Object]»
+  if (req.body.place !== undefined && req.body.place !== null && typeof req.body.place !== 'string')
+    return res.status(400).json({ error: 'invalid place' });
+  const place = optionalText(req.body.place, 200);
+  if (place === undefined) return res.status(400).json({ error: 'text too long' });
   if (!branchless && !branchId) return res.status(400).json({ error: 'branch_id required' });
   if (!branchIds.every((b) => Number.isInteger(b) && b > 0))
     return res.status(400).json({ error: 'invalid branch_ids' });
@@ -6741,11 +6911,16 @@ app.post('/api/sessions', requirePerm('sessions.create'), (req, res) => {
   // قادة النشاط من قسمه وحده
   let leaderRow = null;
   if (leader_id !== undefined && leader_id !== null) {
-    leaderRow = db
-      .prepare(`SELECT * FROM leaders WHERE id = ? AND status = 'active' AND ${leaderSectionSQL(section)}`)
-      .get(leader_id);
+    leaderRow = ['number', 'string'].includes(typeof leader_id)
+      ? db
+          .prepare(`SELECT * FROM leaders WHERE id = ? AND status = 'active' AND ${leaderSectionSQL(section)}`)
+          .get(leader_id)
+      : null;
     if (!leaderRow) return res.status(400).json({ error: 'invalid leader_id' });
   }
+  if (leader !== undefined && leader !== null && typeof leader !== 'string')
+    return res.status(400).json({ error: 'invalid leader' });
+  if (typeof leader === 'string' && leader.length > 200) return res.status(400).json({ error: 'text too long' });
   const helpers = helper_ids === undefined || helper_ids === null ? [] : helper_ids;
   if (!Array.isArray(helpers) || !helpers.every((h) => Number.isInteger(h)))
     return res.status(400).json({ error: 'invalid helper_ids' });
@@ -6810,15 +6985,15 @@ app.post('/api/sessions', requirePerm('sessions.create'), (req, res) => {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?)`
       )
       .run(
-        String(title).trim(),
+        sessionTitle,
         date,
         branchId,
         leaderName,
         leaderRow ? leaderRow.id : null,
         fee ?? null,
         JSON.stringify(kind === 'activity' ? unique : []),
-        req.body.start_time || null,
-        req.body.place || null,
+        startTime,
+        place,
         activityType,
         leadersCount,
         kind,
@@ -6904,10 +7079,13 @@ app.put('/api/sessions/:id', requirePerm('sessions.edit'), (req, res) => {
   const branchIds = branchIdsOfSession(s.id);
   if (!branchIds.every((b) => branchOk(req, b))) return res.status(403).json({ error: 'forbidden' });
   const b = req.body || {};
-  const title = optionalText(b.title, 200);
+  // Des chaînes : un objet deviendrait «[object Object]»
+  const title = typeof b.title === 'string' ? optionalText(b.title, 200) : null;
   if (!title || !validISODate(b.date)) return res.status(400).json({ error: 'invalid title or date' });
   const startTime = b.start_time === undefined || b.start_time === null || b.start_time === '' ? null : String(b.start_time).slice(0, 5);
   if (startTime !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)) return res.status(400).json({ error: 'invalid start_time' });
+  if (b.place !== undefined && b.place !== null && typeof b.place !== 'string')
+    return res.status(400).json({ error: 'invalid place' });
   const place = optionalText(b.place, 200);
   if (place === undefined) return res.status(400).json({ error: 'text too long' });
   const activityType = s.kind === 'visit' ? s.activity_type : b.activity_type || null;
@@ -7079,7 +7257,7 @@ app.get('/api/sessions/:id', requirePerm('sessions.read'), (req, res) => {
     can_write_expenses: canWriteSessionExpenses(req),
     branch_counts: branchCountsOf(s.id),
     branch_ids: branchIds,
-    // ضيوف نشاط القادة — أسماء حرّة من خارج البرنامج
+    // ضيوف النشاط — أسماء حرّة: من خارج البرنامج (نشاط القادة)، أو لم يُسجَّلوا بعد (نشاط الفرقة)
     guests: guestsOf(s.id),
     // صور النشاط و ملفاته
     files: filesOf('session', s.id),
@@ -7183,7 +7361,10 @@ app.post('/api/sessions/:id/animators', requirePerm('sessions.attendance'), (req
   if (s.kind === 'leaders' && s.attendance_finalized_at && 'status' in (req.body || {}))
     return res.status(409).json({ error: 'attendance_finalized' });
   // منشّطو النشاط من قسمه وحده
-  if (!db.prepare(`SELECT id FROM leaders WHERE id = ? AND ${leaderSectionSQL(s.section)}`).get(leader_id))
+  if (
+    !['number', 'string'].includes(typeof leader_id) ||
+    !db.prepare(`SELECT id FROM leaders WHERE id = ? AND ${leaderSectionSQL(s.section)}`).get(leader_id)
+  )
     return res.status(400).json({ error: 'invalid leader_id' });
   const animatorRow = db.prepare(
     'SELECT leader_id, role, status FROM session_leaders WHERE session_id = ? AND leader_id = ?'
@@ -7212,12 +7393,17 @@ app.post('/api/sessions/:id/animators', requirePerm('sessions.attendance'), (req
   res.json({ ok: true });
 });
 
-// ضيوف نشاط القادة: يُضافون و يُحذفون بعد الإنشاء أيضًا — الضيف يُعرف غالبًا يوم النشاط
+// ضيوف النشاط: يُضافون و يُحذفون بعد الإنشاء أيضًا — الضيف يُعرف غالبًا يوم النشاط.
+// نشاط القادة: من خارج البرنامج. نشاط الفرقة: طفل حضر و لم يُسجَّل بعد، يُكتب اسمه
+// ريثما يُسجَّل. الزيارة و النشاط العام للفوج لا ضيوف لهما.
 app.post('/api/sessions/:id/guests', requirePerm('sessions.attendance'), (req, res) => {
-  const s = db.prepare('SELECT id, title, branch_id, kind FROM sessions WHERE id = ?').get(req.params.id);
+  const s = db
+    .prepare('SELECT id, title, branch_id, kind, attendance_finalized_at FROM sessions WHERE id = ?')
+    .get(req.params.id);
   if (!s) return res.status(404).json({ error: 'session not found' });
   if (!sessionOk(req, s)) return res.status(403).json({ error: 'forbidden' });
-  if (s.kind !== 'leaders') return res.status(400).json({ error: 'not_a_leaders_activity' });
+  if (s.attendance_finalized_at) return res.status(409).json({ error: 'attendance_finalized' });
+  if (s.kind !== 'leaders' && s.kind !== 'activity') return res.status(400).json({ error: 'no_guests_here' });
   const name = parseGuestName(req.body?.name);
   if (name === null) return res.status(400).json({ error: 'invalid name' });
   const guestId = insertGuest.run(s.id, name, req.user.display_name || req.user.username).lastInsertRowid;
@@ -7227,9 +7413,12 @@ app.post('/api/sessions/:id/guests', requirePerm('sessions.attendance'), (req, r
 });
 
 app.delete('/api/sessions/:id/guests/:guestId', requirePerm('sessions.attendance'), (req, res) => {
-  const s = db.prepare('SELECT id, title, branch_id, kind FROM sessions WHERE id = ?').get(req.params.id);
+  const s = db
+    .prepare('SELECT id, title, branch_id, kind, attendance_finalized_at FROM sessions WHERE id = ?')
+    .get(req.params.id);
   if (!s) return res.status(404).json({ error: 'session not found' });
   if (!sessionOk(req, s)) return res.status(403).json({ error: 'forbidden' });
+  if (s.attendance_finalized_at) return res.status(409).json({ error: 'attendance_finalized' });
   const guest = db
     .prepare('SELECT id, name FROM session_guests WHERE id = ? AND session_id = ?')
     .get(intOr(req.params.guestId), s.id);
@@ -7238,6 +7427,90 @@ app.delete('/api/sessions/:id/guests/:guestId', requirePerm('sessions.attendance
   auditEvent(req, 'guest', 'session', s.id, guest, null);
   notifyAdmins(req, 'animators', s);
   res.json({ guests: guestsOf(s.id) });
+});
+
+// «Rattacher» : le ضيف d'un نشاط فرقة était un طفل pas encore inscrit. Une fois sa fiche
+// créée, sa présence passe sur elle — la ligne de présence du عنصر devient «présent» et le
+// nom libre disparaît. Les عناصر proposés : actifs, des فرق que l'utilisateur pointe dans
+// cette séance (et de ses مجموعات), pas déjà présents — le nom le plus proche d'abord.
+function guestLinkTarget(req, res) {
+  const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(intOr(req.params.id));
+  if (!s) return void res.status(404).json({ error: 'session not found' });
+  if (!sessionOk(req, s)) return void res.status(403).json({ error: 'forbidden' });
+  // Un ضيف de نشاط القادة vient de dehors : il n'a pas de fiche à rejoindre
+  if (s.kind !== 'activity') return void res.status(400).json({ error: 'no_member_link_here' });
+  const guest = db
+    .prepare('SELECT id, name FROM session_guests WHERE id = ? AND session_id = ?')
+    .get(intOr(req.params.guestId), s.id);
+  if (!guest) return void res.status(404).json({ error: 'guest not found' });
+  return { s, guest };
+}
+
+app.get('/api/sessions/:id/guests/:guestId/candidates', requirePerm('sessions.attendance'), (req, res) => {
+  const t = guestLinkTarget(req, res);
+  if (!t) return;
+  const list = myBranchesOfSession(req, t.s.id).map(intOr).join(',') || -1;
+  const members = db
+    .prepare(
+      `SELECT m.id, m.code, m.first_name, m.father_name, m.last_name, m.photo, m.branch_id, m.group_id,
+              g.name AS group_name, NULLIF(a.status, 'unmarked') AS status
+       FROM members m
+       LEFT JOIN branch_groups g ON g.id = m.group_id
+       LEFT JOIN attendance a ON a.session_id = ? AND a.member_id = m.id
+       WHERE m.branch_id IN (${list}) AND m.status = 'active'
+         AND ${memberInSessionGroupsSQL(t.s.id, 'm')}
+         AND COALESCE(a.status, '') != 'present'`
+    )
+    .all(t.s.id)
+    .map((m) => ({ ...m, score: nameScore(t.guest.name, [m.first_name, m.father_name, m.last_name]) }))
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        String(a.last_name || '').localeCompare(String(b.last_name || '')) ||
+        String(a.first_name || '').localeCompare(String(b.first_name || ''))
+    );
+  res.json({ guest: t.guest, members });
+});
+
+app.post('/api/sessions/:id/guests/:guestId/link', requirePerm('sessions.attendance'), (req, res) => {
+  const t = guestLinkTarget(req, res);
+  if (!t) return;
+  const { s, guest } = t;
+  // Présence validée : les statuts sont figés jusqu'à «Rouvrir», celui-ci aussi
+  if (s.attendance_finalized_at) return res.status(409).json({ error: 'attendance_finalized' });
+  const m = db
+    .prepare('SELECT id, branch_id, group_id, status FROM members WHERE id = ?')
+    .get(intOr(req.body?.member_id));
+  if (!m || m.status !== 'active') return res.status(400).json({ error: 'invalid member' });
+  if (!myBranchesOfSession(req, s.id).includes(m.branch_id)) return res.status(403).json({ error: 'forbidden_branch' });
+  if (!memberInSessionGroups(s.id, m)) return res.status(403).json({ error: 'forbidden_group' });
+  const prev = db
+    .prepare('SELECT status, reason, branch_id FROM attendance WHERE session_id = ? AND member_id = ?')
+    .get(s.id, m.id);
+  const prevStatus = prev?.status === 'unmarked' ? null : (prev?.status ?? null);
+  if (prevStatus === 'present') return res.status(409).json({ error: 'already_present' });
+  db.transaction(() => {
+    if (prev)
+      db.prepare("UPDATE attendance SET status = 'present', reason = NULL WHERE session_id = ? AND member_id = ?")
+        .run(s.id, m.id);
+    else
+      // Comme «Mettre à jour la liste» : la ligne garde la فرقة et la مجموعة de ce jour
+      db.prepare(
+        `INSERT INTO attendance (session_id, member_id, status, branch_id, group_id)
+         VALUES (?, ?, 'present', ?, ?)`
+      ).run(s.id, m.id, m.branch_id, m.group_id);
+    db.prepare('DELETE FROM session_guests WHERE id = ?').run(guest.id);
+  })();
+  // Deux lignes d'historique, sous leurs formes habituelles : la présence du عنصر, et le
+  // ضيف retiré
+  const ref = { member_id: m.id, branch_id: prev?.branch_id ?? m.branch_id };
+  const from = { ...ref, status: prevStatus };
+  const to = { ...ref, status: 'present' };
+  if (prev?.reason) [from.reason, to.reason] = [prev.reason, null];
+  auditEvent(req, 'attendance', 'session', s.id, { attendance: [from] }, { attendance: [to] });
+  auditEvent(req, 'guest', 'session', s.id, guest, null);
+  notifyAdmins(req, 'attendance', s);
+  res.json({ ok: true, member_id: m.id, guests: guestsOf(s.id) });
 });
 
 // ---------- الصور و الملفات: للنشاط و للمخيم / التكوين ----------
@@ -8550,8 +8823,18 @@ const publicPrepCard = (r) => ({ ...r, matalib: JSON.parse(r.matalib || '[]') })
 // or { error, status } when something is wrong.
 function parsePrepCard(req) {
   const b = req.body;
-  if (!b.title || !String(b.title).trim() || !validISODate(b.date))
+  const title = typeof b.title === 'string' ? optionalText(b.title, 200) : null;
+  if (!title || typeof b.date !== 'string' || !validISODate(b.date))
     return { error: 'invalid title or date' };
+  // Textes : des chaînes, bornées comme ailleurs (lieu 200, champs libres VISIT_REPORT_MAX)
+  for (const [f, max] of [['place', 200], ...PREP_TEXT_FIELDS.map((f) => [f, VISIT_REPORT_MAX])]) {
+    if (b[f] !== undefined && b[f] !== null && typeof b[f] !== 'string') return { error: `invalid ${f}` };
+    if (b[f] && b[f].length > max) return { error: 'text too long' };
+  }
+  // Même règle d'heure que les أنشطة
+  const startTime = b.start_time === undefined || b.start_time === null || b.start_time === '' ? null : String(b.start_time).slice(0, 5);
+  if (startTime !== null && (typeof b.start_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)))
+    return { error: 'invalid start_time' };
   const branchId = Number(b.branch_id);
   if (!Number.isInteger(branchId) || !db.prepare('SELECT id FROM branches WHERE id = ?').get(branchId))
     return { error: 'invalid branch_id' };
@@ -8565,9 +8848,11 @@ function parsePrepCard(req) {
   // القائد الذي أعدّها من قسم فرقتها
   let leaderRow = null;
   if (b.leader_id !== undefined && b.leader_id !== null && b.leader_id !== '') {
-    leaderRow = db
-      .prepare(`SELECT * FROM leaders WHERE id = ? AND status = 'active' AND ${leaderSectionSQL(sectionOfBranch(branchId))}`)
-      .get(b.leader_id);
+    leaderRow = ['number', 'string'].includes(typeof b.leader_id)
+      ? db
+          .prepare(`SELECT * FROM leaders WHERE id = ? AND status = 'active' AND ${leaderSectionSQL(sectionOfBranch(branchId))}`)
+          .get(b.leader_id)
+      : null;
     if (!leaderRow) return { error: 'invalid leader_id' };
   }
   // النشاط الذي حُضِّرت له — اختياري: البطاقة تُكتب قبل أن يوجد النشاط غالبًا،
@@ -8589,9 +8874,9 @@ function parsePrepCard(req) {
       leaderRow ? leaderRow.id : null,
       // Same snapshot rule as sessions: the name survives the قائد's deletion
       leaderRow ? `${leaderRow.first_name} ${leaderRow.last_name}` : null,
-      String(b.title).trim(),
+      title,
       b.date,
-      b.start_time || null,
+      startTime,
       b.place || null,
       JSON.stringify([...new Set(nums)].sort((a, z) => a - z)),
       ...PREP_TEXT_FIELDS.map((f) => b[f] || null),
@@ -8994,6 +9279,9 @@ function parseEvent(req, existing = null) {
   const b = req.body || {};
   const kind = b.kind === undefined ? (existing?.kind ?? 'camp') : b.kind;
   if (!EVENT_KINDS.includes(kind)) return { error: 'invalid kind' };
+  // Des chaînes : un objet deviendrait «[object Object]»
+  if (['title', 'place', 'plan'].some((f) => b[f] !== undefined && b[f] !== null && typeof b[f] !== 'string'))
+    return { error: 'invalid text' };
   const title = optionalText(b.title, 200);
   if (!title) return { error: 'invalid title' };
   if (!validISODate(b.start_date) || !validISODate(b.end_date) || b.end_date < b.start_date)
@@ -9012,6 +9300,8 @@ function parseEvent(req, existing = null) {
   const raw = Array.isArray(b.branch_ids) ? b.branch_ids : [];
   const picked = [...new Set(raw.map(Number))];
   const before = existing ? eventBranchIds(existing.id) : [];
+  // Un camp de tout le فوج ne devient pas celui d'une فرقة par un compte non admin
+  if (existing && !before.length && picked.length && req.user.role !== 'admin') return { error: 'forbidden', status: 403 };
   for (const id of picked) {
     if (!Number.isInteger(id) || !db.prepare('SELECT id FROM branches WHERE id = ?').get(id))
       return { error: 'invalid branch_ids' };
@@ -10110,7 +10400,8 @@ app.delete('/api/events/:id/checklist/:cid', requirePerm('events.manage'), (req,
 function parseDonation(req) {
   const b = req.body || {};
   const amount = parsePaid(b.amount);
-  if (!amount) return { error: 'invalid amount' };
+  if (!amount || !Number.isInteger(amount) || amount > TREASURY_AMOUNT_MAX) return { error: 'invalid amount' };
+  if (b.note !== undefined && b.note !== null && typeof b.note !== 'string') return { error: 'invalid note' };
   const date = b.date === undefined || b.date === null || b.date === '' ? null : b.date;
   if (date !== null && !validISODate(date)) return { error: 'invalid date' };
   const note = optionalText(b.note, 200);
@@ -10170,7 +10461,8 @@ function parseFunding(req, ev) {
   const box = visibleBox(req, b.box);
   if (!box || box.section !== ev.section) return { error: 'invalid box' };
   const amount = parsePaid(b.amount);
-  if (!amount) return { error: 'invalid amount' };
+  if (!amount || !Number.isInteger(amount) || amount > TREASURY_AMOUNT_MAX) return { error: 'invalid amount' };
+  if (b.label !== undefined && b.label !== null && typeof b.label !== 'string') return { error: 'invalid label' };
   if (!validISODate(b.date)) return { error: 'invalid date' };
   const label = optionalText(b.label, 200);
   if (label === undefined) return { error: 'text too long' };
@@ -10450,6 +10742,13 @@ function parseMeeting(req, existing = null) {
   const kind = b.kind === undefined ? (existing?.kind ?? 'leaders') : b.kind;
   if (!MEETING_KINDS.includes(kind)) return { error: 'invalid kind' };
   if (LEGACY_MEETING_KINDS.includes(kind) && kind !== existing?.kind) return { error: 'invalid kind' };
+  // Des chaînes : un objet deviendrait «[object Object]»
+  if (
+    ['title', 'purpose', 'place', 'notes', 'chair_name', 'secretary_name'].some(
+      (f) => b[f] !== undefined && b[f] !== null && typeof b[f] !== 'string'
+    )
+  )
+    return { error: 'invalid text' };
   const title = optionalText(b.title, 200);
   if (!title) return { error: 'invalid title' };
   if (!validISODate(b.date)) return { error: 'invalid date' };
@@ -10471,6 +10770,8 @@ function parseMeeting(req, existing = null) {
       : [];
   const picked = [...new Set(raw.map(Number))];
   const before = existing ? meetingBranchIds(existing.id) : [];
+  // اجتماع الفوج لا يصير اجتماع فرقة بيد حساب غير الأدمن
+  if (existing && !before.length && picked.length && req.user.role !== 'admin') return { error: 'forbidden', status: 403 };
   for (const id of picked) {
     if (!Number.isInteger(id) || !db.prepare('SELECT id FROM branches WHERE id = ?').get(id))
       return { error: 'invalid branch_ids' };
@@ -10708,8 +11009,10 @@ app.put('/api/meetings/:id/attendance', requirePerm('meetings.manage'), (req, re
 // ---- بنود جدول الأعمال ----
 function parseItem(req) {
   const b = req.body || {};
-  const title = optionalText(b.title, 200);
+  const title = typeof b.title === 'string' ? optionalText(b.title, 200) : null;
   if (!title) return { error: 'invalid title' };
+  if (b.discussion !== undefined && b.discussion !== null && typeof b.discussion !== 'string')
+    return { error: 'invalid discussion' };
   const discussion = optionalText(b.discussion, 20000);
   if (discussion === undefined) return { error: 'text too long' };
   return { values: { title, discussion } };
@@ -11274,7 +11577,8 @@ app.put('/api/treasury/opening', requirePerm('treasury.counts'), (req, res) => {
   const box = bodyBox(req);
   if (!box) return res.status(400).json({ error: 'invalid box' });
   const amount = parsePaid(req.body?.amount);
-  if (amount === undefined || amount === null) return res.status(400).json({ error: 'invalid amount' });
+  if (amount === undefined || amount === null || !Number.isInteger(amount) || amount > TREASURY_AMOUNT_MAX)
+    return res.status(400).json({ error: 'invalid amount' });
   if (!validISODate(req.body?.date)) return res.status(400).json({ error: 'invalid date' });
   const before =
     db
@@ -11307,6 +11611,8 @@ app.put('/api/treasury/opening', requirePerm('treasury.counts'), (req, res) => {
 // A مصروف is paid (`paid` absent or true) or still owed (`paid: false`) to someone who
 // must be named — a قائد who advanced it, a shop that gave credit. Paid, it left the box
 // on `paid_on`, its own day when not given.
+// Un montant de caisse : entier positif, plafonné (0.001 ou 1e15 sont des fautes de frappe)
+const TREASURY_AMOUNT_MAX = 1000000000;
 function parseTreasuryEntry(req, direction) {
   const b = req.body || {};
   if (!['in', 'out'].includes(direction)) return { error: 'invalid direction' };
@@ -11322,7 +11628,7 @@ function parseTreasuryEntry(req, direction) {
   if (label === undefined) return { error: 'text too long' };
   if (direction === 'out' && !label) return { error: 'invalid label' };
   const amount = parsePaid(b.amount);
-  if (!amount) return { error: 'invalid amount' };
+  if (!amount || !Number.isInteger(amount) || amount > TREASURY_AMOUNT_MAX) return { error: 'invalid amount' };
   if (!validISODate(b.date)) return { error: 'invalid date' };
   if (direction === 'in')
     return { values: { direction, category, label, amount, date: b.date, paid_on: b.date, owed_to: null } };
@@ -11468,7 +11774,7 @@ function parseTransfer(req) {
   const to = boxes.find((x) => x.key === b.to);
   if (!to || to.section !== from.section || to.key === from.key) return { error: 'invalid to' };
   const amount = parsePaid(b.amount);
-  if (!amount) return { error: 'invalid amount' };
+  if (!amount || !Number.isInteger(amount) || amount > TREASURY_AMOUNT_MAX) return { error: 'invalid amount' };
   if (!validISODate(b.date)) return { error: 'invalid date' };
   const label = optionalText(b.label, 200);
   if (label === undefined) return { error: 'text too long' };
@@ -11557,7 +11863,8 @@ function bookBalanceOn(box, date, redo = null) {
 function parseCount(req, box, redo = null) {
   const b = req.body || {};
   const counted = parsePaid(b.counted);
-  if (counted === undefined || counted === null) return { error: 'invalid amount' };
+  if (counted === undefined || counted === null || !Number.isInteger(counted) || counted > TREASURY_AMOUNT_MAX)
+    return { error: 'invalid amount' };
   if (!validISODate(b.date)) return { error: 'invalid date' };
   const reason = optionalText(b.reason, 200);
   if (reason === undefined) return { error: 'text too long' };
@@ -11910,9 +12217,9 @@ app.get('/api/dashboard', (req, res) => {
       }
       if (canPlan) {
         // Achievement is derived from the أنشطة, as on the فرق page
-        const plan = planFor(b.id, year);
+        const plan = planFor(b.id, currentPlanYear());
         const due = plan.items.filter((i) => i.date <= today);
-        const next = plan.items.find((i) => i.date >= today);
+        const next = nextPlanItem(b.id, today, plan.items);
         out.plan = {
           due: due.length,
           due_done: due.filter((i) => i.session).length,
@@ -12141,7 +12448,7 @@ app.get('/api/dashboard', (req, res) => {
 
   let promotions = null;
   if (hasPerm(req, 'promotions.read')) {
-    const pending = pendingPromotions().filter((p) => branchOk(req, p.current_branch.id));
+    const pending = pendingPromotions().filter((p) => !p.upcoming && branchOk(req, p.current_branch.id));
     promotions = {
       count: pending.length,
       sample: pending
@@ -12723,11 +13030,17 @@ function pinFullAccountsBefore202611() {
 pinFullAccountsBefore202611();
 
 const PORT = process.env.PORT || 3001;
-// Corps trop lourd (JSON ou fichier de séance) : une erreur JSON que l'écran sait lire,
-// pas la page HTML d'Express avec sa pile
+// Corps trop lourd (JSON ou fichier de séance), JSON cassé, ou erreur imprévue : une
+// erreur JSON que l'écran sait lire, pas la page HTML d'Express avec sa pile
 app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'file_too_large' });
-  next(err);
+  // JSON mal formé : 400 lisible ; toute autre erreur : 500 sans pile ni chemins (journalisée ici)
+  if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'invalid_json' });
+  // Autres erreurs client (chemin mal encodé, corps illisible…) : leur statut, sans détail
+  if (err?.status >= 400 && err.status < 500) return res.status(err.status).json({ error: 'bad_request' });
+  console.error(err);
+  res.status(500).json({ error: 'server_error' });
 });
 
 app.listen(PORT, async () => {

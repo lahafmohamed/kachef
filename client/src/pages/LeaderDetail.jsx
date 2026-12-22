@@ -1,5 +1,5 @@
 import { displayError } from '../lib/errors';
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api, isFeminine } from '../api';
@@ -18,11 +18,14 @@ import {
   Badge,
   Button,
   Card,
+  Dialog,
   EmptyState,
   ErrorState,
   ProgressBar,
   Select,
+  Skeleton,
   SkeletonPage,
+  Spinner,
   cn,
   useToast,
   IconAward,
@@ -30,9 +33,14 @@ import {
   IconCalendar,
   IconCheck,
   IconClipboard,
+  IconPencil,
   IconPhone,
+  IconSettings,
   IconShield,
 } from '../components/ui';
+
+// The file's form lives with the القادة page; it loads only when someone opens it here
+const LeaderEditForm = lazy(() => import('./Leaders').then((m) => ({ default: m.LeaderEditForm })));
 
 const TABS = ['activities', 'card', 'dues', 'events', 'meetings', 'amana', 'profile', 'history'];
 
@@ -197,7 +205,7 @@ function ActivityList({ rows, lang, feminine, t }) {
  * بطاقة تقدم القائد: مطالب القادة للسنة، مطلبًا مطلبًا. لمن يملك التعديل السطرُ كلّه
  * زرّ — الإصبع لا يحتاج أن يصيب المربّع الصغير.
  */
-function ProgressCard({ card, years, canEdit, onYear, onToggle, t }) {
+function ProgressCard({ card, years, canEdit, pendingId, manageHref, onYear, onToggle, t }) {
   const pct = card.total ? Math.round((card.done_count / card.total) * 100) : 0;
   return (
     <Card className="overflow-hidden">
@@ -226,12 +234,28 @@ function ProgressCard({ card, years, canEdit, onYear, onToggle, t }) {
       </div>
 
       {card.total === 0 ? (
-        <EmptyState icon={<IconAward className="h-6 w-6" />} title={t('leader.cardEmpty')} className="border-t border-border">
+        <EmptyState
+          icon={<IconAward className="h-6 w-6" />}
+          title={t('leader.cardEmpty')}
+          className="border-t border-border"
+          action={
+            manageHref ? (
+              <Link
+                to={manageHref}
+                className="focus-ring inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground sm:h-9"
+              >
+                <IconSettings className="h-4 w-4" />
+                {t('leader.cardManage')}
+              </Link>
+            ) : null
+          }
+        >
           {t('leader.cardEmptyHint')}
         </EmptyState>
       ) : (
         <ul className="divide-y divide-border border-t border-border">
           {card.items.map((item) => {
+            const pending = pendingId === item.id;
             const inner = (
               <>
                 <span
@@ -241,7 +265,8 @@ function ProgressCard({ card, years, canEdit, onYear, onToggle, t }) {
                     item.done ? 'border-success bg-success text-success-foreground' : 'border-input bg-card'
                   )}
                 >
-                  {item.done && <IconCheck className="h-3.5 w-3.5" />}
+                  {/* On its way: the box says so at once, before the server answers */}
+                  {pending ? <Spinner className="h-3.5 w-3.5" /> : item.done && <IconCheck className="h-3.5 w-3.5" />}
                 </span>
                 <span className="w-6 shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">{item.number}</span>
                 <span className={cn('min-w-0 flex-1 text-sm leading-snug', item.done ? 'font-medium' : 'text-foreground/90')}>
@@ -259,6 +284,7 @@ function ProgressCard({ card, years, canEdit, onYear, onToggle, t }) {
                   <button
                     type="button"
                     aria-pressed={item.done}
+                    aria-busy={pending || undefined}
                     onClick={() => onToggle(item)}
                     className={cn(row, 'focus-ring min-h-12 cursor-pointer transition-colors hover:bg-accent/40')}
                   >
@@ -508,6 +534,13 @@ export default function LeaderDetail() {
   // Bug 13 : les chiffres de l'année scoute en cours, ou ('all') depuis toujours
   const [statsPeriod, setStatsPeriod] = useState('');
   const [sp, setSp] = useSearchParams();
+  // His file, edited from here rather than from a row menu back on the list. The form
+  // sends the phone back: only for who reads it (leaders.manage builds on it anyway).
+  const canEditFile = has('leaders.manage') && has('leaders.contact');
+  const isAdmin = user?.role === 'admin';
+  const [editing, setEditing] = useState(false);
+  // The مطلب whose tick is on its way to the server
+  const [toggling, setToggling] = useState(null);
   // الاشتراك الشهري: لمن يملك صلاحيته، و للقائد نفسه في صفحته
   const canSeeDues = has('leaders.dues') || Number(user?.leader_id) === Number(id);
   // المخيمات و الدورات: لمن يرى المخيمات
@@ -542,6 +575,9 @@ export default function LeaderDetail() {
   const events = useFetch(`/leaders/${id}/events`, { skip: !canEvents });
 
   async function toggleMatlab(item) {
+    // One مطلب at a time: on a slow line a second tap would send the same state again
+    if (toggling) return;
+    setToggling(item.id);
     try {
       const card = await api.post(`/leaders/${id}/progress`, {
         year: leader.card.year,
@@ -552,6 +588,8 @@ export default function LeaderDetail() {
       toast.success(t('leader.cardUpdated'));
     } catch (err) {
       toast.error(displayError(err));
+    } finally {
+      setToggling(null);
     }
   }
 
@@ -615,7 +653,15 @@ export default function LeaderDetail() {
           <IconBack className="rtl:rotate-180" />
           {t('leader.leadersList')}
         </Button>
-        <ExportPdfButton kind="leaders" id={leader.id} compact />
+        <div className="flex shrink-0 items-center gap-2">
+          {canEditFile && (
+            <Button variant="outline" onClick={() => setEditing(true)}>
+              <IconPencil />
+              {t('common.edit')}
+            </Button>
+          )}
+          <ExportPdfButton kind="leaders" id={leader.id} compact />
+        </div>
       </div>
 
       {/* ---------- Who: name, المسؤولية this year, and the number to call ---------- */}
@@ -837,6 +883,9 @@ export default function LeaderDetail() {
               card={card}
               years={leader.card_years || []}
               canEdit={canEditCard}
+              pendingId={toggling}
+              // The list is the admin's to fill (الإعدادات): the empty card leads him there
+              manageHref={isAdmin ? '/settings#leader-matalib' : null}
               onYear={setCardYear}
               onToggle={toggleMatlab}
               t={t}
@@ -961,6 +1010,32 @@ export default function LeaderDetail() {
           )}
         </div>
       </div>
+
+      {canEditFile && (
+        <Dialog open={editing} onClose={() => setEditing(false)} title={t('leader.editLeader')}>
+          {editing && (
+            <Suspense
+              fallback={
+                <div className="space-y-3" aria-busy="true">
+                  <Skeleton className="h-10" />
+                  <Skeleton className="h-10" />
+                  <Skeleton className="h-10" />
+                </div>
+              }
+            >
+              <LeaderEditForm
+                leader={leader}
+                onSaved={() => {
+                  setEditing(false);
+                  reload({ quiet: true });
+                  toast.success(t('leader.updated'));
+                }}
+                onCancel={() => setEditing(false)}
+              />
+            </Suspense>
+          )}
+        </Dialog>
+      )}
     </div>
   );
 }

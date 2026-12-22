@@ -114,7 +114,7 @@ module.exports = function setupMemberForms(app, publicApi, deps) {
   const {
     db, hasPerm, requirePerm, requireAdmin, branchOk, branchFilterSQL, leaderScopeSQL, leaderOk, auditEvent,
     notifications, validISODate, validPhone, BLOOD_TYPES, todayISO, intOr, createMember, createLeader, ageGroupIdFor,
-    sectionDef, sectionOfBranch,
+    sectionDef, sectionOfBranch, clientIp,
   } = deps;
 
   const formColumns = (fk, ref) => `
@@ -374,7 +374,7 @@ module.exports = function setupMemberForms(app, publicApi, deps) {
   // Par adresse : le lien est déjà impossible à deviner, ceci arrête qui essaierait quand même
   const hits = new Map();
   function throttled(req) {
-    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = clientIp(req);
     const now = Date.now();
     const row = hits.get(key);
     if (!row || now - row.startedAt > PUBLIC_WINDOW_MS) {
@@ -462,7 +462,10 @@ module.exports = function setupMemberForms(app, publicApi, deps) {
     // Un قائد répond pour lui-même
     const respondent = kind.name === 'leader' ? 'self' : body.respondent;
     if (!RESPONDENTS.includes(respondent)) return res.status(400).json({ error: 'invalid_respondent' });
-    const raw = body.answers && typeof body.answers === 'object' ? body.answers : {};
+    // Un objet de réponses, même vide : sans lui, le lien se fermerait «confirmé» sans rien garder
+    if (!body.answers || typeof body.answers !== 'object' || Array.isArray(body.answers))
+      return res.status(400).json({ error: 'invalid_answers' });
+    const raw = body.answers;
     const p = kind.get(f[kind.fk]);
     if (!p) return res.status(404).json({ error: 'not_found' });
     const answers = {};
@@ -649,7 +652,7 @@ module.exports = function setupMemberForms(app, publicApi, deps) {
   const SHARED_MAX = 10;
   const sharedHits = new Map();
   function sharedThrottled(req, linkKey) {
-    const key = `${linkKey}:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    const key = `${linkKey}:${clientIp(req)}`;
     const now = Date.now();
     const row = sharedHits.get(key);
     if (!row || now - row.startedAt > SHARED_WINDOW_MS) {

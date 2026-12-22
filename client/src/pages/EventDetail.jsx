@@ -38,8 +38,9 @@ import AttachedFiles from '../components/AttachedFiles';
 import { EventEvaluation } from '../components/SessionEvaluation';
 import { EventSafetyTab, readinessFacts } from '../components/CampSafety';
 import ExportPdfButton from '../components/ExportPdfButton';
-import { familyCount, remainingOf, unpaidFamilies, unpaidOf } from '../lib/campFile';
+import { contactPhones, familyCount, remainingOf, unpaidFamilies, unpaidOf } from '../lib/campFile';
 import { fmtScore, scoreTone } from '../lib/evaluations';
+import { nameMatches, personMatches } from '../lib/nameSearch';
 import {
   Avatar,
   Badge,
@@ -79,6 +80,7 @@ import {
   IconTrash,
   IconUsers,
   IconWallet,
+  IconWhatsApp,
   IconX,
 } from '../components/ui';
 
@@ -124,14 +126,11 @@ function errorText(t, err) {
 const timeRange = (s) =>
   s.start_time && s.end_time ? `${fmtTime(s.start_time)} – ${fmtTime(s.end_time)}` : fmtTime(s.start_time);
 
-// Name search that accepts the parts in any order: «سالم محمد» finds «محمد سالم»
+// Name search that accepts the parts in any order — «سالم محمد» finds «محمد سالم» — and,
+// like the عناصر list and the server, either script: «Mohamed» finds «محمد»
 function nameMatcher(query) {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return (p) => {
-    if (!words.length) return true;
-    const name = (p.guest_name || memberName(p)).toLowerCase();
-    return words.every((w) => name.includes(w));
-  };
+  if (!query.trim()) return () => true;
+  return (p) => (p.guest_name ? nameMatches(query, [p.guest_name]) : personMatches(query, p));
 }
 
 function Figure({ label, children, className }) {
@@ -265,7 +264,9 @@ function EventFigures({ ev, t, onTransferGain }) {
               <>
                 {t('event.projected')}{' '}
                 <span dir="ltr" className="whitespace-nowrap font-medium tabular-nums">
-                  {signed(s.expected + s.donations + s.funded - s.returned - s.expenses)}
+                  {/* Today's balance plus what is still owed: rebuilt from «expected», it left
+                      out what a guest paid and what anyone paid above his share */}
+                  {signed(s.balance + s.outstanding)}
                 </span>
               </>
             ) : (
@@ -1325,7 +1326,7 @@ function ParticipantsTab({ ev, t, lng, canEdit, canPay, canFees, links, onAdd, o
       )}
       {unpaid.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3 sm:px-5">
-          <p className="text-sm font-medium tabular-nums text-destructive">
+          <p className="text-sm font-medium tabular-nums text-warning">
             {t('campFile.unpaidLine', { amount: fmtAmount(unpaidTotal), count: familyCount(unpaid) })}
           </p>
           <div className="flex items-center gap-2">
@@ -1757,12 +1758,21 @@ function AddParticipantsDialog({ ev, open, onClose, onAdded, t, lng }) {
  * اشتراك مشارك: ما دفعه حتى الآن (تراكمي — دفعة ثانية تُكتب مجموعًا)، و لمن ينظّم
  * المخيم ما يُطلب منه: قيمة الاشتراك، أو معفى، أو مبلغ خاص.
  */
-function PaymentDialog({ ev, participant: p, open, onClose, onSaved, canEdit, t }) {
+function PaymentDialog({ ev, participant: p, open, onClose: close, onSaved, canEdit, t }) {
   const toast = useToast();
+  // The receipt goes with the dialog: the next one, often another child of the same camp
+  // paid right after, must not open for a moment on this one's family
+  const onClose = () => {
+    setDone(null);
+    close();
+  };
   const [paid, setPaid] = useState('');
   const [dueMode, setDueMode] = useState('fee');
   const [custom, setCustom] = useState('');
   const [saving, setSaving] = useState(false);
+  // Once money came in and the family has a number: the receipt, one tap away
+  // ({ amount, left, phones }), as for the monthly dues
+  const [done, setDone] = useState(null);
 
   useEffect(() => {
     if (!open || !p) return;
@@ -1771,11 +1781,31 @@ function PaymentDialog({ ev, participant: p, open, onClose, onSaved, canEdit, t 
     setPaid(p.paid !== null && p.paid !== undefined ? String(p.paid) : due > 0 ? String(due) : '');
     setDueMode(p.amount_due === null || p.amount_due === undefined ? 'fee' : p.amount_due === 0 ? 'exempt' : 'custom');
     setCustom(p.amount_due ? String(p.amount_due) : '');
+    setDone(null);
   }, [open, p]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!p) return <Dialog open={false} onClose={onClose} title="" />;
   const name = participantName(p);
-  const nextDue = dueMode === 'exempt' ? 0 : dueMode === 'custom' ? Number(custom) || 0 : (ev.fee ?? 0);
+  // A guest is never charged: nothing «to pay in full» for him
+  const nextDue = p.guest_name ? 0 : dueMode === 'exempt' ? 0 : dueMode === 'custom' ? Number(custom) || 0 : (ev.fee ?? 0);
+  // What the amount typed comes to: a second instalment is added by hand to the first, so
+  // the field says what this one brings and what is left — before saving, not after
+  const before = p.paid ?? 0;
+  const typed = paid.trim() === '' ? 0 : Number(paid);
+  const added = Number.isFinite(typed) ? typed - before : 0;
+  const leftAfter = nextDue - typed;
+  const preview =
+    Number.isFinite(typed) && (typed > 0 || before > 0)
+      ? [
+          before > 0 && added > 0 && t('event.payDelta', { amount: fmtAmount(added) }),
+          nextDue > 0 &&
+            (leftAfter > 0
+              ? t('event.outstandingShort', { amount: fmtAmount(leftAfter) })
+              : leftAfter === 0
+                ? t('event.paySettled')
+                : t('event.payOver', { amount: fmtAmount(-leftAfter) })),
+        ].filter(Boolean)
+      : [];
 
   async function save(e) {
     e.preventDefault();
@@ -1790,12 +1820,73 @@ function PaymentDialog({ ev, participant: p, open, onClose, onSaved, canEdit, t 
     }
     setSaving(true);
     try {
-      onSaved(await api.put(`/events/${ev.id}/participants/${p.id}`, body));
+      const res = await api.put(`/events/${ev.id}/participants/${p.id}`, body);
+      onSaved(res);
+      const after = res.participant;
+      const received = (after.paid ?? 0) - before;
+      // The parents' (or the قائد's) numbers come only to an account that may see them
+      const phones = contactPhones(after).slice(0, 2);
+      if (received > 0 && phones.length > 0) setDone({ amount: received, left: remainingOf(after, ev), phones });
+      else onClose();
     } catch (err) {
       toast.error(errorText(t, err));
     } finally {
       setSaving(false);
     }
+  }
+
+  if (done) {
+    const text = [
+      t('campFile.receiptMessage', { amount: fmtAmount(done.amount), name, title: ev.title }),
+      done.left > 0 && t('dues.waReceiptLeft', { amount: fmtAmount(done.left) }),
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return (
+      <Dialog
+        open={open}
+        onClose={onClose}
+        title={t('event.paymentOf', { name })}
+        autoFocus={false}
+        footer={
+          <div className="flex justify-end">
+            <Button variant="outline" onClick={onClose}>
+              {t('common.close')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <div className="rounded-xl border border-success-line bg-success-soft p-3" role="status">
+            <p className="flex items-center gap-2 font-medium text-success">
+              <IconCoins className="h-5 w-5 shrink-0" />
+              {t('campFile.receiptSaved', { amount: fmtAmount(done.amount) })}
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {done.left > 0 ? t('event.outstandingShort', { amount: fmtAmount(done.left) }) : t('event.paySettled')}
+            </p>
+          </div>
+          <p className="text-sm text-muted-foreground">{t('campFile.receiptHint')}</p>
+          {done.phones.map((ph) => (
+            <a
+              key={ph.number}
+              href={`${waHref(ph.number)}?text=${encodeURIComponent(text)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={t('campFile.receiptTo', { number: fmtPhone(ph.number) })}
+              className="focus-ring flex min-h-12 items-center gap-2.5 rounded-xl border border-border bg-card px-3 text-sm font-medium shadow-xs transition-colors hover:border-whatsapp/40 hover:bg-whatsapp/10"
+            >
+              <IconWhatsApp className="h-5 w-5 shrink-0 text-whatsapp" />
+              <span className="min-w-0 flex-1">{t('dues.sendReceipt')}</span>
+              <span dir="ltr" className="shrink-0 tabular-nums text-muted-foreground">
+                {fmtPhone(ph.number)}
+              </span>
+              {ph.mother && <span className="shrink-0 text-xs text-muted-foreground">{t('member.motherShort')}</span>}
+            </a>
+          ))}
+        </div>
+      </Dialog>
+    );
   }
 
   return (
@@ -1849,7 +1940,28 @@ function PaymentDialog({ ev, participant: p, open, onClose, onSaved, canEdit, t 
             placeholder={t('session.notPaid')}
             value={paid}
             onChange={(e) => setPaid(e.target.value)}
+            aria-describedby="ep_paid_preview"
           />
+          {/* Always in the page, so a reader hears it change as the amount is typed */}
+          <p
+            id="ep_paid_preview"
+            aria-live="polite"
+            className={cn(
+              'min-h-5 text-sm font-medium tabular-nums',
+              nextDue > 0 && leftAfter < 0
+                ? 'text-warning'
+                : nextDue > 0 && leftAfter === 0
+                  ? 'text-success'
+                  : 'text-muted-foreground'
+            )}
+          >
+            {preview.map((x, i) => (
+              <Fragment key={i}>
+                {i > 0 && ' · '}
+                <span className="whitespace-nowrap">{x}</span>
+              </Fragment>
+            ))}
+          </p>
           <div className="flex flex-wrap gap-2">
             {nextDue > 0 && (
               <Button variant="outline" size="sm" onClick={() => setPaid(String(nextDue))}>
@@ -2701,7 +2813,7 @@ function RemindDialog({ ev, open, onClose, canContact, t, lng }) {
                 <p className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
                   <bdi>{joinNames(f.people.map(participantName), lng)}</bdi>
                 </p>
-                <span className="shrink-0 text-sm font-semibold tabular-nums text-destructive">{fmtAmount(f.amount)}</span>
+                <span className="shrink-0 text-sm font-semibold tabular-nums text-warning">{fmtAmount(f.amount)}</span>
               </div>
               {f.phones.length === 0 ? (
                 <p className="text-xs text-muted-foreground">{t('campFile.remindNoPhone')}</p>
@@ -3292,8 +3404,8 @@ export default function EventDetail() {
         open={!!paying}
         onClose={() => setPaying(null)}
         canEdit={canEdit}
+        // The dialog closes itself — or stays on the receipt to send, once money came in
         onSaved={({ participant, summary }) => {
-          setPaying(null);
           setEv((e) => ({ ...e, summary, participants: e.participants.map((x) => (x.id === participant.id ? participant : x)) }));
           toast.success(t('event.paymentSaved'));
         }}

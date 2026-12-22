@@ -1473,13 +1473,33 @@ export default function Dashboard() {
     ) : (
       <span className="text-muted-foreground">—</span>
     );
-  const followCell = (b) => (
-    <span
-      className={cn('tabular-nums', b.followup_count > 0 ? 'font-medium text-destructive' : 'text-muted-foreground')}
-    >
-      {b.followup_count || 0}
-    </span>
-  );
+  // The count opens those very عناصر, in their فرقة's list, ready to call down the rows.
+  // A centred 44px square for the hit area: a one-digit count is narrower than a thumb
+  const followCell = (b) =>
+    b.followup_count > 0 ? (
+      <Link
+        to={`/members?branch=${b.id}&follow=1`}
+        aria-label={t('dashboard.branches.followupOpen', { count: b.followup_count, branch: branchName(b, lng) })}
+        className='focus-ring relative rounded font-medium tabular-nums text-destructive underline-offset-2 before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-11 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[""] hover:underline'
+      >
+        {b.followup_count}
+      </Link>
+    ) : (
+      <span className="tabular-nums text-muted-foreground">0</span>
+    );
+  // And the head count, its فرقة's roster
+  const membersCell = (b) =>
+    b.member_count ? (
+      <Link
+        to={`/members?branch=${b.id}`}
+        aria-label={t('dashboard.branches.membersOpen', { count: b.member_count, branch: branchName(b, lng) })}
+        className='focus-ring relative rounded tabular-nums underline-offset-2 before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-11 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[""] hover:text-primary hover:underline'
+      >
+        {b.member_count}
+      </Link>
+    ) : (
+      <span className="tabular-nums">{b.member_count ?? '—'}</span>
+    );
   const hasSessions = !!d.month;
   const hasPlan = live.some((b) => b.plan);
   const hasFollowup = d.followup != null;
@@ -1659,7 +1679,7 @@ export default function Dashboard() {
                             </span>
                           )}
                         </Td>
-                        <Td className="text-end tabular-nums">{b.member_count ?? '—'}</Td>
+                        <Td className="text-end tabular-nums">{membersCell(b)}</Td>
                         {hasSessions && (
                           <Td className="text-end font-medium tabular-nums">{rateText(b.season?.rate)}</Td>
                         )}
@@ -1685,7 +1705,7 @@ export default function Dashboard() {
                       <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
                         <div>
                           <dt className="text-xs text-muted-foreground">{t('dashboard.branches.members')}</dt>
-                          <dd className="font-medium tabular-nums">{b.member_count ?? '—'}</dd>
+                          <dd className="font-medium">{membersCell(b)}</dd>
                         </div>
                         {hasSessions && (
                           <div>

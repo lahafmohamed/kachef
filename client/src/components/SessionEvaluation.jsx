@@ -126,7 +126,8 @@ function Evaluation({ path, date, onChange }) {
       apply(await api.del(`${path}/evaluation`));
       toast.success(t('eval.withdrawn'));
     } catch (err) {
-      toast.error(err.message);
+      // The error itself, not its text: a lost connection then says so
+      toast.error(err);
     }
   }
 
@@ -143,7 +144,7 @@ function Evaluation({ path, date, onChange }) {
       apply(await api.del(`${path}/evaluations/${e.id}`));
       toast.success(t('eval.deleted'));
     } catch (err) {
-      toast.error(err.message);
+      toast.error(err);
     }
   }
 
@@ -344,7 +345,7 @@ function EvaluationForm({ form, mine, path, onSaved, onCancel }) {
         </div>
         {/* Sticky on a phone: thirteen indicators push Save a few screens down. One line
             there, so the count shrinks to «2/13» and says the rest to screen readers */}
-        <div className="sticky bottom-[calc(var(--bottomnav-h)+0.5rem)] z-10 m-3 flex items-center gap-3 rounded-lg border border-border bg-card/95 p-2 backdrop-blur lg:static lg:m-0 lg:rounded-none lg:border-0 lg:bg-transparent lg:px-5 lg:py-4 lg:backdrop-blur-none">
+        <div className="sticky bottom-[calc(var(--bottomnav-h)+0.5rem)] z-10 m-3 flex items-center gap-3 rounded-lg border border-border bg-card p-2 lg:static lg:m-0 lg:rounded-none lg:border-0 lg:bg-transparent lg:px-5 lg:py-4">
           <Button type="submit" loading={saving} disabled={!scored} className="flex-1 sm:flex-none">
             {t(mine ? 'eval.saveChanges' : 'eval.save')}
           </Button>
@@ -505,7 +506,7 @@ function Participants({ list }) {
             <button
               type="button"
               onClick={() => setAll(true)}
-              className="focus-ring inline-flex min-h-8 cursor-pointer items-center rounded-full px-2.5 py-1 text-xs font-medium text-primary hover:underline"
+              className="focus-ring inline-flex min-h-11 cursor-pointer items-center rounded-full px-2.5 py-1 text-xs font-medium text-primary hover:underline sm:min-h-8"
             >
               {t('eval.showAllEvaluators', { count: ordered.length - shown.length })}
             </button>

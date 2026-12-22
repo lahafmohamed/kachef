@@ -399,7 +399,7 @@ async function promotionsList(ctx) {
   // The فوج's order: the فرق as they rank, then the names within each
   const rank = new Map(branches.map((y, i) => [String(y.id), i]));
   const list = pending
-    .filter((p) => all || String(p.current_branch.id) === id)
+    .filter((p) => !p.upcoming && (all || String(p.current_branch.id) === id))
     .sort(
       (p, q) =>
         (rank.get(String(p.current_branch.id)) ?? 0) - (rank.get(String(q.current_branch.id)) ?? 0) ||
@@ -638,7 +638,8 @@ async function sessionCard(ctx) {
     );
   }
 
-  if (isLeaders && guests.length > 0)
+  // الضيوف: من خارج البرنامج (نشاط القادة) أو لم يُسجَّلوا بعد (نشاط الفرقة)
+  if (guests.length > 0)
     sheets.push(
       sheet(t('session.guests'), t('session.guests'), [
         table(guests, [x.num, { label: t('member.name'), value: (g) => g.name }]),
@@ -1775,6 +1776,61 @@ async function eventCard(ctx) {
       ),
     ],
   });
+
+  // Ce qui a été dépensé, ligne par ligne, puis les dons et l'argent des caisses : le bilan
+  // se vérifie (même contenu que la feuille PDF)
+  if (fees && ev.expenses?.length)
+    sheets.push({
+      name: t('event.expenses'),
+      title: t('event.expenses'),
+      lines: [ev.title, stamp],
+      blocks: [
+        table(
+          ev.expenses,
+          [
+            { label: t('common.date'), type: 'date', value: (e) => e.date },
+            { label: t('event.expenseLabel'), value: (e) => e.label },
+            { label: t('event.category'), value: (e) => t(`event.cat_${e.category}`) },
+            { label: t('event.paidBy'), value: (e) => e.paid_by },
+            { label: t('event.amount'), type: 'amount', sum: true, value: (e) => e.amount },
+          ],
+          { total: t('campFile.total') }
+        ),
+      ],
+    });
+  const otherMoney = fees
+    ? [
+        ...(ev.donations || []).map((d) => ({ date: d.date, line: t('event.donation'), note: d.note, amount: d.amount })),
+        ...(ev.fundings || []).map((f) => {
+          const into = f.direction === 'to_event';
+          const box = f.branch_id ? branchName(f, lng) : t('treasury.groupShort');
+          return {
+            date: f.date,
+            line: t(into ? 'event.fundingFromRow' : 'event.fundingToRow', { name: box }),
+            note: f.label,
+            amount: into ? f.amount : -f.amount,
+          };
+        }),
+      ]
+    : [];
+  if (otherMoney.length)
+    sheets.push({
+      name: t('campFile.otherMoney'),
+      title: t('campFile.otherMoney'),
+      lines: [ev.title, stamp],
+      blocks: [
+        table(
+          otherMoney,
+          [
+            { label: t('common.date'), type: 'date', value: (m) => m.date },
+            { label: t('campFile.line'), value: (m) => m.line },
+            { label: t('campFile.note'), value: (m) => m.note },
+            { label: t('event.amount'), type: 'signed', sum: true, value: (m) => m.amount },
+          ],
+          { total: t('campFile.total') }
+        ),
+      ],
+    });
 
   if (ev.checklist.length)
     sheets.push({

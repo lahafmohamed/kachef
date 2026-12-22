@@ -11,6 +11,9 @@ import DatePicker from './DatePicker';
 import { Button, Dialog, Field, Input, SegmentedControl, Select, cn, useToast, IconFileText } from './ui';
 
 const RECIPIENT_KEY = 'periodReport.recipient';
+// The server's own bound (REPORT_MAX_DAYS): a longer span would only come back refused
+const MAX_DAYS = 400;
+const spanDays = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5) + 1;
 const readRecipient = () => {
   try {
     return localStorage.getItem(RECIPIENT_KEY);
@@ -71,7 +74,7 @@ export default function PeriodReportButton({ branchId = null, month = null, comp
         : null
       : mode === 'quarter'
         ? quarterRange(quarter)
-        : custom.from && custom.to && custom.from <= custom.to
+        : custom.from && custom.to && custom.from <= custom.to && spanDays(custom.from, custom.to) <= MAX_DAYS
           ? custom
           : null;
   const q = new URLSearchParams();

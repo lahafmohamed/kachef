@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
+import { displayError } from '../lib/errors';
 import { useAuth, usePerms } from '../auth';
 import { SECTIONS, useSection } from '../section';
 import { useFetch, useUrlFilters } from '../hooks';
@@ -285,6 +286,12 @@ function MemberRow({ kind, m, branch, onSend, onReview }) {
             .join(' · ')}
           {labels.length > 0 && <span className="max-sm:hidden"> — {labels.join(i18n.language === 'ar' ? '، ' : ', ')}</span>}
         </p>
+        {/* On a phone the line above has no room for them: which fields, on a line of their own */}
+        {labels.length > 0 && (
+          <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground sm:hidden">
+            {labels.join(i18n.language === 'ar' ? '، ' : ', ')}
+          </p>
+        )}
       </div>
       {submitted ? (
         <Button size="sm" variant="outline" onClick={onReview}>
@@ -1109,7 +1116,9 @@ function SignupReviewCard({ sk, f, via, scopes, onDone }) {
       setError(
         err.code === 'member_duplicate'
           ? t('memberForms.duplicateRefused')
-          : err.code === 'sex_outside_section'
+          : err.code === 'leader_duplicate'
+            ? t('leader.errDuplicate')
+            : err.code === 'sex_outside_section'
             ? t('memberForms.sexOutside')
             : err.code === 'invalid_value'
               ? `${t(`fiche.fields.${err.body?.field}`)} : ${t('fiche.errInvalid')}`
@@ -1333,7 +1342,8 @@ function SharedLinkDialog({ sk, open, initial, scopes, onClose, onChanged }) {
       setLink(await api.post(sk.linkApi, { label: draft.label, ...scopeBody(sk, draft.scope), lang }));
       onChanged();
     } catch (err) {
-      setError(err.message);
+      // Shown inline, not through a toast: a raw server code needs the same wording
+      setError(displayError(err));
     } finally {
       setBusy(false);
     }

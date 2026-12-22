@@ -89,6 +89,7 @@ export const ERRORS = {
   invalid_times: 'meeting.errTimes',
   forbidden: 'event.errForbiddenBranch',
   'invalid leader_id': 'meeting.errLeader',
+  'invalid agenda': 'meeting.errAgenda',
 };
 
 /**
@@ -182,6 +183,12 @@ export default function MeetingFormDialog({ open, initial, previous = null, seed
       setError(t('meeting.errTimes'));
       return;
     }
+    // The server's bounds: 50 points at most, 200 characters each
+    const points = form.agenda.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!initial && (points.length > 50 || points.some((l) => l.length > 200))) {
+      setError(t('meeting.errAgenda'));
+      return;
+    }
     setSaving(true);
     try {
       const body = {
@@ -204,7 +211,9 @@ export default function MeetingFormDialog({ open, initial, previous = null, seed
       const saved = initial ? await api.put(`/meetings/${initial.id}`, body) : await api.post('/meetings', body);
       onSaved(saved);
     } catch (err) {
-      setError(ERRORS[err.message] ? t(ERRORS[err.message]) : displayError(err));
+      // By code: api.js turns «forbidden» into a generic sentence in err.message
+      const known = ERRORS[err.code] || ERRORS[err.message];
+      setError(known ? t(known) : displayError(err));
     } finally {
       setSaving(false);
     }

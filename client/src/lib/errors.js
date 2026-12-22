@@ -3,6 +3,7 @@ import i18n from '../i18n';
 const RECOVERY_KEYS = {
   'invalid phone': 'member.errPhone',
   'invalid birth_date': 'member.errBirthDate',
+  leader_duplicate: 'leader.errDuplicate',
   'password too short': 'admin.passwordTooShort',
   invalid_credentials: 'auth.badCredentials',
   invalid_current_password: 'auth.badCurrentPassword',

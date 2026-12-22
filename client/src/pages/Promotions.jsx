@@ -57,6 +57,24 @@ const rung = (b) => Math.max(0, SECTIONS.indexOf(b.section)) * 1000 + (b.sort_or
 // By family name, as the عناصر list sorts
 const familyName = (m) => `${m.last_name || ''} ${m.first_name || ''}`;
 
+/**
+ * A عنصر's name: a link to his file for who reads the عناصر. promotions.read alone does
+ * not open that file — the link would end on «not found» — so the name stays plain text.
+ */
+function MemberLink({ canOpen, to, className, children, ...rest }) {
+  if (canOpen)
+    return (
+      <Link to={to} className={className} {...rest}>
+        {children}
+      </Link>
+    );
+  return (
+    <span className={cn(className, 'pointer-events-none no-underline')} {...rest}>
+      {children}
+    </span>
+  );
+}
+
 /** A section's count, in the same pill as the tab counts. */
 function Count({ value }) {
   return (
@@ -465,7 +483,7 @@ export default function Promotions() {
               className="w-full sm:ms-auto sm:w-auto"
             >
               {busy !== 'all' && <IconTrendingUp />}
-              {readyIds.length === pendingList.length
+              {readyIds.length === pickable.length
                 ? t('promotion.promoteAll', { count: readyIds.length })
                 : t('matalib.promoteReady', { count: readyIds.length })}
             </Button>
@@ -577,13 +595,13 @@ export default function Promotions() {
                         <div className="min-w-0 flex-1">
                           {/* dir="auto": a Latin name in the Arabic UI keeps its own order.
                               w-fit: the empty end of the line still ticks the row */}
-                          <Link
+                          <MemberLink canOpen={canReadMembers}
                             to={`/members/${p.id}`}
                             dir="auto"
                             className="focus-ring line-clamp-2 w-fit max-w-full rounded-sm text-[0.9375rem] font-medium leading-5 hover:text-primary hover:underline sm:text-sm"
                           >
                             {name}
-                          </Link>
+                          </MemberLink>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
                             {t('common.age', { count: p.age })}
                             {progressOf(p)}
@@ -729,13 +747,13 @@ export default function Promotions() {
                         className="h-8 w-8 bg-secondary text-secondary-foreground"
                       />
                       <div className="min-w-0 flex-1">
-                        <Link
+                        <MemberLink canOpen={canReadMembers}
                           to={`/members/${m.id}`}
                           dir="auto"
                           className="focus-ring line-clamp-1 w-fit max-w-full rounded-sm text-sm font-medium hover:text-primary hover:underline"
                         >
                           {memberName(m)}
-                        </Link>
+                        </MemberLink>
                         <div className="mt-0.5 flex min-w-0 text-xs text-muted-foreground">
                           <Transition from={m.from_group_name || t('branch.groupNone')} to={m.to_group_name} />
                         </div>
@@ -790,13 +808,13 @@ export default function Promotions() {
               {historyList.map((h) => (
                 <li key={h.id} className="px-4 py-3 sm:px-5">
                   <div className="flex items-baseline justify-between gap-3">
-                    <Link
+                    <MemberLink canOpen={canReadMembers}
                       to={`/members/${h.member_id}`}
                       dir="auto"
                       className="focus-ring min-w-0 rounded-sm font-medium hover:text-primary hover:underline"
                     >
                       {memberName(h)}
-                    </Link>
+                    </MemberLink>
                     <span
                       className={cn('shrink-0 text-xs tabular-nums text-muted-foreground', h.reversed_at && 'line-through')}
                     >
@@ -855,13 +873,13 @@ export default function Promotions() {
                         {fmtDate(h.promoted_at)}
                       </Td>
                       <Td>
-                        <Link
+                        <MemberLink canOpen={canReadMembers}
                           to={`/members/${h.member_id}`}
                           dir="auto"
                           className="focus-ring rounded-sm font-medium hover:text-primary hover:underline"
                         >
                           {memberName(h)}
-                        </Link>
+                        </MemberLink>
                       </Td>
                       <Td className="text-muted-foreground">
                         <bdi>{oldName(h)}</bdi>
@@ -906,6 +924,22 @@ export default function Promotions() {
       >
         {override && (
           <form onSubmit={confirmOverride} className="space-y-4">
+            {/* «Promouvoir 12 éléments ?» says how many, not who: the names, with where
+                each one goes, before the button — the same list a قائد checks on paper */}
+            {override.below.length === 0 && override.ids.length > 1 && (
+              <ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+                {pendingList
+                  .filter((p) => override.ids.includes(p.id))
+                  .map((p) => (
+                    <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-3 py-2 text-sm">
+                      <bdi className="min-w-0 truncate font-medium">{memberName(p)}</bdi>
+                      <span className="flex min-w-0 text-xs text-muted-foreground">
+                        <Transition from={branchName(p.current_branch, lang)} to={branchName(p.target_branch, lang)} />
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            )}
             {override.below.length > 0 && (
             <ul className="divide-y divide-border rounded-lg border border-border">
               {override.below.map((p) => (

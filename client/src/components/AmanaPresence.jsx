@@ -253,6 +253,8 @@ export function AmanaPresenceDialog({ root, titles, canTake, open, onClose, onCh
           <Button
             variant="ghost"
             onClick={remove}
+            // While a deletion or validation runs: a second tap would delete a sheet already gone
+            disabled={busy}
             aria-label={t('amanaRoll.deleteTitle')}
             className="text-destructive hover:bg-destructive/10 hover:text-destructive"
           >

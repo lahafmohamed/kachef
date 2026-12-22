@@ -71,6 +71,9 @@
   /* Field boundaries stay distinct from cards and muted control surfaces. */
   --input: hsl(220 10% 56%);
   --ring: hsl(189 84% 34%);
+  /* Scrollbar thumb: at least 3:1 against every surface it can sit on (paper,
+     card, muted) since the track is transparent — 3.2:1 on muted, 3.9:1 on card */
+  --scrollbar-thumb: hsl(220 8% 52%);
 
   /* Radii — round like the emblem, sized to what they hold: a card 16, a panel
      inside one 14, a control 12, a tag 6. One step rounder read as pills everywhere. */
@@ -166,6 +169,8 @@
   --border: hsl(220 8% 23%);
   --input: hsl(220 8% 47%);
   --ring: hsl(188 70% 54%);
+  /* 3.5:1 on muted, 4.2:1 on card, 4.9:1 on the ground */
+  --scrollbar-thumb: hsl(220 7% 52%);
 
   --shadow-xs: 0 1px 2px 0 hsl(0 0% 0% / 0.35);
   --shadow-sm: 0 1px 3px 0 hsl(0 0% 0% / 0.45), 0 1px 2px -1px hsl(0 0% 0% / 0.35);
@@ -253,6 +258,22 @@
 
   --ease-out-soft: var(--ease-out-soft);
 
+  /* Animations as theme values, so Tailwind makes real utilities of them and
+     variants work. As plain classes, `sm:animate-dialog-in` and
+     `data-[state=open]:animate-dialog-in` were never generated: desktop dialogs
+     played the phone sheet's full-height slide, popovers and selects opened cold.
+     Keyframes are below (Animation), with their reduced-motion versions. */
+  --animate-overlay-in: overlay-in var(--dur-base) ease-out;
+  --animate-dialog-in: dialog-in var(--dur-base) var(--ease-out-soft);
+  --animate-sheet-in: sheet-in var(--dur-slow) var(--ease-out-soft);
+  --animate-overlay-out: overlay-out var(--dur-fast) ease-out both;
+  --animate-dialog-out: dialog-out var(--dur-fast) ease-out both;
+  --animate-sheet-out: sheet-out var(--dur-base) ease-out both;
+  --animate-fade-up: fade-up var(--dur-slow) var(--ease-out-soft) both;
+  --animate-pop: pop var(--dur-base) var(--ease-out-soft);
+  --animate-sun-rise: sun-rise 1400ms var(--ease-out-soft) both;
+  --animate-spin-slow: spin 900ms linear infinite;
+
   /* Inter has no Arabic glyphs, so Arabic falls through to Noto Sans Arabic
      per-glyph; both load as self-hosted variable woff2 (see main.jsx). */
   --font-sans: "Inter Variable", "Noto Sans Arabic Variable", "Segoe UI Variable Text",
@@ -266,7 +287,10 @@
 html {
   font-family: var(--font-sans);
   -webkit-text-size-adjust: 100%;
-  scroll-behavior: smooth;
+  /* Smooth in-page jumps only for those who have not asked for less motion */
+  @media (prefers-reduced-motion: no-preference) {
+    scroll-behavior: smooth;
+  }
 }
 
 body {
@@ -291,11 +315,16 @@ textarea,
   touch-action: manipulation;
 }
 
-h1, h2, h3, h4 {
-  text-wrap: balance;
-  /* Names and activity titles are user supplied. A single long word must not
-     widen a detail page or squeeze its neighbouring actions off screen. */
-  overflow-wrap: anywhere;
+/* In the base layer for the same reason as `p` below: unlayered, `text-wrap`
+   reset text-wrap-mode over the `truncate` utility, and a one-line heading
+   (Leaders' cards) wrapped instead of ending in an ellipsis. */
+@layer base {
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+    /* Names and activity titles are user supplied. A single long word must not
+       widen a detail page or squeeze its neighbouring actions off screen. */
+    overflow-wrap: anywhere;
+  }
 }
 /* Only the page title is large enough to tighten; card titles and the small day
    labels keep the font's own spacing */
@@ -343,12 +372,13 @@ body[data-scroll-locked] {
 
 /* Below the app bar, a tab panel fills what is left of the screen however little
    it holds: any tab can then bring its row up under the bar (UnderlineTabs), and
-   going from a long tab to a short one never makes the row jump. 100vh is the tall
-   viewport on phones (address bar slid away), so the room is there either way;
+   going from a long tab to a short one never makes the row jump. 100lvh is the tall
+   viewport on phones (address bar slid away), so the room is there either way —
+   named outright rather than through vh, which only happens to mean the same;
    5rem is the row, its gap and main's bottom padding above the tab bar. */
 @media (max-width: 1023.98px) {
   [role="tablist"] ~ [role="tabpanel"] {
-    min-height: calc(100vh - var(--header-h) - env(safe-area-inset-top, 0px) - var(--bottomnav-h) - 5rem);
+    min-height: calc(100lvh - var(--header-h) - env(safe-area-inset-top, 0px) - var(--bottomnav-h) - 5rem);
   }
 }
 
@@ -408,28 +438,40 @@ input[type="radio"] {
   box-shadow: 0 0 0 1000px var(--card) inset, var(--shadow-xs);
 }
 
-/* Slim, themed scrollbars — desktop only, mobile keeps the native overlay. In the
-   base layer on purpose: unlayered, `* { scrollbar-width: thin }` beat the
-   `no-scrollbar` utility, and every tab row and tile strip showed a bar on desktop. */
+/* Themed scrollbars — desktop only, mobile keeps the native overlay. In the base
+   layer on purpose: unlayered, a scrollbar rule on `*` beat the `no-scrollbar`
+   utility, and every tab row and tile strip showed a bar on desktop.
+   scrollbar-color inherits, so it is set once on the root and reaches every
+   scroller; .print-light restates it because the inherited value is the colour
+   the root resolved, the dark one under .dark. Default width on purpose: a thin
+   thumb is too small a target for some people to grab and drag. */
 @layer base {
   @media (pointer: fine) {
-    * {
-      scrollbar-width: thin;
-      scrollbar-color: var(--border) transparent;
+    :root,
+    .print-light {
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+      /* Contrast setting on: the thumb in full ink, not a mid grey */
+      @media (prefers-contrast: more) {
+        scrollbar-color: var(--foreground) transparent;
+      }
     }
-    *::-webkit-scrollbar {
-      width: 9px;
-      height: 9px;
-    }
-    *::-webkit-scrollbar-thumb {
-      background: var(--border);
-      border-radius: 9999px;
-    }
-    *::-webkit-scrollbar-thumb:hover {
-      background: var(--input);
-    }
-    *::-webkit-scrollbar-track {
-      background: transparent;
+
+    /* Browsers without scrollbar-color (Safari before 26.2) still honour the
+       legacy pseudo-elements; where scrollbar-color exists it disables them. */
+    @supports not (scrollbar-color: auto) {
+      ::-webkit-scrollbar {
+        width: 12px;
+        height: 12px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: var(--scrollbar-thumb);
+        border: 3px solid transparent;
+        border-radius: 9999px;
+        background-clip: padding-box;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
     }
   }
 }
@@ -459,13 +501,22 @@ input[type="radio"] {
   background-color: var(--primary-soft);
 }
 
-/* Sticky-bar surface: near-solid card tint with a light blur. Kept light on
-   purpose — a heavy blur is a real GPU cost on the phones leaders carry, and
-   the bar must stay legible over any content that scrolls under it. */
+/* Sticky-bar surface (app bar, tab bar, selection bars). Solid card on touch
+   screens: those bars are fixed, so a backdrop-filter re-blurs the page under
+   them on every scrolled frame — the costliest thing on the low-end Androids
+   leaders carry, for a translucency nobody reads at 90% anyway. A solid bar also
+   matches the browser chrome, which takes the card colour (ThemeProvider).
+   Mouse-and-keyboard screens keep the light frosted look; so does nobody who
+   asked the system for less transparency. */
 @utility glass {
-  background-color: color-mix(in oklab, var(--card) 90%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background-color: var(--card);
+  @media (pointer: fine) and (prefers-reduced-transparency: no-preference) {
+    @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+      background-color: color-mix(in oklab, var(--card) 90%, transparent);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+  }
 }
 
 /* Hairline edge on photos so a light image never floats on a light surface.
@@ -506,6 +557,10 @@ input[type="radio"] {
   label:has(input[type="file"]):focus-within {
     outline: 2px solid Highlight;
     outline-offset: 2px;
+  }
+  /* Segmented controls clip their buttons; an outside ring would be cut away */
+  [role="group"] > button[aria-pressed]:focus-visible {
+    outline-offset: -4px;
   }
 }
 
@@ -562,18 +617,19 @@ input[type="radio"] {
   to { opacity: 0; transform: translateY(12px); }
 }
 
-.animate-overlay-in { animation: overlay-in var(--dur-base) ease-out; }
-.animate-dialog-in { animation: dialog-in var(--dur-base) var(--ease-out-soft); }
-.animate-sheet-in { animation: sheet-in var(--dur-slow) var(--ease-out-soft); }
-.animate-overlay-out { animation: overlay-out var(--dur-fast) ease-out both; }
-.animate-dialog-out { animation: dialog-out var(--dur-fast) ease-out both; }
-.animate-sheet-out { animation: sheet-out var(--dur-base) ease-out both; }
-.animate-fade-up { animation: fade-up var(--dur-slow) var(--ease-out-soft) both; }
-.animate-pop { animation: pop var(--dur-base) var(--ease-out-soft); }
-.animate-sun-rise { animation: sun-rise 1400ms var(--ease-out-soft) both; }
-.animate-spin-slow { animation: spin 900ms linear infinite; }
+/* The animate-* utilities themselves come from the --animate-* theme values. */
 
-/* Skeleton shimmer */
+/* Slower, not stopped: a frozen spinner reads as a hung screen. Unlayered, so
+   it beats the animate-spin-slow utility. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin-slow {
+    animation-duration: 3s;
+  }
+}
+
+/* Skeleton shimmer. The sweep is decoration, so it only runs for those who have
+   not asked for less motion; without it the block is a plain muted placeholder
+   (the highlight waits off to the side, clipped). */
 .skeleton {
   position: relative;
   overflow: hidden;
@@ -585,7 +641,9 @@ input[type="radio"] {
   inset: 0;
   transform: translateX(-100%);
   background: linear-gradient(90deg, transparent, hsl(0 0% 100% / 0.14), transparent);
-  animation: shimmer 1.4s infinite;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: shimmer 1.4s infinite;
+  }
 }
 
 /* Stagger helper for list entrances */
@@ -599,13 +657,46 @@ input[type="radio"] {
 .stagger > *:nth-child(5) { animation-delay: 160ms; }
 .stagger > *:nth-child(n + 6) { animation-delay: 200ms; }
 
+/* Reduced motion, animation by animation rather than one blanket 0.01ms (which
+   froze the spinner on its first frame and turned every entrance into a jump).
+   The keyframes are redefined under the same names, so every user — the
+   animate-* utilities and the inline animate-[dialog-in…] on menus — keeps its
+   duration, fill and end state, and nothing is left waiting at opacity 0. */
 @media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
+  /* Entrances and exits: the fade stays, the slide and the scale go */
+  @keyframes dialog-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes dialog-out {
+    to { opacity: 0; }
+  }
+  @keyframes sheet-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes sheet-out {
+    to { opacity: 0; }
+  }
+  @keyframes fade-up {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  /* Pure movement: straight to the resting state */
+  @keyframes pop {
+    from, to { transform: none; }
+  }
+  @keyframes sun-rise {
+    from, to { transform: none; }
+  }
+
+  /* Transitions stay snapped. About 25 controls across the pages list scale,
+     rotate or translate in the same transition as their colours (press feedback,
+     chevrons, switches), and from here the movement cannot be told apart from
+     the colour change — letting both through would put the movement back. */
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

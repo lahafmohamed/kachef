@@ -8,6 +8,42 @@
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f2eb" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101114" />
     <meta name="color-scheme" content="light dark" />
+    <script>
+      // Before first paint: apply the scheme this device pinned, else follow the
+      // system, so a cold start never flashes the other theme while the bundle
+      // loads. Kept tiny on purpose; ThemeProvider takes over once React runs.
+      (function () {
+        var d = document.documentElement;
+        var sysDark = matchMedia('(prefers-color-scheme: dark)').matches;
+        var s = null;
+        try {
+          s = localStorage.getItem('color-scheme');
+          // One-time move off the old key, which was rewritten on every visit and
+          // so pinned everyone. A value matching the system is dropped (follow it);
+          // one against the system was a real choice and stays.
+          var old = localStorage.getItem('theme');
+          if (old) {
+            localStorage.removeItem('theme');
+            if (s === null && (old === 'dark') !== sysDark) localStorage.setItem('color-scheme', (s = old));
+          }
+        } catch (e) {}
+        // The language too (i18n.js keeps it under 'lang'): an Arabic device gets
+        // lang/dir right from the first paint, for the UA and translate prompts
+        try {
+          if (localStorage.getItem('lang') === 'ar') {
+            d.lang = 'ar';
+            d.dir = 'rtl';
+          }
+        } catch (e) {}
+        if (s !== 'light' && s !== 'dark') s = null;
+        var dark = s ? s === 'dark' : sysDark;
+        d.classList.toggle('dark', dark);
+        if (s) document.querySelector('meta[name="color-scheme"]').content = s;
+        document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
+          m.content = dark ? '#101114' : '#f4f2eb';
+        });
+      })();
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -18,11 +54,10 @@
     <title>Kachef Alghadir</title>
     <style>
       /* Paint the app background before the CSS bundle lands, so a cold start
-         on mobile doesn't flash white (or flash white in dark mode). */
+         on mobile doesn't flash white (or flash white in dark mode). Keyed to the
+         class the script above sets, so a pinned scheme wins over the system's. */
       html { background: #f4f2eb; }
-      @media (prefers-color-scheme: dark) {
-        html { background: #101114; }
-      }
+      html.dark { background: #101114; }
     </style>
   </head>
   <body>

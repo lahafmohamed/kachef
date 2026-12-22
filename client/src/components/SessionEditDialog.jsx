@@ -144,14 +144,23 @@ export default function SessionEditDialog({ session, branches, open, onClose, on
       title={t('session.editTitle')}
       size="lg"
       footer={
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          {/* Nothing to save until something changed: the button says so by itself */}
-          <Button type="submit" form="session-edit-form" loading={saving} disabled={!dirty}>
-            {t('common.save')}
-          </Button>
+        // The refusal sits by the button that was pressed: at the end of a long form, on
+        // a phone it was below the fold and the save looked like it did nothing
+        <div className="space-y-2">
+          {error && (
+            <p role="alert" className="text-sm font-medium text-destructive">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose}>
+              {t('common.cancel')}
+            </Button>
+            {/* Nothing to save until something changed: the button says so by itself */}
+            <Button type="submit" form="session-edit-form" loading={saving} disabled={!dirty}>
+              {t('common.save')}
+            </Button>
+          </div>
         </div>
       }
     >
@@ -294,12 +303,6 @@ export default function SessionEditDialog({ session, branches, open, onClose, on
               </div>
             )}
           </div>
-        )}
-
-        {error && (
-          <p role="alert" className="text-sm font-medium text-destructive">
-            {error}
-          </p>
         )}
       </form>
     </Dialog>

@@ -81,7 +81,8 @@ export function SelectContent({ className, children, position = 'popper', ...pro
           // max-w caps long option labels on narrow phones — Radix only shifts on
           // collision, it never shrinks the panel by itself
           'z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] max-w-[min(24rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg',
-          'data-[state=open]:animate-dialog-in',
+          // Grows out of its trigger, whichever side Radix placed it on
+          'origin-(--radix-select-content-transform-origin) data-[state=open]:animate-dialog-in',
           className
         )}
         {...props}

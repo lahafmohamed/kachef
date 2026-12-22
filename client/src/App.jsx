@@ -38,6 +38,7 @@ const PAGES = {
   eventDetail: [() => import('./pages/EventDetail'), 'events.read'],
   meetings: [() => import('./pages/Meetings'), 'meetings.read'],
   meetingDetail: [() => import('./pages/MeetingDetail'), 'meetings.read'],
+  calendar: [() => import('./pages/Calendar'), null],
   treasury: [() => import('./pages/Treasury'), 'treasury.read'],
   leaders: [() => import('./pages/Leaders'), 'leaders.read'],
   leaderDetail: [() => import('./pages/LeaderDetail'), null],
@@ -59,6 +60,7 @@ const Events = lazy(PAGES.events[0]);
 const EventDetail = lazy(PAGES.eventDetail[0]);
 const Meetings = lazy(PAGES.meetings[0]);
 const MeetingDetail = lazy(PAGES.meetingDetail[0]);
+const Calendar = lazy(PAGES.calendar[0]);
 const Treasury = lazy(PAGES.treasury[0]);
 const Promotions = lazy(PAGES.promotions[0]);
 const Leaders = lazy(PAGES.leaders[0]);
@@ -275,6 +277,7 @@ function Shell() {
             {can('events.read') && <Route path="/events/:id" element={<EventDetail />} />}
             {can('meetings.read') && <Route path="/meetings" element={<Meetings />} />}
             {can('meetings.read') && <Route path="/meetings/:id" element={<MeetingDetail />} />}
+            <Route path="/calendar" element={<Calendar />} />
             {can('treasury.read') && <Route path="/treasury" element={<Treasury />} />}
             {can('promotions.read') && <Route path="/promotions" element={<Promotions />} />}
             {can('leaders.read') && <Route path="/leaders" element={<Leaders />} />}

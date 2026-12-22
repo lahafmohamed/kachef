@@ -115,7 +115,8 @@ export default function EvalFormsPanel() {
       setData(res);
       toast.success(t(res.archived ? 'eval.formArchived' : 'eval.formDeleted'));
     } catch (err) {
-      toast.error(err.message);
+      // The error itself, not its text: a lost connection then says so
+      toast.error(err);
     }
   }
 

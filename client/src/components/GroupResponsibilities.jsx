@@ -10,6 +10,7 @@ import {
   Badge,
   Button,
   Dialog,
+  ErrorState,
   Input,
   Label,
   Select,
@@ -224,7 +225,8 @@ export function ResponsibilitiesDialog({ branchId, group, members, canEdit, onCl
       toast.success(t('resp.ended'));
       changed();
     } catch (err) {
-      toast.error(err.message);
+      // A server code read as a sentence, not shown raw
+      toast.error(ERRORS[err.message] ? t(ERRORS[err.message]) : displayError(err));
     }
   }
 
@@ -239,9 +241,10 @@ export function ResponsibilitiesDialog({ branchId, group, members, canEdit, onCl
       return;
     try {
       await api.del(`/branches/${branchId}/responsibilities/${r.id}`);
+      toast.success(t('resp.removed'));
       changed();
     } catch (err) {
-      toast.error(err.message);
+      toast.error(ERRORS[err.message] ? t(ERRORS[err.message]) : displayError(err));
     }
   }
 
@@ -282,10 +285,14 @@ export function ResponsibilitiesDialog({ branchId, group, members, canEdit, onCl
       size="lg"
     >
       {res.loading ? (
-        <div className="space-y-2">
+        <div className="space-y-2" aria-busy="true">
           <Skeleton className="h-10" />
           <Skeleton className="h-10" />
         </div>
+      ) : res.error ? (
+        // Not «no responsibility»: that would tell a قائد the طليعة has no عريف when
+        // the list simply did not arrive
+        <ErrorState message={t('error.loadFailed')} onRetry={() => res.reload()} retryLabel={t('error.retry')} />
       ) : (
         <div className="space-y-5">
           <section className="space-y-1">

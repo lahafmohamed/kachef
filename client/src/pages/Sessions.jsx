@@ -469,7 +469,9 @@ export default function Sessions() {
   const [helperQuery, setHelperQuery] = useState('');
   const [guestInput, setGuestInput] = useState('');
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState(EMPTY);
+  // Dated the day the page opens: EMPTY's date was fixed when the app loaded, and an
+  // installed app stays open for days
+  const [form, setForm] = useState(() => ({ ...EMPTY, date: todayISO() }));
   const [error, setError] = useState(null);
 
   // القادم من صفحة بطاقة تحضير: النموذج يُملأ منها و يُفتح فورًا، و تُربط عند الحفظ.
@@ -964,6 +966,12 @@ export default function Sessions() {
 
   // Month headers only make sense in date order; a ranking by attendance is one flat list
   const ranked = sort !== 'date_desc' && sort !== 'date_asc';
+  // Today's نشاطات first, for the قائد standing in the hall: newest first puts next
+  // week's above them, oldest first puts them at the bottom. Not when the list is
+  // filtered or ranked, nor when they already open it
+  const today = todayISO();
+  const todayRows = !filtering && !ranked ? list.filter((s) => s.date === today) : [];
+  const pinToday = todayRows.length > 0 && list[0]?.date !== today;
   const months = [];
   for (const s of list) {
     const key = s.date.slice(0, 7);
@@ -1175,6 +1183,14 @@ export default function Sessions() {
         </div>
       ) : (
         <div aria-busy={refreshing || undefined} className={cn('space-y-6 transition-opacity', refreshing && 'opacity-60')}>
+          {pinToday && (
+            <section aria-labelledby="sessions-today" className="space-y-2">
+              <h2 id="sessions-today" className="py-2 text-base font-semibold">
+                {t('common.today')}
+              </h2>
+              <SessionList rows={todayRows} lang={i18n.language} t={t} branchList={branchList} />
+            </section>
+          )}
           {months.map(({ key, rows }) => {
             const rate = monthRate(rows);
             return (

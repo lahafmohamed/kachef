@@ -47,6 +47,7 @@ const AREA_ROUTES = {
   members: '/members',
   events: '/events',
   meetings: '/meetings',
+  calendar: '/calendar',
   prep: '/prep-cards',
   leaders: '/leaders',
 };
@@ -387,6 +388,16 @@ function AccountDetail({ id, days }) {
               <IconAlert className="h-4 w-4 text-warning" />
               {t('activity.unusedHint', { count: days })}
             </p>
+            {/* What to do about it is one tap away: the account's rights, on the admin page */}
+            {data.user?.role !== 'admin' && (
+              <Link
+                to={`/admin?edit=${id}`}
+                className="focus-ring mb-3 inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-medium text-primary hover:underline sm:min-h-0"
+              >
+                <IconKey className="h-4 w-4" />
+                {t('activity.editRights')}
+              </Link>
+            )}
             <dl className="space-y-2">
               {unusedGroups.map((g) => (
                 <div key={g.id} className="text-sm">

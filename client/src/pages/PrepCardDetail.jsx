@@ -77,6 +77,8 @@ export default function PrepCardDetail() {
   const { has } = usePerms();
   const editable = has('prep.manage');
   const canDelete = has('prep.delete');
+  // «Créer la séance» opens the نشاط form: prep.manage alone would end on a refused save
+  const canCreateSession = editable && has('sessions.create');
 
   const { data: card, setData: setCard, loading, error, errorStatus, reload } = useFetch(`/prep-cards/${id}`);
   const [editing, setEditing] = useState(false);
@@ -145,7 +147,7 @@ export default function PrepCardDetail() {
       <div className="flex flex-wrap items-center gap-2">
         {backButton}
         {/* البطاقة كُتبت قبل النشاط: من هنا يُنشأ النشاط مملوءًا منها و مربوطًا بها */}
-        {editable && !card.session_id && (
+        {canCreateSession && !card.session_id && (
           <Button
             variant="brand"
             size="sm"
@@ -279,6 +281,10 @@ export default function PrepCardDetail() {
                 {t('prep.session')}
                 {colon(lng)}
                 <bdi>{card.session_title}</bdi>
+                {/* Many نشاطات share a title («نشاط السبت»): the day tells which one */}
+                {card.session_date && card.session_date !== card.date && (
+                  <span className="tabular-nums"> · {fmtDate(card.session_date)}</span>
+                )}
               </span>
             </Link>
           )}

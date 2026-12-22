@@ -44,6 +44,7 @@ const AREA_OF = {
   'prep-cards': 'prep',
   events: 'events',
   meetings: 'meetings',
+  calendar: 'calendar',
   'meeting-decisions': 'meetings',
   treasury: 'treasury',
   promotions: 'promotions',
@@ -62,7 +63,7 @@ const AREA_OF = {
 };
 
 const AREAS = [
-  'dashboard', 'branches', 'members', 'sessions', 'prep', 'events', 'meetings',
+  'dashboard', 'branches', 'members', 'sessions', 'prep', 'events', 'meetings', 'calendar',
   'treasury', 'promotions', 'leaders', 'settings', 'admin', 'export',
 ];
 
@@ -81,6 +82,8 @@ const RULES = [
   ['POST', '/api/sessions/:id/counts', 'sessions.counts'],
   ['*', '/api/sessions/:id/guests', 'sessions.guests'],
   ['*', '/api/sessions/:id/guests/:guestId', 'sessions.guests'],
+  // «Rattacher» un ضيف à sa fiche : c'est un pointage de présence
+  ['POST', '/api/sessions/:id/guests/:guestId/link', 'sessions.attendance'],
   ['POST', '/api/sessions/:id/finalize', 'sessions.finalize'],
   ['POST', '/api/sessions/:id/reopen', 'sessions.reopen'],
   ['POST', '/api/sessions/:id/roster/sync', 'sessions.roster'],
@@ -220,6 +223,10 @@ const RULES = [
   ['*', '/api/meetings/:id/decisions/:did', 'meetings.decisions'],
   ['PUT', '/api/meetings/:id/decisions/:did/status', 'meetings.followup'],
   ['GET', '/api/meeting-decisions', 'meetings.decisions_read'],
+  // calendar
+  ['GET', '/api/calendar', 'calendar.open'],
+  ['PUT', '/api/calendar/months/:year/:month', 'calendar.edit'],
+  ['PUT', '/api/calendar/holidays/:key/:year', 'calendar.edit'],
   // treasury
   ['GET', '/api/treasury', 'treasury.open'],
   ['*', '/api/treasury/entries', 'treasury.entries'],

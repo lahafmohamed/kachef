@@ -3,14 +3,16 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useFetch } from '../hooks';
 import { avatarName, branchName, memberName } from '../utils';
-import { Avatar, Badge, Button, Card } from './ui';
+import { Avatar, Badge, Button, Card, ErrorState } from './ui';
 
 /** Bug 8: the عناصر the ترفيع list cannot see, for want of a birth date. */
 export function MissingBirthDates({ branch }) {
   const { t, i18n } = useTranslation();
-  const { data } = useFetch('/promotions/missing-birth-date');
+  const { data, error, reload } = useFetch('/promotions/missing-birth-date');
   const [open, setOpen] = useState(false);
   const list = (data || []).filter((m) => !branch || String(m.branch_id) === String(branch));
+  // A failed read is said: silence here reads as «every birth date is in»
+  if (error) return <ErrorState message={error} onRetry={reload} retryLabel={t('error.retry')} alert={false} />;
   if (!list.length) return null;
   const shown = open ? list : list.slice(0, 5);
   return (

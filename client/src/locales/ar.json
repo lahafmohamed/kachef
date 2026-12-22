@@ -13,6 +13,7 @@
     "primary": "التنقل الرئيسي",
     "darkMode": "داكن",
     "lightMode": "فاتح",
+    "systemMode": "تلقائي",
     "skipToContent": "الانتقال إلى المحتوى",
     "branches": "الفرق",
     "admin": "الإدارة",
@@ -23,7 +24,8 @@
     "events": "المخيمات و الدورات",
     "eventsShort": "المخيمات",
     "treasury": "الصناديق",
-    "meetings": "الاجتماعات"
+    "meetings": "الاجتماعات",
+    "calendar": "التقويم"
   },
   "common": {
     "offline": "لا يوجد اتصال — تحقّق من الشبكة",
@@ -142,7 +144,7 @@
     "attendanceRate": "نسبة الحضور",
     "attendanceHistory": "سجل الحضور",
     "subscriptions": "الاشتراكات المدفوعة",
-    "subscriptionsPaid": "مجموع الاشتراكات",
+    "subscriptionsPaid": "اشتراكات الأنشطة",
     "subscriptionsCount": "في {{count}} نشاط",
     "subscriptionsCount_zero": "لا نشاط",
     "subscriptionsCount_one": "في نشاط واحد",
@@ -151,7 +153,7 @@
     "subscriptionsCount_many": "في {{count}} نشاطًا",
     "subscriptionsCount_other": "في {{count}} نشاط",
     "subscriptionsTotal": "المجموع التراكمي",
-    "noSubscriptions": "لا اشتراكات مسجَّلة بعد",
+    "noSubscriptions": "لا اشتراكات أنشطة مسجَّلة بعد",
     "amount": "المبلغ",
     "requirementsProgress": "تقدّم المطالب",
     "requirementsOf": "{{earned}} / {{total}} مطلب",
@@ -556,6 +558,16 @@
     "guestPlaceholder": "اسم الضيف",
     "addGuest": "إضافة",
     "guestsHint": "أشخاص من خارج البرنامج (قائد من فوج آخر، مدرّب…): يُحفظ اسمهم فقط.",
+    "guestsHintBranch": "طفل حضر و لم يُسجَّل بعد: اكتب اسمه هنا ريثما يُسجَّل. لا يدخل في نسبة الحضور.",
+    "linkGuest": "ربط بعنصر",
+    "linkGuestTitle": "ربط «{{name}}» بعنصر",
+    "linkGuestIntro": "اختر ملفّه بعد تسجيله: يُسجَّل حاضرًا في هذا النشاط و يُحذف من الضيوف.",
+    "linkGuestClose": "اسم قريب",
+    "linkGuestEmpty": "لا عنصر للربط: سجّل الطفل في الفرقة أولًا.",
+    "linkGuestEmptyGroups": "لا عنصر للربط: سجّل الطفل في الفرقة أولًا، في إحدى طلائع هذا النشاط.",
+    "linkGuestLocked": "الحضور مثبّت: أعد فتحه لربط ضيف بملفّه.",
+    "linkGuestAlreadyPresent": "هذا العنصر حاضر في هذا النشاط من قبل.",
+    "guestLinked": "رُبط {{guest}} بـ{{member}} و سُجّل حاضرًا",
     "noGuests": "لا ضيوف",
     "confirmRemoveGuest": "هل تريد إزالة {{name}} من الضيوف؟",
     "guestCount": "{{count}} ضيف",
@@ -622,7 +634,8 @@
     "rosterFlagged_many": "{{count}} عنصرًا من اللائحة تغيّر وضعهم منذ النشاط",
     "rosterFlagged_other": "{{count}} عنصر من اللائحة تغيّر وضعهم منذ النشاط",
     "rosterArchived": "في الأرشيف",
-    "rosterTransferred": "انتقل إلى فرقة أخرى"
+    "rosterTransferred": "انتقل إلى فرقة أخرى",
+    "saving": "جارٍ الحفظ…"
   },
   "files": {
     "photos": "الصور",
@@ -1017,7 +1030,16 @@
     "fundingDeleted": "حُذفت الحركة",
     "deleteFundingConfirm": "حذف هذه الحركة ({{amount}})؟ يُصحَّح الصندوق معها.",
     "fromCaisses": "من الصناديق",
-    "fundingTakenReturned": "أُخذ {{taken}} · حُوِّل {{returned}}"
+    "fundingTakenReturned": "أُخذ {{taken}} · حُوِّل {{returned}}",
+    "payDelta": "منها {{amount}} الآن",
+    "paySettled": "مسدَّد كاملًا",
+    "payOver": "{{amount}} زيادة على المطلوب",
+    "feeChangeWarn": "يتغيّر المطلوب أيضًا من المشاركين المسجَّلين بالاشتراك العادي ({{count}})، حتى من دفع منهم.",
+    "feeChangeWarn_one": "يتغيّر المطلوب أيضًا من مشارك مسجَّل بالاشتراك العادي، و إن كان قد دفع.",
+    "feeChangeWarn_other": "يتغيّر المطلوب أيضًا من المشاركين المسجَّلين بالاشتراك العادي ({{count}})، حتى من دفع منهم.",
+    "feeChangeWarn_two": "يتغيّر المطلوب أيضًا من المشاركين المسجَّلين بالاشتراك العادي ({{count}})، حتى من دفع منهم.",
+    "feeChangeWarn_few": "يتغيّر المطلوب أيضًا من المشاركين المسجَّلين بالاشتراك العادي ({{count}})، حتى من دفع منهم.",
+    "feeChangeWarn_many": "يتغيّر المطلوب أيضًا من المشاركين المسجَّلين بالاشتراك العادي ({{count}})، حتى من دفع منهم."
   },
   "meeting": {
     "title": "الاجتماعات",
@@ -1248,6 +1270,7 @@
     "createdBy": "كتبه {{name}} في {{date}}",
     "updatedBy": "آخر تعديل {{date}} من {{name}}",
     "errTimes": "ساعة الانتهاء تأتي بعد ساعة البدء.",
+    "errAgenda": "جدول الأعمال طويل: 50 بندًا على الأكثر، و200 حرف على الأكثر لكل بند.",
     "signChair": "توقيع رئيس الاجتماع",
     "signChairF": "توقيع رئيسة الاجتماع",
     "signSecretary": "توقيع أمين السر",
@@ -1379,6 +1402,7 @@
     "anomaliesLink": "عرض القائمة"
   },
   "leader": {
+    "errDuplicate": "قائد بالاسم نفسه و تاريخ الولادة نفسه مسجَّل من قبل.",
     "title": "الهيئة القيادية",
     "subtitle": "التشكيلة القيادية السنوية ومتابعة القادة",
     "leadersList": "القادة",
@@ -1598,7 +1622,8 @@
     "lateTasks_few": "{{count}} تكاليف متأخّرة",
     "lateTasks_many": "{{count}} تكليفًا متأخّرًا",
     "lateTasks_other": "{{count}} تكليف متأخّر",
-    "noActivitiesHint": "تظهر هنا الأنشطة التي يُسجَّل فيها قائدًا للنشاط أو قائدًا مساعدًا."
+    "noActivitiesHint": "تظهر هنا الأنشطة التي يُسجَّل فيها قائدًا للنشاط أو قائدًا مساعدًا.",
+    "cardManage": "إدارة لائحة المطالب"
   },
   "dashboard": {
     "title": "الصفحة الرئيسية",
@@ -1730,7 +1755,9 @@
       "plan": "الخطة",
       "planDone": "{{done}}/{{due}}",
       "noActivity": "لا نشاط",
-      "empty": "بلا عناصر: {{names}}"
+      "empty": "بلا عناصر: {{names}}",
+      "followupOpen": "للمتابعة في {{branch}}: {{count}}، فتح اللائحة",
+      "membersOpen": "عناصر {{branch}}: {{count}}، فتح اللائحة"
     }
   },
   "settings": {
@@ -1739,6 +1766,7 @@
     "appearance": "المظهر",
     "theme": "النمط",
     "themeHint": "فاتح أو داكن، محفوظ على هذا الجهاز.",
+    "themeHintSystem": "يتبع إعداد الجهاز، {{mode}} حاليًا.",
     "language": "اللغة",
     "languageHint": "تتحوّل الواجهة تلقائيًا إلى الاتجاه من اليمين إلى اليسار بالعربية.",
     "ageRanges": "الفئات العمرية للفرق",
@@ -1782,7 +1810,17 @@
     "lookupRenamed": "تم تغيير الاسم في كل البطاقات المعنية",
     "lookupDeleted": "تمت إزالة القيمة من اللائحة",
     "noLookupHint": "أضف أول قيمة من الحقل أدناه.",
-    "noLeaderMatalibHint": "أضف أول مطلب من الحقول أدناه."
+    "noLeaderMatalibHint": "أضف أول مطلب من الحقول أدناه.",
+    "subtitleAll": "الفرق، الاشتراكات، لوائح الفوج والمظهر",
+    "summary": {
+      "appearance": "الوضع الفاتح أو الداكن، و لغة التطبيق",
+      "ageRanges": "أسماء الفرق و أعمارها و مطالبها و عتبة الترفيع",
+      "evaluations": "الاستمارات التي يملؤها القادة بعد نشاط أو مخيم أو دورة",
+      "followup": "عدد الغيابات المتتالية قبل تنبيه القادة",
+      "dues": "قيمة الاشتراك الشهري للعناصر و القادة، شهرًا بشهر",
+      "lookups": "الأحياء و المناطق و المدارس المقترحة عند التسجيل",
+      "leaderMatalib": "اللائحة المتابَعة في بطاقة تقدّم كل قائد"
+    }
   },
   "branch": {
     "pageTitle": "الفرق",
@@ -1827,12 +1865,12 @@
     "planLink": "ربط نشاط",
     "planLinkTitle": "ربط نشاط بالخطة",
     "planLinkSearch": "ابحث عن نشاط…",
-    "planLinkEmpty": "لا أنشطة في هذه السنة الكشفية",
+    "planLinkEmpty": "لا أنشطة في سنة الخطة",
     "planLinkCurrent": "المرتبط حاليًا:",
     "planLinkCurrentShort": "مرتبط",
     "planLinkedTo": "مرتبط بـ: {{title}}",
     "planUnlink": "فكّ الربط",
-    "planLinkOutsideYear": "هذا النشاط خارج السنة الكشفية للخطة",
+    "planLinkOutsideYear": "هذا النشاط خارج سنة الخطة",
     "planLinkHint": "اختيار نشاط يربطه بهذا اليوم من الخطة ولو اختلف عنوانه. لكل يوم نشاط واحد: ربط نشاط آخر يفكّ ربط السابق، ولا يُحذف أي نشاط.",
     "planAll": "كل الخطط",
     "planAllSubtitle": "الخطط السنوية لكل الفرق، و ما تغيّر في كل خطة منذ اعتمادها: هل التزمت الفرقة بخطتها؟",
@@ -1845,8 +1883,13 @@
     "planRevalidateConfirm": "الخطة الحالية بكل تعديلاتها ستصير هي الخطة المعتمدة، و تُمحى المقارنة مع الاعتماد السابق.",
     "planUnvalidate": "سحب الاعتماد",
     "planUnvalidateConfirm": "الخطة تعود مسودّة و تُمحى النسخة المعتمدة.",
-    "planValidateHint": "تكتب الفرقة خطتها للسنة كلها، ثم يعتمدها المسؤول. بعد الاعتماد، كل تعديل يظهر مقارنةً بالخطة المعتمدة.",
+    "planValidateHint": "في كانون الأول تكتب الفرقة خطتها للسنة التالية، من كانون الثاني إلى كانون الأول، ثم يعتمدها المسؤول. بعد الاعتماد، كل تعديل يظهر مقارنةً بالخطة المعتمدة.",
     "planEmptyError": "الخطة فارغة: لا شيء يُعتمد",
+    "planNextTitle": "خطة {{year}} تُقرَّر في كانون الأول",
+    "planNextEmpty": "لا شيء مبرمج بعد.",
+    "planNextDraft": "المبرمج حتى الآن: {{count}}، و الخطة لم تُعتمد بعد",
+    "planNextStart": "تحضير {{year}}",
+    "planNextContinue": "متابعة {{year}}",
     "planRespect": "الالتزام بالخطة",
     "planChanged": "معدَّل",
     "planRemoved": "محذوف",
@@ -2169,7 +2212,9 @@
       "confirmAlignAll": "ستُستبدل فرق {{count}} حساب بفرق أصحابها في تشكيلة السنة {{year}}. الحسابات المفتوحة على كل الفرق لا تُمسّ.",
       "alertTitle": "حسابات لا توافق التشكيلة",
       "alertBody": "{{drift}} بفرق مختلفة، {{other}} لقادة خارج التشكيلة أو مؤرشفين. الحساب الموافق يتبع التشكيلة تلقائيًا بعد كل تعديل."
-    }
+    },
+    "searchAccounts": "ابحث عن حساب: الاسم، اسم الدخول، القائد",
+    "searchOnlyInactive": "لا حساب مفعَّل يطابق البحث. انظر الحسابات المعطَّلة أدناه."
   },
   "section": {
     "label": "القسم",
@@ -2524,7 +2569,10 @@
     "owedLine_two": "شهران مستحقّان · {{amount}}",
     "owedLine_few": "{{count}} أشهر مستحقّة · {{amount}}",
     "owedLine_many": "{{count}} شهرًا مستحقًّا · {{amount}}",
-    "owedLine_other": "{{count}} شهر مستحقّ · {{amount}}"
+    "owedLine_other": "{{count}} شهر مستحقّ · {{amount}}",
+    "unpayTitle": "إلغاء هذه الدفعة؟",
+    "unpayBody": "{{month}}: لن يُحتسب مبلغ {{amount}} مدفوعًا بعد الآن.",
+    "unpayAction": "إلغاء الدفعة"
   },
   "treasury": {
     "title": "الصناديق",
@@ -3089,7 +3137,8 @@
     "groupMax": "أكبر عدد في الطليعة",
     "unitMax": "أكبر عدد في الفرقة",
     "limitsInvalid": "أعداد غير صالحة: الأقلّ لا يتجاوز الأكبر.",
-    "limitsSaved": "حُفظت الحدود"
+    "limitsSaved": "حُفظت الحدود",
+    "removed": "مُحي السطر"
   },
   "admission": {
     "missingBirthTitle": "بلا تاريخ ميلاد",
@@ -3375,7 +3424,13 @@
     "remindMessage": "السلام عليكم، يبقى على {{name}} مبلغ {{amount}} لمخيم {{title}}",
     "remindNoContact": "أرقام الأولياء ليست ضمن صلاحيات حسابك: نزّل لائحة المبالغ الباقية.",
     "remindNoPhone": "لا رقم مسجَّل",
-    "remindWhatsApp": "إرسال التذكير عبر واتساب إلى {{number}}"
+    "remindWhatsApp": "إرسال التذكير عبر واتساب إلى {{number}}",
+    "receiptMessage": "السلام عليكم، وصلنا مبلغ {{amount}} عن {{name}} لمخيم {{title}}.",
+    "receiptSaved": "سُجّلت الدفعة: وصل {{amount}}",
+    "receiptHint": "أرسل الوصل إلى العائلة: الرسالة مكتوبة مسبقًا.",
+    "receiptTo": "إرسال الوصل عبر واتساب إلى {{number}}",
+    "otherMoney": "التبرعات و الصناديق",
+    "note": "ملاحظة"
   },
   "arrears": {
     "title": "اشتراكات متأخّرة",
@@ -3915,7 +3970,8 @@
       "leaders": "القادة",
       "settings": "الإعدادات",
       "admin": "الحسابات",
-      "export": "تصدير PDF"
+      "export": "تصدير PDF",
+      "calendar": "التقويم"
     },
     "action": {
       "app": {
@@ -4076,8 +4132,13 @@
       },
       "export": {
         "pdf": "تصدير PDF"
+      },
+      "calendar": {
+        "open": "فتح التقويم",
+        "edit": "تعديل تاريخ في التقويم"
       }
-    }
+    },
+    "editRights": "تعديل صلاحيات هذا الحساب"
   },
   "visit": {
     "tab": "تقرير الزيارة",
@@ -4130,5 +4191,86 @@
     "devices_few": "{{count}} أجهزة",
     "devices_many": "{{count}} جهازًا",
     "devices_other": "{{count}} جهاز"
+  },
+  "calendar": {
+    "title": "التقويم",
+    "today": "اليوم: {{gregorian}}، {{hijri}}",
+    "hijriDate": "{{day}} {{month}} {{year}}",
+    "monthStarts": "أوّله {{date}}",
+    "computed": "محسوب",
+    "fixed": "مثبّت",
+    "changeStart": "تغيير أول {{month}} {{year}}",
+    "startTitle": "متى أول {{month}} {{year}}؟",
+    "startHint": "اختر يوم الأول من {{month}} بحسب رؤية الهلال. مناسبات الشهر تتبعه، و يبقى كل شهر مجاور 29 أو 30 يومًا.",
+    "holidayTitle": "متى يوم هذه العطلة؟",
+    "holidayHint": "{{name}}: تعلن الحكومة التاريخ قبل أيام قليلة، و لا يتغيّر مع أول الشهر الذي يختاره الفوج.",
+    "computedDay": "اليوم المحسوب",
+    "estimatedDay": "التاريخ المتوقَّع",
+    "daysBefore_zero": "قبله بـ {{count}} يوم",
+    "daysBefore_one": "قبله بيوم",
+    "daysBefore_two": "قبله بيومين",
+    "daysBefore_few": "قبله بـ {{count}} أيام",
+    "daysBefore_many": "قبله بـ {{count}} يومًا",
+    "daysBefore_other": "قبله بـ {{count}} يوم",
+    "daysAfter_zero": "بعده بـ {{count}} يوم",
+    "daysAfter_one": "بعده بيوم",
+    "daysAfter_two": "بعده بيومين",
+    "daysAfter_few": "بعده بـ {{count}} أيام",
+    "daysAfter_many": "بعده بـ {{count}} يومًا",
+    "daysAfter_other": "بعده بـ {{count}} يوم",
+    "movesPrevious": "و يصير أول {{month}} {{date}}",
+    "doesNotFit": "لا يبقى شهر مجاور مثبّت 29 أو 30 يومًا",
+    "fixedBy": "ثبّته {{name}}",
+    "reset": "العودة إلى الحساب",
+    "saved": "تم تحديث التقويم",
+    "errFit": "هذا اليوم لا يتوافق مع شهر مجاور مثبّت. غيّر الشهر الآخر أولًا.",
+    "publicHoliday": "عطلة رسمية",
+    "publicHolidayLong": "عطلة رسمية في ساحل العاج",
+    "mainEvent": "مناسبة دينية رئيسية",
+    "otherEvent": "مناسبة أخرى",
+    "estimated": "بانتظار التأكيد",
+    "estimatedHint": "تاريخ متوقَّع: تؤكّده الحكومة قبل أيام قليلة.",
+    "changeDate": "تغيير التاريخ",
+    "dayAfter": "اليوم التالي: {{name}}",
+    "nothing": "لا مناسبات في هذا اليوم.",
+    "agenda": "أبرز مناسبات الشهر",
+    "agendaEmpty": "لا عطلة رسمية و لا مناسبة رئيسية هذا الشهر.",
+    "events_zero": "لا مناسبات",
+    "events_one": "مناسبة واحدة",
+    "events_two": "مناسبتان",
+    "events_few": "{{count}} مناسبات",
+    "events_many": "{{count}} مناسبة",
+    "events_other": "{{count}} مناسبة",
+    "source": "المناسبات الهجرية: almaaref.org. العطل الرسمية: المرسومان ⁦96‑205⁩ و ⁦2011‑371⁩.",
+    "hijri": {
+      "1": "محرّم",
+      "2": "صفر",
+      "3": "ربيع الأول",
+      "4": "ربيع الثاني",
+      "5": "جمادى الأولى",
+      "6": "جمادى الثانية",
+      "7": "رجب",
+      "8": "شعبان",
+      "9": "رمضان",
+      "10": "شوّال",
+      "11": "ذو القعدة",
+      "12": "ذو الحجة"
+    },
+    "holiday": {
+      "new_year": "رأس السنة الميلادية",
+      "labour": "عيد العمل",
+      "national": "العيد الوطني",
+      "assumption": "عيد انتقال السيدة العذراء",
+      "all_saints": "عيد جميع القديسين",
+      "peace": "اليوم الوطني للسلام",
+      "christmas": "عيد الميلاد",
+      "easter_monday": "إثنين الفصح",
+      "ascension": "خميس الصعود",
+      "pentecost_monday": "إثنين العنصرة",
+      "qadr": "اليوم التالي لليلة القدر",
+      "korite": "عيد الفطر",
+      "tabaski": "عيد الأضحى",
+      "maouloud": "اليوم التالي للمولد النبوي"
+    }
   }
 }

@@ -643,8 +643,8 @@ function SessionReport({ id, onReady, kindLabel }) {
         </>
       )}
 
-      {/* ---------- ضيوف نشاط القادة ---------- */}
-      {isLeaders && guests.length > 0 && (
+      {/* ---------- الضيوف: من خارج البرنامج (نشاط القادة) أو لم يُسجَّلوا بعد (نشاط الفرقة) ---------- */}
+      {guests.length > 0 && (
         <>
           <H2 aside={guests.length}>{t('session.guests')}</H2>
           <Table head={['#', t('member.name')]}>
@@ -1542,7 +1542,7 @@ function PromotionsReport({ id, onReady, kindLabel }) {
   // ترتيب الورقة ترتيب الفوج: الفرق بحسب موقعها، ثم الأسماء داخل كل فرقة
   const rank = new Map(branchList.map((x, i) => [String(x.id), i]));
   const list = (pending.data || [])
-    .filter((p) => all || String(p.current_branch.id) === String(id))
+    .filter((p) => !p.upcoming && (all || String(p.current_branch.id) === String(id)))
     .sort(
       (x, y) =>
         (rank.get(String(x.current_branch.id)) ?? 0) - (rank.get(String(y.current_branch.id)) ?? 0) ||
@@ -1972,12 +1972,12 @@ function PrepReport({ id, onReady, kindLabel }) {
 
   return (
     <Sheet kindLabel={kindLabel}>
-      <H1>{c.title}</H1>
+      <H1 className="[overflow-wrap:anywhere]">{c.title}</H1>
       <Tags>
         <Tag>{branchName(c, lng)}</Tag>
         <Tag tone="neutral">{fmtDate(c.date)}</Tag>
         {c.start_time && <Tag tone="neutral">{fmtTime(c.start_time)}</Tag>}
-        {c.place && <Tag tone="neutral">{c.place}</Tag>}
+        {c.place && <Tag tone="neutral" className="whitespace-normal [overflow-wrap:anywhere]">{c.place}</Tag>}
       </Tags>
       <div className="mt-4">
         <Facts
@@ -1990,7 +1990,7 @@ function PrepReport({ id, onReady, kindLabel }) {
       {texts.map(([key, v]) => (
         <div key={key}>
           <H2>{t(key)}</H2>
-          <p className="whitespace-pre-line leading-relaxed">{v}</p>
+          <p className="whitespace-pre-line leading-relaxed [overflow-wrap:anywhere]">{v}</p>
         </div>
       ))}
     </Sheet>
@@ -3149,6 +3149,92 @@ function EventReport({ id, onReady, kindLabel }) {
               </td>
             </tr>
           </Table>
+
+          {/* Ce qui a été dépensé, ligne par ligne : le bilan se vérifie, et la قيادة voit à quoi
+              l'argent des familles a servi */}
+          {ev.expenses?.length > 0 && (
+            <>
+              <H2 aside={ev.expenses.length}>{t('event.expenses')}</H2>
+              <Table
+                head={[
+                  t('event.expenseLabel'),
+                  t('event.category'),
+                  { label: t('common.date'), className: 'w-24' },
+                  t('event.paidBy'),
+                  { label: t('event.amount'), className: 'w-28' },
+                ]}
+              >
+                {ev.expenses.map((x) => (
+                  <tr key={x.id} className="avoid-break">
+                    <td className={cn(td, 'font-medium')}>
+                      <bdi>{x.label}</bdi>
+                    </td>
+                    <td className={cn(td, 'text-muted-foreground')}>{t(`event.cat_${x.category}`)}</td>
+                    <td className={cn(tdNum, 'text-muted-foreground')}>{x.date ? fmtDate(x.date) : '—'}</td>
+                    <td className={cn(td, 'text-muted-foreground')}>{x.paid_by ? <bdi>{x.paid_by}</bdi> : '—'}</td>
+                    <td className={tdNum}>{fmtAmount(x.amount)}</td>
+                  </tr>
+                ))}
+                <tr className="font-bold">
+                  <td className={td} colSpan={4}>
+                    {t('campFile.total')}
+                  </td>
+                  <td className={tdNum}>{fmtAmount(sum.expenses)}</td>
+                </tr>
+              </Table>
+            </>
+          )}
+
+          {/* Les dons et l'argent des caisses : les autres entrées du bilan */}
+          {(ev.donations?.length > 0 || ev.fundings?.length > 0) && (
+            <>
+              <H2>{t('campFile.otherMoney')}</H2>
+              <Table
+                head={[
+                  t('campFile.line'),
+                  { label: t('common.date'), className: 'w-24' },
+                  { label: t('event.amount'), className: 'w-28' },
+                ]}
+              >
+                {(ev.donations || []).map((d) => (
+                  <tr key={`d${d.id}`} className="avoid-break">
+                    <td className={td}>
+                      {t('event.donation')}
+                      {d.note && (
+                        <span className="block text-[11px] text-muted-foreground">
+                          <bdi>{d.note}</bdi>
+                        </span>
+                      )}
+                    </td>
+                    <td className={cn(tdNum, 'text-muted-foreground')}>{d.date ? fmtDate(d.date) : '—'}</td>
+                    <td className={tdNum}>
+                      <span dir="ltr">{signed(d.amount)}</span>
+                    </td>
+                  </tr>
+                ))}
+                {(ev.fundings || []).map((f) => {
+                  const into = f.direction === 'to_event';
+                  const box = f.branch_id ? branchName(f, lng) : t('treasury.groupShort');
+                  return (
+                    <tr key={`f${f.id}`} className="avoid-break">
+                      <td className={td}>
+                        {t(into ? 'event.fundingFromRow' : 'event.fundingToRow', { name: box })}
+                        {f.label && (
+                          <span className="block text-[11px] text-muted-foreground">
+                            <bdi>{f.label}</bdi>
+                          </span>
+                        )}
+                      </td>
+                      <td className={cn(tdNum, 'text-muted-foreground')}>{f.date ? fmtDate(f.date) : '—'}</td>
+                      <td className={tdNum}>
+                        <span dir="ltr">{signed(into ? f.amount : -f.amount)}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </Table>
+            </>
+          )}
         </>
       )}
 
@@ -3384,6 +3470,13 @@ function PeriodReportSheet({ id, onReady, kindLabel }) {
   }, [title, onReady]);
 
   if (res.loading) return <SkeletonPage rows={8} />;
+  // A period the server refuses (from after to, a bad date): say so, not «check your connection»
+  if (res.errorStatus === 400)
+    return (
+      <div data-print-error="">
+        <EmptyState icon={<IconAlert className="h-6 w-6 text-destructive" />} title={t('periodReport.invalidPeriod')} />
+      </div>
+    );
   if (res.error || !d) return <LoadError onRetry={res.reload} />;
 
   const tot = d.totals;
@@ -3854,7 +3947,8 @@ export default function PrintReport() {
             {t('common.back')}
           </Button>
           <p className="hidden min-w-0 flex-1 text-xs text-muted-foreground sm:block">{t('print.hint')}</p>
-          {allowed && <ExportPdfButton kind={kind} id={id} query={searchParams.toString()} variant="brand" className="ms-auto" />}
+          {/* No file to download for a period that did not load */}
+          {allowed && (kind !== 'period' || ready) && <ExportPdfButton kind={kind} id={id} query={searchParams.toString()} variant="brand" className="ms-auto" />}
         </div>
       </div>
 

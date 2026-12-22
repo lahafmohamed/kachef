@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, leaderFits } from '../api';
 import { displayError } from '../lib/errors';
-import { useAuth } from '../auth';
+import { useAuth, usePerms } from '../auth';
 import { useFetch } from '../hooks';
 import { branchName, fmtDate, memberName, todayISO } from '../utils';
 import DatePicker from './DatePicker';
@@ -31,6 +31,15 @@ const EMPTY = {
   notes: '',
 };
 
+// Dated the day the form opens, not the day the app was loaded: an installed app stays
+// open for days
+const emptyCard = () => ({ ...EMPTY, date: todayISO() });
+
+// The نشاطات offered for the link: the فرقة's activities of the last six months and
+// ahead — not every kind of every year, through the heaviest list query of the app
+const SESSIONS_FROM_DAYS = 180;
+const sessionsFrom = () => new Date(Date.now() - SESSIONS_FROM_DAYS * 86400000).toISOString().slice(0, 10);
+
 const fromCard = (c) => ({
   branch_id: String(c.branch_id),
   leader_id: c.leader_id ? String(c.leader_id) : '',
@@ -49,7 +58,7 @@ const fromCard = (c) => ({
 // A new card that starts filled — from a نشاط that has none yet, or a card duplicated.
 // Only what is given is taken; the rest stays as for a blank card.
 const fromDefaults = (d) => ({
-  ...EMPTY,
+  ...emptyCard(),
   ...Object.fromEntries(
     Object.keys(EMPTY)
       .filter((k) => d[k] !== undefined && d[k] !== null)
@@ -63,7 +72,11 @@ const fromDefaults = (d) => ({
 export default function PrepCardForm({ initial, defaults, branches, leaders, onSaved, onCancel }) {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
-  const [form, setForm] = useState(() => (initial ? fromCard(initial) : defaults ? fromDefaults(defaults) : EMPTY));
+  const [form, setForm] = useState(() => (initial ? fromCard(initial) : defaults ? fromDefaults(defaults) : emptyCard()));
+  // /sessions needs sessions.read, which prep.manage does not bring: without it the
+  // picker keeps the card's own link and says nothing failed
+  const { has } = usePerms();
+  const canListSessions = has('sessions.read');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
@@ -73,9 +86,11 @@ export default function PrepCardForm({ initial, defaults, branches, leaders, onS
 
   // أنشطة الفرقة المختارة — للربط الاختياري بالنشاط الذي حُضِّرت له البطاقة.
   // تُحمَّل عند اختيار الفرقة فقط: القائمة الكاملة طويلة بلا داعٍ.
-  const sessions = useFetch(form.branch_id ? `/sessions?branch=${form.branch_id}` : null, {
-    skip: !form.branch_id,
-  });
+  const [from] = useState(sessionsFrom);
+  const sessions = useFetch(
+    form.branch_id && canListSessions ? `/sessions?branch=${form.branch_id}&kind=activity&from=${from}` : null,
+    { skip: !form.branch_id || !canListSessions }
+  );
   const sessionOptions = (sessions.data || []).map((s) => ({
     value: s.id,
     label: `${s.title} — ${fmtDate(s.date)}`,
@@ -244,7 +259,16 @@ export default function PrepCardForm({ initial, defaults, branches, leaders, onS
             emptyLabel={t('common.noResults')}
             ariaLabel={t('prep.session')}
           />
-          <p className="text-xs text-muted-foreground">{t('prep.sessionHint')}</p>
+          {sessions.error ? (
+            <p role="alert" className="flex flex-wrap items-center gap-x-2 text-xs text-destructive">
+              {t('error.loadFailed')}
+              <button type="button" onClick={sessions.reload} className="focus-ring min-h-11 rounded font-medium underline sm:min-h-0">
+                {t('error.retry')}
+              </button>
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">{t('prep.sessionHint')}</p>
+          )}
         </div>
       </div>
 

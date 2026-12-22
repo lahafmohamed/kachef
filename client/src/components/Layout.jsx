@@ -21,6 +21,7 @@ import {
   IconHome,
   IconUsers,
   IconCalendar,
+  IconCalendarDays,
   IconClipboard,
   IconTrendingUp,
   IconSettings,
@@ -45,6 +46,7 @@ const NAV_ITEMS = [
   { to: '/sessions', key: 'nav.sessions', short: 'nav.sessions', Icon: IconCalendar, perm: 'sessions.read' },
   { to: '/prep-cards', key: 'nav.prepCards', short: 'nav.prepCardsShort', Icon: IconClipboard, perm: 'prep.read' },
   { to: '/events', key: 'nav.events', short: 'nav.eventsShort', Icon: IconTent, perm: 'events.read' },
+  { to: '/calendar', key: 'nav.calendar', short: 'nav.calendar', Icon: IconCalendarDays },
   { to: '/meetings', key: 'nav.meetings', short: 'nav.meetings', Icon: IconMessages, perm: 'meetings.read' },
   { to: '/treasury', key: 'nav.treasury', short: 'nav.treasury', Icon: IconWallet, perm: 'treasury.read' },
   { to: '/promotions', key: 'nav.promotions', short: 'nav.promotions', Icon: IconTrendingUp, perm: 'promotions.read' },
@@ -64,7 +66,7 @@ function useNavItems() {
   });
 }
 
-// 36px rows: an admin's twelve pages fit a 1366×639 laptop screen without scrolling.
+// 36px rows: an admin's thirteen pages fit a 1366×639 laptop screen without scrolling.
 // The page you are on is a step up in surface with a hairline and its icon in the lake
 // teal: the accent marks the choice without turning the row into a button.
 function SidebarNav() {
@@ -101,7 +103,8 @@ function TabInner({ Icon, label, active }) {
       <span
         className={cn(
           'flex h-8 w-11 items-center justify-center rounded-full transition-[background-color,scale,box-shadow] duration-200',
-          active ? 'bg-primary/14 scale-100 ring-1 ring-primary/20' : 'scale-90 bg-transparent'
+          // The soft teal token, as on every other selected surface, not an alpha mix
+          active ? 'bg-primary-soft scale-100 ring-1 ring-primary/20' : 'scale-90 bg-transparent'
         )}
       >
         <Icon className="h-[1.2rem] w-[1.2rem]" />
@@ -681,7 +684,7 @@ export default function Layout({ children }) {
         <nav
           ref={navRef}
           aria-label={t('nav.primary')}
-          className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-2"
+          className="flex flex-1 flex-col gap-px overflow-y-auto px-3 py-2"
         >
           <SidebarNav />
         </nav>

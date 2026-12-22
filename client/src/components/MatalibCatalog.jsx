@@ -101,7 +101,8 @@ export default function MatalibCatalogDialog({ branch, branches = [], open, onCl
           : t('matalib.pasted', { count: res.items.length })
       );
     } catch (err) {
-      toast.error(err.message);
+      // The error itself, not its text: a lost connection then says so
+      toast.error(err);
     }
   }
 
@@ -116,7 +117,7 @@ export default function MatalibCatalogDialog({ branch, branches = [], open, onCl
       setDirty(false);
       toast.success(t('common.saved'));
     } catch (err) {
-      toast.error(err.message);
+      toast.error(err);
     } finally {
       setSaving(false);
     }

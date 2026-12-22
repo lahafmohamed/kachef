@@ -65,7 +65,7 @@ function Totals({ list, t, canFees }) {
       {facts.map((f, i) => (
         <Fragment key={i}>
           {i > 0 && ' · '}
-          <span className={cn('whitespace-nowrap tabular-nums', i === 3 && 'font-medium text-destructive')}>{f}</span>
+          <span className={cn('whitespace-nowrap tabular-nums', i === 3 && 'font-medium text-warning')}>{f}</span>
         </Fragment>
       ))}
     </p>
@@ -97,12 +97,13 @@ function MoneyMeter({ e, t }) {
       </div>
       {pct !== null && (
         <div className="flex h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-          <span className="bg-success" style={{ width: `${pct}%` }} />
+          {/* As on the camp's page: green once nothing is left to collect */}
+          <span className={e.outstanding > 0 ? 'bg-primary' : 'bg-success'} style={{ width: `${pct}%` }} />
         </div>
       )}
       {/* E2 : ce qui reste à encaisser, et combien de familles appeler */}
       {e.outstanding > 0 && (
-        <p className="text-xs font-medium tabular-nums text-destructive">
+        <p className="text-xs font-medium tabular-nums text-warning">
           {t('campFile.unpaidLine', { amount: fmtAmount(e.outstanding), count: e.unpaid_families || e.unpaid_count || 0 })}
         </p>
       )}

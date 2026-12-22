@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { copyText } from './MemberBulkBar';
 import { Button, useToast } from './ui';
 
 /**
@@ -11,10 +12,12 @@ export default function Credentials({ username, password, onClose, notice }) {
 
   async function copyAll() {
     try {
-      await navigator.clipboard.writeText(`${username}\n${password}`);
+      // With the old fallback: plain http or an old WebView has no Clipboard API
+      await copyText(`${username}\n${password}`);
       toast.success(t('leader.accountCopied'));
     } catch {
-      toast.error(t('error.loadFailed'));
+      // A copy that failed, not a «loading» one: the fields above stay selectable by hand
+      toast.error(t('member.bulkCopyFailed'));
     }
   }
 

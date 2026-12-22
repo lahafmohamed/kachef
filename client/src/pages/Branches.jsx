@@ -63,8 +63,8 @@ import {
   respLabel,
 } from '../components/GroupResponsibilities';
 
-// Scout-year order: أيلول opens the year, آب closes it
-const SCOUT_MONTHS = [9, 10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8];
+// The plan runs on the calendar year: كانون الثاني opens it, كانون الأول closes it
+const PLAN_MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 const TABS = ['plan', 'sessions', 'groups', 'matalib', 'followup', 'money'];
 
@@ -74,10 +74,15 @@ const monthName = (m, lng) =>
     new Date(2000, m - 1, 1)
   );
 
-// "2025-2026" + شهر 9 → "2025-09"، و شهر 3 → "2026-03": أيلول..كانون الأول من السنة
-// الأولى، و الباقي من الثانية.
-const monthKey = (year, month) =>
-  `${month >= 9 ? year.slice(0, 4) : year.slice(5)}-${String(month).padStart(2, '0')}`;
+// "2026" + شهر 3 → "2026-03"
+const monthKey = (year, month) => `${year}-${String(month).padStart(2, '0')}`;
+
+// The month a year opens on: the one the قائد is living in, or كانون الثاني for a year
+// to prepare (or to read back)
+const openingMonth = (year) => {
+  const now = new Date();
+  return !year || String(year) === String(now.getFullYear()) ? now.getMonth() + 1 : 1;
+};
 
 /** كل أيام الشهر، من الأول إلى الآخر. */
 function daysOf(key) {
@@ -113,9 +118,9 @@ const differsFromBase = (row) =>
 // A branch plan item carries its نشاط; an overview item only says whether it has one
 const isDone = (i) => !!(i.session || i.done);
 
-/** المبرمج و المنجز في كل شهر من السنة الكشفية — ما يُرسم على شريط الأشهر. */
+/** المبرمج و المنجز في كل شهر من سنة الخطة — ما يُرسم على شريط الأشهر. */
 function monthStats(items, year) {
-  return SCOUT_MONTHS.map((m) => {
+  return PLAN_MONTHS.map((m) => {
     const key = monthKey(year, m);
     const planned = items.filter((i) => i.date.startsWith(key) && String(i.title || '').trim());
     return { month: m, key, planned: planned.length, done: planned.filter(isDone).length };
@@ -182,9 +187,9 @@ function ShareBar({ value, tone = 'primary', className }) {
 }
 
 /**
- * The twelve months of the scout year, each with what it planned and what got done.
+ * The twelve months of the plan's year, each with what it planned and what got done.
  * One tap opens a month; the bars read as the year at a glance. A row on phones
- * (scrolls sideways), two half-years on wider screens.
+ * (scrolls sideways), two half-years on wide screens.
  */
 function MonthStrip({ stats, value, onChange }) {
   const { t, i18n } = useTranslation();
@@ -204,7 +209,7 @@ function MonthStrip({ stats, value, onChange }) {
     <div
       role="group"
       aria-label={t('common.month')}
-      className="no-scrollbar relative -mx-3 flex scroll-px-3 gap-1.5 overflow-x-auto px-3 py-0.5 sm:mx-0 sm:grid sm:scroll-px-0 sm:grid-cols-6 sm:overflow-visible sm:px-0"
+      className="no-scrollbar relative -mx-4 flex scroll-px-4 gap-1.5 overflow-x-auto px-4 py-0.5 sm:mx-0 sm:grid sm:scroll-px-0 sm:grid-cols-4 sm:gap-2 sm:overflow-visible sm:px-0 md:grid-cols-6"
     >
       {stats.map((s) => {
         const on = s.month === value;
@@ -220,7 +225,7 @@ function MonthStrip({ stats, value, onChange }) {
               'focus-ring flex min-w-[5.5rem] shrink-0 cursor-pointer flex-col gap-1.5 rounded-lg border px-2.5 py-2 text-start transition-colors sm:min-w-0',
               on
                 ? 'border-primary/40 bg-accent text-accent-foreground'
-                : 'border-transparent hover:bg-accent/50'
+                : 'border-border hover:bg-accent/50'
             )}
           >
             <span className="flex items-center gap-1.5 whitespace-nowrap text-[0.8125rem] font-medium leading-tight">
@@ -234,11 +239,24 @@ function MonthStrip({ stats, value, onChange }) {
             <span className={cn('text-xs tabular-nums', on ? 'text-accent-foreground/80' : 'text-muted-foreground')}>
               {s.planned ? `${s.done}/${s.planned}` : '—'}
             </span>
-            <ShareBar value={s.planned ? (s.done / s.planned) * 100 : 0} tone={full ? 'success' : 'primary'} className="h-1" />
+            {/* No bar on a month with nothing planned: an empty track read as 0 % done */}
+            {s.planned > 0 && (
+              <ShareBar value={(s.done / s.planned) * 100} tone={full ? 'success' : 'primary'} className="h-1" />
+            )}
           </button>
         );
       })}
     </div>
+  );
+}
+
+/** «Décembre 2027» over the days it opens: the strip chooses a month, this names it. */
+function MonthHeading({ monthKey: key }) {
+  const { i18n } = useTranslation();
+  return (
+    <h3 className="border-t border-border bg-muted/40 px-4 py-2.5 text-sm font-semibold sm:px-5">
+      {fmtMonth(key, i18n.language)}
+    </h3>
   );
 }
 
@@ -464,6 +482,28 @@ function ValidationBar({ plan, canValidate, busy, onValidate, onUnvalidate }) {
   );
 }
 
+/**
+ * كانون الأول شهر القرار: خطة السنة التالية تُكتب و تُعتمد فيه. السيرفر يرسل حالها في
+ * هذا الشهر وحده، و السطر يختفي متى اعتُمدت.
+ */
+function NextYearBar({ next, onOpen }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-muted/40 px-3.5 py-3">
+      <div className="min-w-48 flex-1">
+        <p className="text-sm font-medium leading-snug">{t('branch.planNextTitle', { year: next.year })}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+          {next.total ? t('branch.planNextDraft', { count: next.total }) : t('branch.planNextEmpty')}
+        </p>
+      </div>
+      <Button size="sm" variant="outline" onClick={onOpen}>
+        <IconCalendar />
+        {t(next.total ? 'branch.planNextContinue' : 'branch.planNextStart', { year: next.year })}
+      </Button>
+    </div>
+  );
+}
+
 // أخطاء الربط التي لها ترجمة خاصة؛ ما عداها يُعرض كما جاء من السيرفر
 const LINK_ERRORS = { session_outside_year: 'branch.planLinkOutsideYear' };
 
@@ -592,8 +632,7 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
   const [validating, setValidating] = useState(false);
   const toast = useToast();
   const [year, setYear] = useState('');
-  // Opens on the month the قائد is living in, not on أيلول
-  const [month, setMonth] = useState(() => new Date().getMonth() + 1);
+  const [month, setMonth] = useState(openingMonth);
   const [rows, setRows] = useState([]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -679,6 +718,7 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
     if (y === plan.year) return;
     if (dirty && !(await save())) return;
     setYear(y);
+    setMonth(openingMonth(y));
   }
 
   // الربط يعيد الخطة من السيرفر فتُبنى الصفوف من جديد و تضيع التعديلات غير المحفوظة،
@@ -797,11 +837,15 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
             onValidate={validate}
             onUnvalidate={unvalidate}
           />
+          {plan.next_year && !plan.next_year.validated && (canEdit || canValidate) && (
+            <NextYearBar next={plan.next_year} onOpen={() => goYear(plan.next_year.year)} />
+          )}
         </div>
 
-        <div className="border-t border-border p-3 sm:p-4">
+        <div className="border-t border-border px-4 py-3 sm:px-5 sm:py-4">
           <MonthStrip stats={stats} value={month} onChange={goMonth} />
         </div>
+        <MonthHeading monthKey={key} />
 
         {rows.length === 0 ? (
           <p className="border-t border-border px-4 py-8 text-center text-sm text-muted-foreground">
@@ -885,7 +929,7 @@ function PlansOverview({ onOpenBranch }) {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
   const [year, setYear] = useState('');
-  const [month, setMonth] = useState(() => new Date().getMonth() + 1);
+  const [month, setMonth] = useState(openingMonth);
   const res = useFetch(`/plans/overview${year ? `?year=${encodeURIComponent(year)}` : ''}`);
   const data = res.data;
   const key = data ? monthKey(data.year, month) : null;
@@ -905,7 +949,15 @@ function PlansOverview({ onOpenBranch }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">{t('branch.planAllSubtitle')}</p>
         {data && (
-          <Select className="w-auto" value={data.year} onChange={(e) => setYear(e.target.value)} aria-label={t('common.year')}>
+          <Select
+            className="w-auto"
+            value={data.year}
+            onChange={(e) => {
+              setYear(e.target.value);
+              setMonth(openingMonth(e.target.value));
+            }}
+            aria-label={t('common.year')}
+          >
             {data.years.map((y) => (
               <option key={y} value={y}>
                 {y}
@@ -973,9 +1025,10 @@ function PlansOverview({ onOpenBranch }) {
           </Card>
 
           <Card className="overflow-hidden">
-            <div className="p-3 sm:p-4">
+            <div className="px-4 py-3 sm:px-5 sm:py-4">
               <MonthStrip stats={stats} value={month} onChange={setMonth} />
             </div>
+            <MonthHeading monthKey={key} />
 
             {dates.length === 0 ? (
               <p className="border-t border-border px-4 py-8 text-center text-sm text-muted-foreground">
@@ -1085,6 +1138,11 @@ const KIND_BADGE = {
 function SessionRow({ s }) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
+  // The فرقة page reads with branches.read alone: a link to a page the account cannot
+  // open (a عنصر's file, the نشاط itself) would end on «not found»
+  const { can } = usePerms();
+  const canMembers = can('members.read');
+  const canSessions = can('sessions.read');
   const excused = s.excused?.length || 0;
   const kind = KIND_BADGE[s.kind];
 
@@ -1137,17 +1195,30 @@ function SessionRow({ s }) {
             <p className="text-sm text-muted-foreground">{t('branch.noParticipants')}</p>
           ) : (
             <ul className="flex flex-wrap gap-1.5">
-              {s.present.map((m) => (
-                <li key={m.id}>
-                  <Link
-                    to={`/members/${m.id}`}
-                    className="focus-ring flex min-h-11 items-center gap-2 rounded-full border border-border bg-card py-1 pe-3 ps-1 text-xs transition-colors hover:border-primary/35 hover:bg-accent sm:min-h-8"
-                  >
-                    <Avatar photo={m.photo} name={avatarName(m)} className="h-6 w-6 text-[0.625rem]" />
+              {s.present.map((m) => {
+                const chip = (
+                  <>
+                    <Avatar photo={m.photo} name={avatarName(m)} className="h-6 w-6 text-[0.6875rem]" />
                     {memberName(m)}
-                  </Link>
-                </li>
-              ))}
+                  </>
+                );
+                return (
+                  <li key={m.id}>
+                    {canMembers ? (
+                      <Link
+                        to={`/members/${m.id}`}
+                        className="focus-ring flex min-h-11 items-center gap-2 rounded-full border border-border bg-card py-1 pe-3 ps-1 text-xs transition-colors hover:border-primary/35 hover:bg-accent sm:min-h-8"
+                      >
+                        {chip}
+                      </Link>
+                    ) : (
+                      <span className="flex min-h-8 items-center gap-2 rounded-full border border-border bg-card py-1 pe-3 ps-1 text-xs">
+                        {chip}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
           {s.absent.length > 0 && (
@@ -1157,12 +1228,14 @@ function SessionRow({ s }) {
             </p>
           )}
           {/* A line of text, but a full-height tap on a phone */}
-          <Link
-            to={`/sessions/${s.id}`}
-            className="focus-ring relative inline-block rounded text-xs font-medium text-primary before:absolute before:-inset-x-2 before:-inset-y-3.5 before:content-[''] hover:underline sm:before:content-none"
-          >
-            {t('branch.openSession')}
-          </Link>
+          {canSessions && (
+            <Link
+              to={`/sessions/${s.id}`}
+              className="focus-ring relative inline-block rounded text-xs font-medium text-primary before:absolute before:-inset-x-2 before:-inset-y-3.5 before:content-[''] hover:underline sm:before:content-none"
+            >
+              {t('branch.openSession')}
+            </Link>
+          )}
         </div>
       )}
     </li>
@@ -2314,6 +2387,11 @@ function BranchTile({ b, plan, selected, onSelect }) {
 /** Name, ages, last نشاط and the قادة of the selected فرقة. */
 function BranchHead({ b }) {
   const { t, i18n } = useTranslation();
+  // Links only where the account may follow them: without the right, the قائد's
+  // file or the نشاط would answer «not found»
+  const { can } = usePerms();
+  const canLeaders = can('leaders.read');
+  const canSessions = can('sessions.read');
   // Empty مسؤوليات are hidden here: this page answers "who leads this فرقة", not "what is missing"
   const leaders = b.leaders.filter((l) => l.leader_id);
   return (
@@ -2330,17 +2408,21 @@ function BranchHead({ b }) {
                 <span aria-hidden="true" className="hidden sm:inline">
                   ·
                 </span>
-                <span className="basis-full sm:basis-auto">
+                <span className="min-w-0 basis-full [overflow-wrap:anywhere] sm:basis-auto">
                   {t('branch.lastSession')}:{' '}
                   {/* dir="auto" isolates an Arabic title in the French line, or bidi pulls
                       the date that follows in front of it */}
-                  <Link
-                    to={`/sessions/${b.last_session.id}`}
-                    dir="auto"
-                    className="focus-ring rounded font-medium text-foreground hover:text-primary hover:underline"
-                  >
-                    {b.last_session.title}
-                  </Link>{' '}
+                  {canSessions ? (
+                    <Link
+                      to={`/sessions/${b.last_session.id}`}
+                      dir="auto"
+                      className="focus-ring rounded font-medium text-foreground hover:text-primary hover:underline"
+                    >
+                      {b.last_session.title}
+                    </Link>
+                  ) : (
+                    <bdi className="font-medium text-foreground">{b.last_session.title}</bdi>
+                  )}{' '}
                   <span className="tabular-nums">({fmtDate(b.last_session.date)})</span>
                 </span>
               </>
@@ -2361,17 +2443,31 @@ function BranchHead({ b }) {
         {leaders.length === 0 ? (
           <span className="text-sm text-muted-foreground">{t('branch.noLeaders')}</span>
         ) : (
-          leaders.map((l) => (
-            <Link
-              key={l.id}
-              to={`/leaders/${l.leader_id}`}
-              className="focus-ring flex min-h-11 items-center gap-2 rounded-full border border-border bg-card py-1 pe-3 ps-1 shadow-xs transition-colors hover:border-primary/35 hover:bg-accent sm:min-h-9"
-            >
-              <Avatar photo={l.photo} name={avatarName(l)} className="h-7 w-7 text-[0.625rem]" />
-              <span className="text-sm font-medium">{memberName(l)}</span>
-              {l.title && <span className="text-xs text-muted-foreground">{l.title}</span>}
-            </Link>
-          ))
+          leaders.map((l) => {
+            const chip = (
+              <>
+                <Avatar photo={l.photo} name={avatarName(l)} className="h-7 w-7 text-[0.6875rem]" />
+                <span className="text-sm font-medium">{memberName(l)}</span>
+                {l.title && <span className="text-xs text-muted-foreground">{l.title}</span>}
+              </>
+            );
+            return canLeaders ? (
+              <Link
+                key={l.id}
+                to={`/leaders/${l.leader_id}`}
+                className="focus-ring flex min-h-11 items-center gap-2 rounded-full border border-border bg-card py-1 pe-3 ps-1 shadow-xs transition-colors hover:border-primary/35 hover:bg-accent sm:min-h-9"
+              >
+                {chip}
+              </Link>
+            ) : (
+              <span
+                key={l.id}
+                className="flex min-h-9 items-center gap-2 rounded-full border border-border bg-card py-1 pe-3 ps-1 shadow-xs"
+              >
+                {chip}
+              </span>
+            );
+          })
         )}
       </div>
     </section>

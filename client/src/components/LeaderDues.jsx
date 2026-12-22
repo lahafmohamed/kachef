@@ -16,6 +16,7 @@ import {
   ErrorState,
   Select,
   Skeleton,
+  useConfirm,
   useToast,
   IconCheck,
   IconCoins,
@@ -26,6 +27,22 @@ import {
 const intlLocale = (lng) => (lng === 'ar' ? 'ar-LB-u-nu-latn' : 'fr-FR');
 export const fmtDueMonth = (month, lng, style = 'short') =>
   new Intl.DateTimeFormat(intlLocale(lng), { month: style }).format(toDate(`${month}-01`));
+
+/**
+ * Un-marking a paid month erases a payment someone recorded: a slip of the finger on a
+ * phone must not do it unseen. true when confirmed. `who`: the قائد's name in a table.
+ */
+const confirmUnpay = (confirm, t, lng, month, paid, who) =>
+  confirm({
+    title: t('dues.unpayTitle'),
+    message: [
+      who,
+      t('dues.unpayBody', { month: `${fmtDueMonth(month, lng, 'long')} ${month.slice(0, 4)}`, amount: fmtAmount(paid.amount) }),
+    ]
+      .filter(Boolean)
+      .join(' — '),
+    confirmLabel: t('dues.unpayAction'),
+  });
 
 /** Months already owed: reached, and not before the dues started. */
 export const dueMonths = (months, currentMonth, startMonth) =>
@@ -121,6 +138,7 @@ export default function LeaderDues() {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
   const toast = useToast();
+  const confirm = useConfirm();
   const [year, setYear] = useState('');
   const [query, setQuery] = useState('');
   const [show, setShow] = useState('');
@@ -171,6 +189,7 @@ export default function LeaderDues() {
 
   async function toggle(leader, month) {
     const wasPaid = !!leader.paid[month];
+    if (wasPaid && !(await confirmUnpay(confirm, t, lng, month, leader.paid[month], memberName(leader)))) return;
     const patch = (paid) =>
       res.setData((d) => ({
         ...d,
@@ -350,8 +369,9 @@ export function LeaderDuesCard({ endpoint, compact = false }) {
  * a tap is saved. `bare`: no card and no heading, inside something that has them.
  */
 export function DuesCard({ endpoint, title, writeUrl, bare = false }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const toast = useToast();
+  const confirm = useConfirm();
   const [year, setYear] = useState('');
   const res = useFetch(`${endpoint}${year ? `?year=${encodeURIComponent(year)}` : ''}`);
   const data = res.data;
@@ -363,6 +383,7 @@ export function DuesCard({ endpoint, title, writeUrl, bare = false }) {
 
   async function toggle(month) {
     const was = data.paid[month] || null;
+    if (was && !(await confirmUnpay(confirm, t, i18n.language, month, was))) return;
     const set = (p, sum) =>
       res.setData((d) => ({ ...d, paid: { ...d.paid, [month]: p || undefined }, summary: sum || d.summary }));
     set(was ? null : { amount: data.month_rates?.[month] ?? data.monthly, recorded_by: null });

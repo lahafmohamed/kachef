@@ -13,6 +13,7 @@
     "primary": "Navigation principale",
     "darkMode": "Sombre",
     "lightMode": "Clair",
+    "systemMode": "Auto",
     "skipToContent": "Aller au contenu",
     "branches": "Branches",
     "admin": "Admin",
@@ -23,7 +24,8 @@
     "events": "Camps et formations",
     "eventsShort": "Camps",
     "treasury": "Caisses",
-    "meetings": "Réunions"
+    "meetings": "Réunions",
+    "calendar": "Calendrier"
   },
   "common": {
     "offline": "Hors ligne — vérifiez votre connexion",
@@ -138,11 +140,11 @@
     "attendanceRate": "Taux de présence",
     "attendanceHistory": "Historique des présences",
     "subscriptions": "Cotisations payées",
-    "subscriptionsPaid": "Total cotisations",
+    "subscriptionsPaid": "Cotisations des activités",
     "subscriptionsCount": "sur {{count}} activités",
     "subscriptionsCount_one": "sur {{count}} activité",
     "subscriptionsTotal": "Total cumulé",
-    "noSubscriptions": "Aucune cotisation enregistrée",
+    "noSubscriptions": "Aucune cotisation d’activité enregistrée",
     "amount": "Montant",
     "requirementsProgress": "Progression des matalib",
     "requirementsOf": "{{earned}} / {{total}} matalib",
@@ -482,6 +484,16 @@
     "guestPlaceholder": "Nom de l'invité",
     "addGuest": "Ajouter",
     "guestsHint": "Personnes hors du système (chef d'un autre groupe, formateur…) : seul leur nom est enregistré.",
+    "guestsHintBranch": "Enfant venu mais pas encore inscrit : notez son nom ici le temps de l'inscrire. Il ne compte pas dans le taux de présence.",
+    "linkGuest": "Rattacher",
+    "linkGuestTitle": "Rattacher « {{name}} » à un membre",
+    "linkGuestIntro": "Choisissez sa fiche, une fois inscrit : il sera marqué présent à cette séance et retiré des invités.",
+    "linkGuestClose": "Nom proche",
+    "linkGuestEmpty": "Aucun membre à rattacher : inscrivez d'abord l'enfant dans la branche.",
+    "linkGuestEmptyGroups": "Aucun membre à rattacher : inscrivez d'abord l'enfant dans la branche, dans un des sous-groupes de cette séance.",
+    "linkGuestLocked": "Présence validée : rouvrez-la pour rattacher un invité à sa fiche.",
+    "linkGuestAlreadyPresent": "Ce membre est déjà présent à cette séance.",
+    "guestLinked": "{{guest}} rattaché à {{member}}, marqué présent",
     "noGuests": "Aucun invité",
     "confirmRemoveGuest": "Retirer {{name}} des invités ?",
     "guestCount": "{{count}} invité(s)",
@@ -536,7 +548,8 @@
     "rosterFlagged_one": "{{count}} élément de la liste a changé depuis la séance",
     "rosterFlagged_other": "{{count}} éléments de la liste ont changé depuis la séance",
     "rosterArchived": "archivé",
-    "rosterTransferred": "a changé de branche"
+    "rosterTransferred": "a changé de branche",
+    "saving": "Enregistrement…"
   },
   "files": {
     "photos": "Photos",
@@ -881,7 +894,12 @@
     "fromCaisses": "Des caisses",
     "fundingTakenReturned": "pris {{taken}} · versé {{returned}}",
     "donationCount_zero": "Pas encore de don",
-    "expenseCount_zero": "Pas encore de dépense"
+    "expenseCount_zero": "Pas encore de dépense",
+    "payDelta": "dont {{amount}} maintenant",
+    "paySettled": "Réglé en entier",
+    "payOver": "{{amount}} de plus que le montant demandé",
+    "feeChangeWarn_one": "Le montant demandé change aussi pour {{count}} participant déjà inscrit au tarif normal, même s’il a déjà payé.",
+    "feeChangeWarn_other": "Le montant demandé change aussi pour les {{count}} participants déjà inscrits au tarif normal, même ceux qui ont déjà payé."
   },
   "meeting": {
     "title": "Réunions",
@@ -1050,6 +1068,7 @@
     "createdBy": "Rédigé par {{name}} le {{date}}",
     "updatedBy": "Modifié le {{date}} par {{name}}",
     "errTimes": "L’heure de fin doit venir après l’heure de début.",
+    "errAgenda": "Ordre du jour trop long : 50 points au plus, de 200 caractères chacun au plus.",
     "signChair": "Signature du président de séance",
     "signSecretary": "Signature du secrétaire de séance",
     "listTitle_open": "Décisions à faire",
@@ -1157,6 +1176,7 @@
     "anomaliesLink": "Voir la liste"
   },
   "leader": {
+    "errDuplicate": "Un chef avec le même nom et la même date de naissance existe déjà.",
     "title": "Leadership",
     "subtitle": "Composition annuelle et suivi des chefs",
     "leadersList": "Chefs",
@@ -1352,7 +1372,8 @@
     "meetingsRecent": "Dernières réunions",
     "lateTasks_one": "{{count}} tâche en retard",
     "lateTasks_other": "{{count}} tâches en retard",
-    "noActivitiesHint": "Les activités où il est inscrit comme animateur ou aide apparaîtront ici."
+    "noActivitiesHint": "Les activités où il est inscrit comme animateur ou aide apparaîtront ici.",
+    "cardManage": "Gérer la liste des matalib"
   },
   "dashboard": {
     "title": "Tableau de bord",
@@ -1478,7 +1499,9 @@
       "plan": "Plan",
       "planDone": "{{done}}/{{due}}",
       "noActivity": "Aucune",
-      "empty": "Sans membres : {{names}}"
+      "empty": "Sans membres : {{names}}",
+      "followupOpen": "À relancer dans {{branch}} : {{count}}, ouvrir la liste",
+      "membersOpen": "Membres de {{branch}} : {{count}}, ouvrir la liste"
     }
   },
   "settings": {
@@ -1487,6 +1510,7 @@
     "appearance": "Apparence",
     "theme": "Thème",
     "themeHint": "Clair ou sombre, mémorisé sur cet appareil.",
+    "themeHintSystem": "Suit le réglage de l’appareil, {{mode}} en ce moment.",
     "language": "Langue",
     "languageHint": "En arabe, l’interface s’affiche de droite à gauche.",
     "ageRanges": "Tranches d'âge des branches",
@@ -1532,7 +1556,17 @@
     "lookupRenamed": "Valeur renommée sur toutes les fiches concernées",
     "lookupDeleted": "Valeur retirée de la liste",
     "noLookupHint": "Ajoutez la première valeur avec le champ ci-dessous.",
-    "noLeaderMatalibHint": "Ajoutez le premier matlab avec le formulaire ci-dessous."
+    "noLeaderMatalibHint": "Ajoutez le premier matlab avec le formulaire ci-dessous.",
+    "subtitleAll": "Branches, cotisations, listes du groupe et apparence",
+    "summary": {
+      "appearance": "Thème clair ou sombre, langue de l'application",
+      "ageRanges": "Noms, âges, matalib et seuil de promotion de chaque branche",
+      "evaluations": "Les grilles que les chefs remplissent après une activité, un camp ou une formation",
+      "followup": "Nombre d'absences de suite avant l'alerte aux chefs",
+      "dues": "Montant mensuel des éléments et des chefs, mois par mois",
+      "lookups": "Quartiers, régions et écoles proposés à l'inscription",
+      "leaderMatalib": "La liste suivie sur la carte de progression de chaque chef"
+    }
   },
   "branch": {
     "pageTitle": "Branches",
@@ -1571,12 +1605,12 @@
     "planLink": "Relier une activité",
     "planLinkTitle": "Relier une activité au plan",
     "planLinkSearch": "Rechercher une activité…",
-    "planLinkEmpty": "Aucune activité dans cette année scoute",
+    "planLinkEmpty": "Aucune activité dans l'année du plan",
     "planLinkCurrent": "Reliée à :",
     "planLinkCurrentShort": "Reliée",
     "planLinkedTo": "Reliée à : {{title}}",
     "planUnlink": "Détacher",
-    "planLinkOutsideYear": "Cette activité est hors de l'année scoute du plan",
+    "planLinkOutsideYear": "Cette activité est hors de l'année du plan",
     "planLinkHint": "Choisir une activité la relie à ce jour du plan, même si son nom est différent. Un jour du plan ne porte qu'une seule activité : en relier une autre détache la précédente, sans jamais supprimer l'activité.",
     "planAll": "Tous les plans",
     "planAllSubtitle": "Les plans annuels de toutes les branches, et ce qui a changé dans chacun depuis sa validation : la branche a-t-elle respecté son plan ?",
@@ -1589,8 +1623,15 @@
     "planRevalidateConfirm": "Le plan actuel, avec toutes ses modifications, devient le plan validé. La comparaison avec la validation précédente est effacée.",
     "planUnvalidate": "Retirer la validation",
     "planUnvalidateConfirm": "Le plan redevient un brouillon et la version validée est effacée.",
-    "planValidateHint": "La branche écrit son plan pour toute l'année, puis le responsable le valide. Après validation, chaque modification est affichée par rapport au plan validé.",
+    "planValidateHint": "En décembre, la branche écrit son plan de janvier à décembre de l'année suivante, puis le responsable le valide. Après validation, chaque modification est affichée par rapport au plan validé.",
     "planEmptyError": "Le plan est vide : rien à valider",
+    "planNextTitle": "Le plan {{year}} se décide en décembre",
+    "planNextEmpty": "Rien n'est encore prévu.",
+    "planNextDraft": "{{count}} activité(s) prévue(s), pas encore validé",
+    "planNextDraft_one": "{{count}} activité prévue, plan pas encore validé",
+    "planNextDraft_other": "{{count}} activités prévues, plan pas encore validé",
+    "planNextStart": "Préparer {{year}}",
+    "planNextContinue": "Continuer {{year}}",
     "planRespect": "Respect du plan",
     "planChanged": "Modifié",
     "planRemoved": "Retiré",
@@ -1895,7 +1936,9 @@
       "confirmAlignAll": "Les فرق de {{count}} compte(s) seront remplacées par celles de leur chef dans la تشكيلة {{year}}. Les comptes ouverts sur toutes les فرق ne sont pas modifiés.",
       "alertTitle": "Comptes en écart avec la تشكيلة",
       "alertBody": "{{drift}} avec d'autres فرق, {{other}} liés à un chef hors تشكيلة ou archivé. Un compte aligné suit ensuite la تشكيلة automatiquement."
-    }
+    },
+    "searchAccounts": "Chercher un compte : nom, identifiant, chef",
+    "searchOnlyInactive": "Aucun compte actif ne correspond. Voir les comptes désactivés ci-dessous."
   },
   "section": {
     "label": "Section",
@@ -2208,7 +2251,10 @@
     "waReceipt": "Bonjour, nous avons bien reçu {{amount}} pour la cotisation de {{name}} : {{months}}.",
     "waReceiptLeft": "Il reste {{amount}} à régler.",
     "owedLine_one": "{{count}} mois dû · {{amount}}",
-    "owedLine_other": "{{count}} mois dus · {{amount}}"
+    "owedLine_other": "{{count}} mois dus · {{amount}}",
+    "unpayTitle": "Annuler ce paiement ?",
+    "unpayBody": "{{month}} : {{amount}} ne comptera plus comme payé.",
+    "unpayAction": "Annuler le paiement"
   },
   "treasury": {
     "title": "Caisses",
@@ -2737,7 +2783,8 @@
     "groupMax": "Maximum par sous-groupe",
     "unitMax": "Maximum de la branche",
     "limitsInvalid": "Valeurs invalides : le minimum ne peut pas dépasser le maximum.",
-    "limitsSaved": "Seuils enregistrés"
+    "limitsSaved": "Seuils enregistrés",
+    "removed": "Ligne effacée"
   },
   "admission": {
     "missingBirthTitle": "Sans date de naissance",
@@ -2990,7 +3037,13 @@
     "remindMessage": "Bonjour, il reste {{amount}} à régler pour {{name}} pour le camp {{title}}.",
     "remindNoContact": "Les numéros des parents ne sont pas accessibles avec votre compte : téléchargez la liste des restes à payer.",
     "remindNoPhone": "Aucun numéro enregistré",
-    "remindWhatsApp": "Envoyer le rappel par WhatsApp au {{number}}"
+    "remindWhatsApp": "Envoyer le rappel par WhatsApp au {{number}}",
+    "receiptMessage": "Bonjour, nous avons bien reçu {{amount}} pour {{name}} pour le camp {{title}}.",
+    "receiptSaved": "Paiement enregistré : {{amount}} reçus",
+    "receiptHint": "Envoyez le reçu à la famille : le message est déjà rédigé.",
+    "receiptTo": "Envoyer le reçu par WhatsApp au {{number}}",
+    "otherMoney": "Dons et caisses",
+    "note": "Remarque"
   },
   "arrears": {
     "title": "Cotisations en retard",
@@ -3475,7 +3528,8 @@
       "leaders": "Leadership",
       "settings": "Paramètres",
       "admin": "Comptes",
-      "export": "Exports PDF"
+      "export": "Exports PDF",
+      "calendar": "Calendrier"
     },
     "action": {
       "app": {
@@ -3636,8 +3690,13 @@
       },
       "export": {
         "pdf": "Export PDF"
+      },
+      "calendar": {
+        "open": "Calendrier ouvert",
+        "edit": "Date du calendrier modifiée"
       }
-    }
+    },
+    "editRights": "Modifier les droits de ce compte"
   },
   "visit": {
     "tab": "Compte-rendu",
@@ -3686,5 +3745,74 @@
     "otherPage": "Autre page",
     "devices_one": "{{count}} appareil",
     "devices_other": "{{count}} appareils"
+  },
+  "calendar": {
+    "title": "Calendrier",
+    "today": "Aujourd'hui : {{gregorian}}, {{hijri}}",
+    "hijriDate": "{{day}} {{month}} {{year}}",
+    "monthStarts": "débute le {{date}}",
+    "computed": "calculé",
+    "fixed": "fixé",
+    "changeStart": "Changer le début de {{month}} {{year}}",
+    "startTitle": "Quel jour débute {{month}} {{year}} ?",
+    "startHint": "Choisissez le jour du 1er {{month}}, selon la lune. Les événements du mois suivent, et les mois voisins gardent 29 ou 30 jours.",
+    "holidayTitle": "Quel jour tombe ce férié ?",
+    "holidayHint": "Pour {{name}}, la date est annoncée par le gouvernement quelques jours avant. Elle ne dépend pas du début de mois choisi pour le groupe.",
+    "computedDay": "Jour calculé",
+    "estimatedDay": "Date estimée",
+    "daysBefore_one": "{{count}} jour avant",
+    "daysBefore_other": "{{count}} jours avant",
+    "daysAfter_one": "{{count}} jour après",
+    "daysAfter_other": "{{count}} jours après",
+    "movesPrevious": "{{month}} débuterait alors le {{date}}",
+    "doesNotFit": "Un mois voisin déjà fixé ne ferait plus 29 ou 30 jours",
+    "fixedBy": "Fixé par {{name}}",
+    "reset": "Revenir au calcul",
+    "saved": "Calendrier mis à jour",
+    "errFit": "Ce jour ne va pas avec un mois voisin déjà fixé. Changez d’abord l’autre mois.",
+    "publicHoliday": "Férié",
+    "publicHolidayLong": "Férié en Côte d'Ivoire",
+    "mainEvent": "Événement religieux principal",
+    "otherEvent": "Autre événement",
+    "estimated": "à confirmer",
+    "estimatedHint": "Date estimée : le gouvernement la confirme quelques jours avant.",
+    "changeDate": "Changer la date",
+    "dayAfter": "Lendemain : {{name}}",
+    "nothing": "Aucun événement ce jour.",
+    "agenda": "À retenir ce mois-ci",
+    "agendaEmpty": "Aucun férié ni événement principal ce mois-ci.",
+    "events_one": "{{count}} événement",
+    "events_other": "{{count}} événements",
+    "source": "Événements hijri : almaaref.org. Fériés : décrets n° 96-205 et n° 2011-371.",
+    "hijri": {
+      "1": "Mouharram",
+      "2": "Safar",
+      "3": "Rabi al-awwal",
+      "4": "Rabi ath-thani",
+      "5": "Joumada al-oula",
+      "6": "Joumada ath-thania",
+      "7": "Rajab",
+      "8": "Chaabane",
+      "9": "Ramadan",
+      "10": "Chawwal",
+      "11": "Dhou al-qida",
+      "12": "Dhou al-hijja"
+    },
+    "holiday": {
+      "new_year": "Jour de l’An",
+      "labour": "Fête du Travail",
+      "national": "Fête nationale",
+      "assumption": "Assomption",
+      "all_saints": "Toussaint",
+      "peace": "Journée nationale de la Paix",
+      "christmas": "Noël",
+      "easter_monday": "Lundi de Pâques",
+      "ascension": "Ascension",
+      "pentecost_monday": "Lundi de Pentecôte",
+      "qadr": "Lendemain de la Nuit du Destin",
+      "korite": "Aïd el-Fitr (Korité)",
+      "tabaski": "Aïd al-Adha (Tabaski)",
+      "maouloud": "Lendemain du Maouloud"
+    }
   }
 }

@@ -24,8 +24,10 @@ function NavChevron({ orientation, className, ...props }) {
   );
 }
 
+// 44px under a thumb, 36px where a pointer aims; the caption row matches so the
+// month name stays centred between them
 const navButton =
-  'focus-ring inline-flex h-9 w-9 items-center justify-center rounded-md border border-border bg-card ' +
+  'focus-ring inline-flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-md border border-border bg-card ' +
   'text-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-40';
 
 export function Calendar({ className, classNames, showOutsideDays = true, ...props }) {
@@ -37,7 +39,7 @@ export function Calendar({ className, classNames, showOutsideDays = true, ...pro
       classNames={{
         months: 'flex flex-col gap-4 sm:flex-row',
         month: 'space-y-3',
-        month_caption: 'flex h-9 items-center justify-center',
+        month_caption: 'flex h-11 items-center justify-center sm:h-9',
         caption_label: 'text-sm font-semibold capitalize',
         nav: 'absolute inset-x-0 top-0 flex items-center justify-between',
         button_previous: navButton,

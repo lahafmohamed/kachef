@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { usePerms } from '../auth';
 import { useDebounced, useFetch, useLocalStorage, useUrlField, useUrlFilters } from '../hooks';
 import { avatarName, birthdayWhen, branchName, fmtAmount, fmtDate, fmtPhone, memberName } from '../utils';
-import { personMatches } from '../lib/nameSearch';
+import { personMatches, personScore } from '../lib/nameSearch';
 import DateRangePicker from '../components/DateRangePicker';
 import ExportPdfButton from '../components/ExportPdfButton';
 import FilterChips from '../components/FilterChips';
@@ -509,6 +509,10 @@ export default function Members() {
       const family = (m) => `${m.last_name || ''} ${m.first_name || ''}`;
       if (sort === 'age_desc') list.sort((a, b) => (b.age ?? -1) - (a.age ?? -1));
       else if (sort === 'age_asc') list.sort((a, b) => (a.age ?? 999) - (b.age ?? 999));
+      // A search sorted by name comes back by relevance (the exact name first): the
+      // same score here, or one matching قائد sent the best match down the alphabet
+      else if ((sort === 'name' || !sort) && needle)
+        list.sort((a, b) => personScore(needle, b) - personScore(needle, a) || family(a).localeCompare(family(b)));
       else if (sort === 'name' || !sort) list.sort((a, b) => family(a).localeCompare(family(b)));
     }
   }

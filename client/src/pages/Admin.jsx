@@ -1,7 +1,7 @@
 import { displayError } from '../lib/errors';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { useDebounced, useFetch } from '../hooks';
@@ -12,6 +12,8 @@ import { ALL_PERM_KEYS, DEFAULT_PERMS } from '../lib/perms';
 import Credentials from '../components/Credentials';
 import PermsEditor from '../components/PermsEditor';
 import SectionField from '../components/SectionField';
+import SearchInput from '../components/SearchInput';
+import { nameMatches } from '../lib/nameSearch';
 import {
   Badge,
   Button,
@@ -542,6 +544,7 @@ export default function Admin() {
   const { user: me, viewAs } = useAuth();
   const { view } = useSection();
   const navigate = useNavigate();
+  const [sp, setSp] = useSearchParams();
   const users = useFetch('/users');
   // Every فرقة of both أقسام, whatever the switcher says: an account of the other قسم
   // must still be editable from here
@@ -570,6 +573,15 @@ export default function Admin() {
   );
   const activeUsers = list.filter((u) => u.active);
   const inactiveUsers = list.filter((u) => !u.active);
+  // A search once the list runs past a phone screen: a name (either script, any order),
+  // the login, or the قائد the account belongs to
+  const [query, setQuery] = useState('');
+  const searchable = list.length > 8;
+  const q = searchable ? query.trim() : '';
+  const matches = (u) =>
+    nameMatches(q, [u.display_name, u.leader_name]) || String(u.username || '').toLowerCase().includes(q.toLowerCase());
+  const shownActive = q ? activeUsers.filter(matches) : activeUsers;
+  const shownInactive = q ? inactiveUsers.filter(matches) : inactiveUsers;
   const branchList = branches.data || [];
   const nameOf = (id) => {
     const b = branchList.find((x) => x.id === id);
@@ -680,6 +692,23 @@ export default function Admin() {
       section: u.section || '',
     });
 
+  // /admin?edit=12 (from the activity page's «rights never used»): that account's form
+  // opens once both lists are in, then the address forgets it — a reload must not reopen it
+  const wantedEdit = sp.get('edit');
+  useEffect(() => {
+    if (!wantedEdit || loading || failed) return;
+    const u = (users.data || []).find((x) => String(x.id) === wantedEdit);
+    if (u) edit(u);
+    setSp(
+      (prev) => {
+        const n = new URLSearchParams(prev);
+        n.delete('edit');
+        return n;
+      },
+      { replace: true }
+    );
+  }, [wantedEdit, loading, failed]); // eslint-disable-line react-hooks/exhaustive-deps -- once the lists are in
+
   const rowProps = {
     me,
     nameOf,
@@ -732,6 +761,10 @@ export default function Admin() {
         </div>
       )}
 
+      {!loading && !failed && searchable && (
+        <SearchInput value={query} onChange={setQuery} placeholder={t('admin.searchAccounts')} className="max-w-md" />
+      )}
+
       {loading ? (
         <UsersSkeleton />
       ) : failed ? (
@@ -739,11 +772,23 @@ export default function Admin() {
       ) : (
         <Card>
           <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-            {activeUsers.length === 0 ? (
+            {q && shownActive.length === 0 && shownInactive.length === 0 ? (
+              <EmptyState
+                icon={<IconUsers className="h-6 w-6" />}
+                title={t('common.noResults')}
+                action={
+                  <Button variant="outline" onClick={() => setQuery('')}>
+                    {t('common.clearFilters')}
+                  </Button>
+                }
+              />
+            ) : activeUsers.length === 0 ? (
               <EmptyState icon={<IconUsers className="h-6 w-6" />} title={t('admin.noUsers')} />
+            ) : shownActive.length === 0 ? (
+              <p className="px-5 py-4 text-sm text-muted-foreground">{t('admin.searchOnlyInactive')}</p>
             ) : (
               <ul className="divide-y divide-border">
-                {activeUsers.map((u) => (
+                {shownActive.map((u) => (
                   <UserRow key={u.id} u={u} {...rowProps} aligning={aligning === u.id} />
                 ))}
               </ul>
@@ -752,18 +797,18 @@ export default function Admin() {
         </Card>
       )}
 
-      {!loading && !failed && inactiveUsers.length > 0 && (
+      {!loading && !failed && shownInactive.length > 0 && (
         <section className="space-y-2">
           <div className="px-1">
             <h2 className="text-sm font-semibold text-muted-foreground">
-              {t('admin.inactiveSection')} ({inactiveUsers.length})
+              {t('admin.inactiveSection')} ({shownInactive.length})
             </h2>
             <p className="text-xs text-muted-foreground">{t('admin.inactiveHint')}</p>
           </div>
           <Card>
             <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
               <ul className="divide-y divide-border">
-                {inactiveUsers.map((u) => (
+                {shownInactive.map((u) => (
                   <UserRow key={u.id} u={u} {...rowProps} />
                 ))}
               </ul>

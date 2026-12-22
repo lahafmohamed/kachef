@@ -53,7 +53,8 @@ export default function SearchInput({ value, onChange, placeholder, className, a
             type="button"
             onClick={() => onChange('')}
             aria-label={t('common.clear')}
-            className="focus-ring flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:h-8 sm:w-8"
+            // The ::before takes the hit area to 44px on phones
+            className="focus-ring relative flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground before:absolute before:-inset-0.5 before:content-[''] hover:bg-accent hover:text-foreground sm:h-8 sm:w-8 sm:before:content-none"
           >
             <IconX />
           </button>

@@ -1,5 +1,5 @@
 import { displayError } from '../lib/errors';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
 import { api, leaderFits } from '../api';
@@ -30,6 +30,7 @@ import {
   CardHeader,
   CardTitle,
   cn,
+  Dialog,
   EmptyState,
   ErrorState,
   Input,
@@ -38,6 +39,7 @@ import {
   SegmentedControl,
   Select,
   SkeletonPage,
+  Spinner,
   useConfirm,
   useToast,
   IconAlert,
@@ -56,8 +58,10 @@ import {
   IconSearch,
   IconTag,
   IconTrash,
+  IconUserCheck,
   IconUsers,
 } from '../components/ui';
+import { nameMatches, personMatches } from '../lib/nameSearch';
 import { MatalibNamed } from '../components/MatalibCatalog';
 import { ABSENCE_REASONS, useAbsenceThreshold } from '../components/Followup';
 
@@ -175,6 +179,16 @@ function GroupCountsCard({ session, editable, onSaved }) {
         <p className="text-sm text-muted-foreground">{t('session.groupHint')}</p>
       </CardHeader>
       <CardContent className="space-y-3">
+        {/* The فرق to count come from /branches: failed, the card would offer nothing to fill */}
+        {editable && branches.error && (
+          <ErrorState message={t('error.loadFailed')} onRetry={branches.reload} retryLabel={t('error.retry')} />
+        )}
+        {editable && branches.loading && (
+          <div className="space-y-2" aria-busy="true">
+            <div className="skeleton h-11 rounded-md" />
+            <div className="skeleton h-11 rounded-md" />
+          </div>
+        )}
         {(editable ? list : session.branch_counts || []).map((b) => {
           const id = editable ? b.id : b.branch_id;
           return (
@@ -238,16 +252,24 @@ function GroupCountsCard({ session, editable, onSaved }) {
 }
 
 /**
- * ضيوف نشاط القادة: أسماء حرّة لمن حضر من خارج البرنامج. لا حالة حضور لهم —
- * وجود الاسم هو الحضور — و لا يدخلون أي معدّل.
+ * ضيوف النشاط: أسماء حرّة لمن حضر بلا ملفّ — من خارج البرنامج في نشاط القادة، أو
+ * طفل لم يُسجَّل بعد في نشاط الفرقة. لا حالة حضور لهم — وجود الاسم هو الحضور — و لا
+ * يدخلون أي معدّل.
+ *
+ * `linkable` (نشاط فرقة): once the child is registered, «Rattacher» moves the presence
+ * onto his fiche. `locked`: the présence is validated, so that waits for «Rouvrir».
  */
-function GuestsCard({ session, editable, onChange }) {
+function GuestsCard({ session, editable, hint, linkable, locked, branchList, onChange, onLinked }) {
   const { t } = useTranslation();
   const toast = useToast();
   const confirm = useConfirm();
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [linking, setLinking] = useState(null);
   const guests = session.guests || [];
+  const canLink = linkable && !locked;
+  // Présence validée : la liste des invités se fige comme le reste
+  const canEdit = editable && !locked;
 
   async function add(e) {
     e.preventDefault();
@@ -259,7 +281,7 @@ function GuestsCard({ session, editable, onChange }) {
       onChange(r.guests);
       setName('');
     } catch (err) {
-      toast.error(displayError(err));
+      toast.error(attendanceError(t, err));
     } finally {
       setSaving(false);
     }
@@ -271,7 +293,7 @@ function GuestsCard({ session, editable, onChange }) {
       const r = await api.del(`/sessions/${session.id}/guests/${g.id}`);
       onChange(r.guests);
     } catch (err) {
-      toast.error(displayError(err));
+      toast.error(attendanceError(t, err));
     }
   }
 
@@ -282,10 +304,10 @@ function GuestsCard({ session, editable, onChange }) {
           {t('session.guests')}
           <span className="ms-2 font-normal tabular-nums text-muted-foreground">{guests.length}</span>
         </CardTitle>
-        <p className="text-sm text-muted-foreground">{t('session.guestsHint')}</p>
+        <p className="text-sm text-muted-foreground">{hint}</p>
       </CardHeader>
       <CardContent className="space-y-3">
-        {editable && (
+        {canEdit && (
           <form onSubmit={add} className="flex gap-2">
             <Input
               autoComplete="off"
@@ -302,17 +324,33 @@ function GuestsCard({ session, editable, onChange }) {
           </form>
         )}
         {guests.length === 0 ? (
-          !editable && <p className="text-sm text-muted-foreground">{t('session.noGuests')}</p>
+          !canEdit && <p className="text-sm text-muted-foreground">{t('session.noGuests')}</p>
         ) : (
           <ul className="divide-y divide-border rounded-lg border border-border">
             {guests.map((g) => (
-              <li key={g.id} className="flex min-h-11 items-center gap-3 px-3 py-1.5">
+              <li key={g.id} className="flex min-h-11 items-center gap-2 px-3 py-1.5 sm:gap-3">
                 <span className="min-w-0 flex-1 truncate font-medium">{g.name}</span>
-                <Badge variant="outline">{t('session.guest')}</Badge>
-                {editable && (
+                {/* On a phone the row needs the room for «Rattacher» */}
+                <Badge variant="outline" className={cn(canLink && 'max-sm:hidden')}>
+                  {t('session.guest')}
+                </Badge>
+                {canLink && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0"
+                    onClick={() => setLinking(g)}
+                    aria-label={`${t('session.linkGuest')} — ${g.name}`}
+                  >
+                    <IconUserCheck />
+                    {t('session.linkGuest')}
+                  </Button>
+                )}
+                {canEdit && (
                   <Button
                     variant="destructive-ghost"
                     size="icon"
+                    className="shrink-0"
                     onClick={() => remove(g)}
                     aria-label={`${t('common.delete')} — ${g.name}`}
                   >
@@ -323,8 +361,162 @@ function GuestsCard({ session, editable, onChange }) {
             ))}
           </ul>
         )}
+        {linkable && locked && guests.length > 0 && (
+          <p className="text-xs text-muted-foreground">{t('session.linkGuestLocked')}</p>
+        )}
       </CardContent>
+      <LinkGuestDialog
+        session={session}
+        guest={linking}
+        branchList={branchList}
+        onClose={() => setLinking(null)}
+        onLinked={() => {
+          setLinking(null);
+          onLinked();
+        }}
+      />
     </Card>
+  );
+}
+
+/**
+ * «Rattacher» : choisir la fiche du طفل inscrit depuis. Le serveur propose les عناصر
+ * actifs des فرق que l'utilisateur pointe ici, pas encore présents, le nom le plus proche
+ * de celui de l'invité d'abord — jamais présélectionné : c'est un choix, pas une devinette.
+ */
+function LinkGuestDialog({ session, guest, branchList, onClose, onLinked }) {
+  const { t, i18n } = useTranslation();
+  const toast = useToast();
+  const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const open = !!guest;
+  const candidates = useFetch(guest ? `/sessions/${session.id}/guests/${guest.id}/candidates` : null, {
+    skip: !guest,
+  });
+  // A fresh dialog per guest: what was typed or picked for the last one does not carry over
+  const [forGuest, setForGuest] = useState(null);
+  if (guest && guest.id !== forGuest) {
+    setForGuest(guest.id);
+    setQuery('');
+    setPicked(null);
+    setError('');
+  }
+  // The answer for this guest, not one left from the last dialog
+  const ready = !!guest && candidates.data?.guest?.id === guest.id;
+  const members = (ready && candidates.data.members) || [];
+  const shown = query.trim()
+    ? members.filter((m) => nameMatches(query, [m.first_name, m.father_name, m.last_name]))
+    : members;
+  const multiBranch = new Set(members.map((m) => m.branch_id)).size > 1;
+  const line = (m) =>
+    [multiBranch && branchName(branchList.find((b) => b.id === m.branch_id), i18n.language), m.group_name]
+      .filter(Boolean)
+      .join(' · ');
+  const chosen = members.find((m) => m.id === picked);
+
+  async function save() {
+    if (!chosen) return;
+    setSaving(true);
+    setError('');
+    try {
+      await api.post(`/sessions/${session.id}/guests/${guest.id}/link`, { member_id: chosen.id });
+      toast.success(t('session.guestLinked', { guest: guest.name, member: memberName(chosen) }));
+      onLinked();
+    } catch (err) {
+      setError(
+        err.code === 'attendance_finalized'
+          ? t('session.linkGuestLocked')
+          : err.code === 'already_present'
+            ? t('session.linkGuestAlreadyPresent')
+            : displayError(err)
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={t('session.linkGuestTitle', { name: guest?.name || '' })}
+      description={t('session.linkGuestIntro')}
+      footer={
+        <div className="space-y-2">
+          {error && (
+            <p role="alert" className="text-sm font-medium text-destructive">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose}>
+              {t('common.cancel')}
+            </Button>
+            <Button onClick={save} loading={saving} disabled={!chosen}>
+              <IconUserCheck />
+              {t('session.linkGuest')}
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      {candidates.error ? (
+        <ErrorState message={t('error.loadFailed')} onRetry={candidates.reload} retryLabel={t('error.retry')} />
+      ) : candidates.loading || !ready ? (
+        <div className="space-y-2" aria-busy="true">
+          <div className="skeleton h-9 rounded-md" />
+          <div className="skeleton h-9 rounded-md" />
+          <div className="skeleton h-9 rounded-md" />
+        </div>
+      ) : members.length === 0 ? (
+        <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+          {/* Limited to some مجموعات: a child registered in another one is not offered */}
+          {t(session.groups?.length ? 'session.linkGuestEmptyGroups' : 'session.linkGuestEmpty')}
+        </p>
+      ) : (
+        <div className="space-y-3">
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            autoFocusHotkey={false}
+            placeholder={t('session.searchMember')}
+          />
+          {shown.length === 0 ? (
+            <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+              {t('common.noResults')}
+            </p>
+          ) : (
+            <div
+              role="radiogroup"
+              aria-label={t('session.linkGuestTitle', { name: guest?.name || '' })}
+              className="max-h-[45dvh] overflow-y-auto rounded-lg border border-border p-1.5"
+            >
+              {shown.map((m) => (
+                <label
+                  key={m.id}
+                  className={cn(
+                    'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-accent/60 sm:min-h-10',
+                    picked === m.id && 'bg-accent'
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="link-guest-member"
+                    checked={picked === m.id}
+                    onChange={() => setPicked(m.id)}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium">{memberName(m)}</span>
+                  {m.score > 0 && <Badge variant="success">{t('session.linkGuestClose')}</Badge>}
+                  {line(m) && <span className="shrink-0 truncate text-xs text-muted-foreground">{line(m)}</span>}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </Dialog>
   );
 }
 
@@ -334,7 +526,7 @@ function GuestsCard({ session, editable, onChange }) {
  * «Mettre à jour la liste» adds the عناصر who joined the فرقة since the séance was created
  * and names those of the list who were archived or moved since.
  */
-function AttendanceLockCard({ session, editable, counts, onFinalized, onSynced }) {
+function AttendanceLockCard({ session, editable, counts, onFinalized, onSynced, compact = false }) {
   const { t, i18n } = useTranslation();
   const toast = useToast();
   const confirm = useConfirm();
@@ -405,6 +597,22 @@ function AttendanceLockCard({ session, editable, counts, onFinalized, onSynced }
   const canValidate = !finalized && past && session.can_finalize && editable;
   const canReopen = finalized && session.can_reopen;
   const canSync = !finalized && editable && hasRoster;
+
+  // Under the list, where the last name was just marked: the same «validate» without
+  // scrolling thirty rows back up to the card above
+  if (compact)
+    return canValidate ? (
+      <Card>
+        <CardContent className="flex flex-wrap items-center gap-3 p-4 sm:p-5">
+          <p className="min-w-48 flex-1 text-xs text-muted-foreground">{t('session.finalizeHint')}</p>
+          <Button variant="brand" size="sm" loading={busy === 'finalize'} onClick={finalize} className="w-full sm:w-auto">
+            <IconCheck />
+            {t('session.finalize')}
+          </Button>
+        </CardContent>
+      </Card>
+    ) : null;
+
   if (!finalized && !session.unconfirmed && !canValidate && !canSync) return null;
 
   return (
@@ -543,39 +751,101 @@ export default function SessionDetail() {
       { replace: true }
     );
 
+  // Saves still on their way. The roster's header says «saving…» until the last one
+  // lands, then «saved» — on a hall's weak 3G a tap is not a save until the server says so
+  const [pending, setPending] = useState(0);
+  const [savedOnce, setSavedOnce] = useState(false);
+  // The last save failed: no «saved» tick until one succeeds again
+  const [lastFailed, setLastFailed] = useState(false);
+  // One queue per row: «present» then «excused» on the same child reach the server in
+  // that order, so the last tap is the one that stays
+  const chains = useRef(new Map());
+  // Per row, what the server is known to hold: taken before the first tap of a run,
+  // moved forward by each save that succeeds. A failure puts the row back to it — not
+  // to what the screen showed before that tap, which may itself never have been saved
+  const confirmed = useRef(new Map());
+  function save(key, request, { base, sent } = {}) {
+    if (base && !chains.current.has(key)) confirmed.current.set(key, base);
+    const before = chains.current.get(key) || Promise.resolve();
+    const p = before.catch(() => {}).then(request);
+    chains.current.set(key, p);
+    setPending((n) => n + 1);
+    const done = () => {
+      if (chains.current.get(key) === p) chains.current.delete(key);
+      setPending((n) => n - 1);
+    };
+    p.then(
+      () => {
+        if (sent && confirmed.current.has(key)) confirmed.current.set(key, { ...confirmed.current.get(key), ...sent });
+        setLastFailed(false);
+        setSavedOnce(true);
+        done();
+      },
+      () => {
+        setLastFailed(true);
+        done();
+      }
+    );
+    return p;
+  }
+  // After a failed save: the row's server state to show again — or nothing while a
+  // later tap on the same row is still queued, which decides the row itself
+  const rollbackTo = (key) => (chains.current.has(key) ? null : confirmed.current.get(key));
+  const rowBase = (m) => ({ status: m?.status ?? null, reason: m?.reason ?? null, paid: m?.paid ?? null });
+  // Closing the tab or the installed app mid-save would drop those marks: the browser asks first
+  useEffect(() => {
+    if (!pending) return undefined;
+    const warn = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [pending]);
+
+  // A failed save puts back this row only, and only if it still shows what that save
+  // wrote — a snapshot of the whole page would also undo the taps made since, which
+  // the server kept
+  const patchRow = (memberId, fn) =>
+    setSession((s) => (s ? { ...s, roster: s.roster.map((m) => (m.id === memberId ? fn(m) : m)) } : s));
+
   /**
    * Attendance is the hot path — a leader taps through 20+ children in a row.
    * Update the UI first and reconcile in the background so there is no
    * per-tap spinner or list re-render flash.
    */
   async function mark(memberId, status) {
-    const prev = session;
-    setSession((s) => ({
-      ...s,
-      // Un présent n'a pas de motif d'absence : le serveur l'efface aussi
-      roster: s.roster.map((m) => (m.id === memberId ? { ...m, status, reason: status === 'present' ? null : m.reason } : m)),
-    }));
+    const key = `m${memberId}`;
+    const base = rowBase(session.roster.find((m) => m.id === memberId));
+    // Un présent n'a pas de motif d'absence : le serveur l'efface aussi
+    patchRow(memberId, (m) => ({ ...m, status, reason: status === 'present' ? null : m.reason }));
     try {
-      await api.post(`/sessions/${id}/attendance`, { member_id: memberId, status });
+      await save(key, () => api.post(`/sessions/${id}/attendance`, { member_id: memberId, status }), {
+        base,
+        sent: status === 'present' ? { status, reason: null } : { status },
+      });
       touched();
     } catch (err) {
-      setSession(prev);
+      const back = rollbackTo(key);
+      if (back) patchRow(memberId, (m) => ({ ...m, ...back }));
       toast.error(attendanceError(t, err));
     }
   }
 
   /** Motif d'un absent ou d'un excusé (A2) — libre même après validation de la présence. */
   async function setReason(memberId, reason) {
-    const prev = session;
-    setSession((s) => ({
-      ...s,
-      roster: s.roster.map((m) => (m.id === memberId ? { ...m, reason } : m)),
-    }));
+    const key = `m${memberId}`;
+    const base = rowBase(session.roster.find((m) => m.id === memberId));
+    patchRow(memberId, (m) => ({ ...m, reason }));
     try {
-      await api.post(`/sessions/${id}/attendance`, { member_id: memberId, reason });
+      await save(key, () => api.post(`/sessions/${id}/attendance`, { member_id: memberId, reason }), {
+        base,
+        sent: { reason },
+      });
       touched();
     } catch (err) {
-      setSession(prev);
+      const back = rollbackTo(key);
+      if (back) patchRow(memberId, (m) => ({ ...m, ...back }));
       toast.error(attendanceError(t, err));
     }
   }
@@ -585,16 +855,18 @@ export default function SessionDetail() {
    * كالحضور: الشاشة تسبق السيرفر و ترجع إن رُفض الحفظ.
    */
   async function setPaid(memberId, amount) {
-    const prev = session;
-    setSession((s) => ({
-      ...s,
-      roster: s.roster.map((m) => (m.id === memberId ? { ...m, paid: amount } : m)),
-    }));
+    const key = `m${memberId}`;
+    const base = rowBase(session.roster.find((m) => m.id === memberId));
+    patchRow(memberId, (m) => ({ ...m, paid: amount }));
     try {
-      await api.post(`/sessions/${id}/attendance`, { member_id: memberId, paid: amount });
+      await save(key, () => api.post(`/sessions/${id}/attendance`, { member_id: memberId, paid: amount }), {
+        base,
+        sent: { paid: amount },
+      });
       touched();
     } catch (err) {
-      setSession(prev);
+      const back = rollbackTo(key);
+      if (back) patchRow(memberId, (m) => ({ ...m, ...back }));
       toast.error(attendanceError(t, err));
     }
   }
@@ -648,21 +920,28 @@ export default function SessionDetail() {
       return;
 
     setBulkBusy(true);
-    const prev = session;
-    const ids = new Set(unmarked.map((m) => m.id));
+    const was = new Map(unmarked.map((m) => [m.id, m]));
     setSession((s) => ({
       ...s,
-      roster: s.roster.map((m) => (ids.has(m.id) ? { ...m, status: 'present' } : m)),
+      roster: s.roster.map((m) => (was.has(m.id) ? { ...m, status: 'present', reason: null } : m)),
     }));
     try {
       // One request, one transaction on the server: all of them or none
-      await api.post(`/sessions/${id}/attendance`, {
-        records: unmarked.map((m) => ({ member_id: m.id, status: 'present' })),
-      });
+      await save('bulk', () =>
+        api.post(`/sessions/${id}/attendance`, {
+          records: unmarked.map((m) => ({ member_id: m.id, status: 'present' })),
+        })
+      );
       toast.success(t('session.markedCount', { count: unmarked.length }));
       reload({ quiet: true });
     } catch (err) {
-      setSession(prev);
+      // None of them was saved: those rows go back, a row tapped since keeps its tap
+      setSession((s) => ({
+        ...s,
+        roster: s.roster.map((m) =>
+          was.has(m.id) && m.status === 'present' ? { ...m, status: was.get(m.id).status, reason: was.get(m.id).reason } : m
+        ),
+      }));
       toast.error(attendanceError(t, err));
     } finally {
       setBulkBusy(false);
@@ -684,20 +963,24 @@ export default function SessionDetail() {
     )
       return;
     setBulkBusy(true);
-    const prev = session;
     const ids = new Set(untouched.map((m) => m.id));
     setSession((s) => ({
       ...s,
       roster: s.roster.map((m) => (ids.has(m.id) ? { ...m, status: 'absent' } : m)),
     }));
     try {
-      await api.post(`/sessions/${id}/attendance`, {
-        records: untouched.map((m) => ({ member_id: m.id, status: 'absent' })),
-      });
+      await save('bulk', () =>
+        api.post(`/sessions/${id}/attendance`, {
+          records: untouched.map((m) => ({ member_id: m.id, status: 'absent' })),
+        })
+      );
       toast.success(t('session.markedAbsentCount', { count: untouched.length }));
       reload({ quiet: true });
     } catch (err) {
-      setSession(prev);
+      setSession((s) => ({
+        ...s,
+        roster: s.roster.map((m) => (ids.has(m.id) && m.status === 'absent' ? { ...m, status: null } : m)),
+      }));
       toast.error(attendanceError(t, err));
     } finally {
       setBulkBusy(false);
@@ -719,37 +1002,52 @@ export default function SessionDetail() {
     )
       return;
     setBulkBusy(true);
-    const prev = session;
     const ids = new Set(unmarked.map((a) => a.leader_id));
     setSession((s) => ({
       ...s,
       animators: s.animators.map((a) => (ids.has(a.leader_id) ? { ...a, status: 'present' } : a)),
     }));
-    try {
-      for (const a of unmarked) {
-        await api.post(`/sessions/${id}/animators`, { leader_id: a.leader_id, status: 'present' });
-      }
-      toast.success(t('session.markedCount', { count: unmarked.length }));
-      reload({ quiet: true });
-    } catch (err) {
-      setSession(prev);
-      toast.error(attendanceError(t, err));
-    } finally {
-      setBulkBusy(false);
-    }
+    // No bulk route for the قادة: one request each, side by side rather than one after
+    // the other. Those that fail go back; those saved stay
+    const results = await Promise.allSettled(
+      unmarked.map((a) =>
+        save(`a${a.leader_id}`, () => api.post(`/sessions/${id}/animators`, { leader_id: a.leader_id, status: 'present' }), {
+          base: { status: a.status ?? null },
+          sent: { status: 'present' },
+        })
+      )
+    );
+    const failed = new Set(unmarked.filter((a, i) => results[i].status === 'rejected').map((a) => a.leader_id));
+    const saved = unmarked.length - failed.size;
+    if (failed.size) {
+      setSession((s) => ({
+        ...s,
+        animators: s.animators.map((a) => {
+          const back = failed.has(a.leader_id) && rollbackTo(`a${a.leader_id}`);
+          return back ? { ...a, ...back } : a;
+        }),
+      }));
+      toast.error(attendanceError(t, results.find((r) => r.status === 'rejected').reason));
+    } else toast.success(t('session.markedCount', { count: saved }));
+    if (saved) reload({ quiet: true });
+    setBulkBusy(false);
   }
 
   async function markAnimator(leaderId, status) {
-    const prev = session;
-    setSession((s) => ({
-      ...s,
-      animators: s.animators.map((a) => (a.leader_id === leaderId ? { ...a, status } : a)),
-    }));
+    const key = `a${leaderId}`;
+    const before = session.animators.find((a) => a.leader_id === leaderId);
+    const patch = (fn) =>
+      setSession((s) => (s ? { ...s, animators: s.animators.map((a) => (a.leader_id === leaderId ? fn(a) : a)) } : s));
+    patch((a) => ({ ...a, status }));
     try {
-      await api.post(`/sessions/${id}/animators`, { leader_id: leaderId, status });
+      await save(key, () => api.post(`/sessions/${id}/animators`, { leader_id: leaderId, status }), {
+        base: { status: before?.status ?? null },
+        sent: { status },
+      });
       touched();
     } catch (err) {
-      setSession(prev);
+      const back = rollbackTo(key);
+      if (back) patch((a) => ({ ...a, ...back }));
       toast.error(attendanceError(t, err));
     }
   }
@@ -907,13 +1205,10 @@ export default function SessionDetail() {
         .map((m) => [m.group_id, { id: m.group_id, name: m.group_name }])
     ).values(),
   ];
-  // البحث يقبل أجزاء الاسم بأيّ ترتيب، فـ«سالم محمد» تجد «محمد سالم»
-  const queryWords = rosterQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const matchQuery = (m) => {
-    if (queryWords.length === 0) return true;
-    const name = memberName(m).toLowerCase();
-    return queryWords.every((w) => name.includes(w));
-  };
+  // البحث يقبل أجزاء الاسم بأيّ ترتيب، فـ«سالم محمد» تجد «محمد سالم» — و بالحرف
+  // اللاتيني أيضًا («mohamed» تجد محمد)، كما في لائحة العناصر و الأنشطة
+  const rosterNeedle = rosterQuery.trim();
+  const matchQuery = (m) => !rosterNeedle || personMatches(rosterNeedle, m);
   // Each status says how many it holds. An empty one is left out — unless it is the
   // one asked for (a dashboard link to a نشاط everyone has since paid for), so the
   // empty list still shows which filter emptied it.
@@ -943,6 +1238,37 @@ export default function SessionDetail() {
   const visibleRoster = visible.length;
   const visibleLeft = visible.filter((m) => !m.status || m.status === 'absent').length;
   const visibleUntouched = visible.filter((m) => !m.status).length;
+
+  // What «validate» confirms, and what follows it — for the card above the list and the
+  // one under it
+  const lockCounts = isLeadersSession
+    ? { present: counts.present + leaderCounts.present, absent: counts.absent + leaderCounts.absent, excused: counts.excused }
+    : counts;
+  const onFinalized = (state) => {
+    touched({ ...state, unconfirmed: false });
+    reload({ quiet: true });
+  };
+
+  // «Saving…» while a tap is on its way, «Saved» once every one has landed. Said
+  // politely to a screen reader; nothing before the first tap
+  const saveState = (
+    <span aria-live="polite" className="inline-flex min-h-5 items-center gap-1.5 text-xs text-muted-foreground">
+      {pending > 0 ? (
+        <>
+          <Spinner className="h-3.5 w-3.5" />
+          {t('session.saving')}
+        </>
+      ) : (
+        savedOnce &&
+        !lastFailed && (
+          <>
+            <IconCheck aria-hidden="true" className="h-3.5 w-3.5 text-success" />
+            {t('common.saved')}
+          </>
+        )
+      )}
+    </span>
+  );
 
   // تقدّم الحضور و أزرار الجملة. في نشاط القادة يأتي بعد القادة، فوق لائحة الفرق المدعوّة.
   const rosterProgress = totalRoster > 0 && (
@@ -1098,7 +1424,7 @@ export default function SessionDetail() {
       {/* Three short lines instead of one long one: when and where, who it is
           for, then who leads it and what it costs */}
       <div className="space-y-3">
-        <h1 className="text-xl font-bold tracking-tight sm:text-2xl">{session.title}</h1>
+        <h1 className="text-xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{session.title}</h1>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
           <span className="flex items-center gap-1.5 tabular-nums">
             <IconCalendar className="h-3.5 w-3.5" />
@@ -1111,8 +1437,8 @@ export default function SessionDetail() {
             </span>
           )}
           {session.place && (
-            <span className="flex items-center gap-1.5">
-              <IconPin className="h-3.5 w-3.5" />
+            <span className="flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
+              <IconPin className="h-3.5 w-3.5 shrink-0" />
               {session.place}
             </span>
           )}
@@ -1369,15 +1695,8 @@ export default function SessionDetail() {
         <AttendanceLockCard
           session={session}
           editable={editable}
-          counts={
-            isLeadersSession
-              ? { present: counts.present + leaderCounts.present, absent: counts.absent + leaderCounts.absent, excused: counts.excused }
-              : counts
-          }
-          onFinalized={(state) => {
-            touched({ ...state, unconfirmed: false });
-            reload({ quiet: true });
-          }}
+          counts={lockCounts}
+          onFinalized={onFinalized}
           onSynced={() => reload({ quiet: true })}
         />
       )}
@@ -1421,8 +1740,12 @@ export default function SessionDetail() {
         <Card>
           <CardContent className="space-y-3 p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-sm font-medium tabular-nums">
-                {t('session.marked', { marked: leaderMarked, total: leaderRoster.length })}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-sm font-medium tabular-nums">
+                  {t('session.marked', { marked: leaderMarked, total: leaderRoster.length })}
+                </span>
+                {/* With invited فرق, the roster's header below carries it: one live region, not two */}
+                {statusEditable && totalRoster === 0 && saveState}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {leaderCounts.present > 0 && (
@@ -1541,12 +1864,24 @@ export default function SessionDetail() {
         </CardContent>
       </Card>
 
-      {/* ---------- ضيوف نشاط القادة ---------- */}
-      {isLeadersSession && (
+      {/* ---------- الضيوف ---------- */}
+      {/* نشاط القادة: من خارج البرنامج. نشاط الفرقة: طفل حضر و لم يُسجَّل بعد — البطاقة
+          لمن يضع الحضور، أو إن كان فيها اسم */}
+      {(isLeadersSession || (session.kind === 'activity' && (editable || session.guests?.length > 0))) && (
         <GuestsCard
           session={session}
           editable={editable}
+          hint={t(isLeadersSession ? 'session.guestsHint' : 'session.guestsHintBranch')}
+          // Un invité de نشاط فرقة attend sa fiche ; celui de نشاط القادة vient de dehors
+          linkable={editable && session.kind === 'activity'}
+          locked={finalized}
+          branchList={branchList}
           onChange={(guests) => touched({ guests })}
+          // La liste, ses compteurs et ses cotisations changent : tout se relit
+          onLinked={() => {
+            touched();
+            reload({ quiet: true });
+          }}
         />
       )}
 
@@ -1562,28 +1897,40 @@ export default function SessionDetail() {
             فيعود القائد للأعلى ليكتب اسمًا. الإزاحة هي ارتفاع شريط الهاتف
             مع حافة الشاشة (safe-t)، و lg:top-0 على الشاشات التي لا شريط فيها */}
         <CardHeader className="sticky top-[calc(var(--header-h)+env(safe-area-inset-top,0px))] z-10 gap-3 rounded-t-2xl border-b border-border bg-card pb-3 sm:flex-row sm:items-center sm:justify-between sm:pb-3 lg:top-0">
-          <CardTitle>
-            {t(
-              session.kind === 'visit'
-                ? 'session.visitedMembers'
-                : isLeadersSession
-                  ? 'session.invitedRoster'
-                  : 'session.roster'
+          {/* The header stays in view while the list scrolls: how far the pointage is and
+              whether the last taps reached the server ride along with it */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <CardTitle>
+              {t(
+                session.kind === 'visit'
+                  ? 'session.visitedMembers'
+                  : isLeadersSession
+                    ? 'session.invitedRoster'
+                    : 'session.roster'
+              )}
+            </CardTitle>
+            {!isVisit && totalRoster > 0 && (
+              <span className="text-sm font-medium tabular-nums text-muted-foreground">
+                {t('session.marked', { marked, total: totalRoster })}
+              </span>
             )}
-          </CardTitle>
-          {/* البحث بالاسم دائمًا، ثم الفلاتر: بالفرقة إن تعدّدت، و بالمجموعة الفرعية إن وُجدت */}
+            {editable && !isVisit && saveState}
+          </div>
+          {/* البحث بالاسم دائمًا، ثم الفلاتر: بالفرقة إن تعدّدت، و بالمجموعة الفرعية إن وُجدت.
+              On a phone the filters share rows two by two: stacked one per line, this
+              sticky header covered a third of the screen */}
           {totalRoster > 0 && (
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="flex flex-wrap gap-2 sm:items-center">
               <SearchInput
                 value={rosterQuery}
                 onChange={setRosterQuery}
                 autoFocusHotkey={false}
                 placeholder={t('session.searchMember')}
-                className="sm:w-72 sm:flex-none"
+                className="basis-full sm:w-72 sm:flex-none sm:basis-auto"
               />
               {rosterBranchIds.length > 1 && (
                 <Select
-                  className="sm:w-auto"
+                  className="max-sm:min-w-0 max-sm:flex-1 max-sm:basis-32 sm:w-auto"
                   value={filterBranch}
                   onChange={(e) => {
                     setFilterBranch(e.target.value);
@@ -1601,7 +1948,7 @@ export default function SessionDetail() {
               )}
               {rosterGroups.length > 0 && (
                 <Select
-                  className="sm:w-auto"
+                  className="max-sm:min-w-0 max-sm:flex-1 max-sm:basis-32 sm:w-auto"
                   value={filterGroup}
                   onChange={(e) => setFilterGroup(e.target.value)}
                   aria-label={t('session.filterByGroup')}
@@ -1617,7 +1964,7 @@ export default function SessionDetail() {
               {/* A زيارة lists who was visited, not marks: nothing to narrow there */}
               {session.kind !== 'visit' && statusOptions.length > 0 && (
                 <Select
-                  className="sm:w-auto"
+                  className="max-sm:min-w-0 max-sm:flex-1 max-sm:basis-32 sm:w-auto"
                   value={rosterStatus}
                   onChange={(e) => setStatusFilter(e.target.value)}
                   aria-label={t('member.status')}
@@ -1737,6 +2084,18 @@ export default function SessionDetail() {
       </Card>
       )}
 
+      {/* A list long enough to push the card above off screen gets its «validate» here too */}
+      {(session.kind === 'activity' || isLeadersSession) && totalRoster + leaderRoster.length > 8 && (
+        <AttendanceLockCard
+          compact
+          session={session}
+          editable={editable}
+          counts={lockCounts}
+          onFinalized={onFinalized}
+          onSynced={() => reload({ quiet: true })}
+        />
+      )}
+
       </>
       )}
 
@@ -1807,7 +2166,7 @@ function RosterRow({ m, editable, mark, t, canSeeFees, payEditable, fee, setPaid
   return (
     <li className={cnRow(m.status)}>
       <Avatar photo={m.photo} name={avatarName(m)} />
-      <div className="min-w-32 flex-1">
+      <div className="min-w-32 flex-1 [overflow-wrap:anywhere]">
         <Link
           to={`/members/${m.id}`}
           className="focus-ring rounded font-medium hover:text-primary hover:underline"

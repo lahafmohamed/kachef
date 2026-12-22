@@ -45,7 +45,8 @@ export default function TimePicker({
   const setMinute = (nm) => emit(`${h || '00'}:${nm}`);
 
   const column = (items, selectedValue, onPick, label) => (
-    <div className="flex max-h-56 flex-col gap-1 overflow-y-auto p-1" role="group" aria-label={label}>
+    // relative: the cells' offsetTop is measured from here when the panel opens
+    <div className="relative flex max-h-56 flex-col gap-1 overflow-y-auto overscroll-contain p-1" role="group" aria-label={label}>
       {items.map((v, index) => (
         <button
           key={v}
@@ -61,7 +62,8 @@ export default function TimePicker({
           }}
           onClick={() => onPick(v)}
           className={cn(
-            'focus-ring flex h-9 w-14 shrink-0 items-center justify-center rounded-md text-sm tabular-nums transition-colors',
+            // 44px under a thumb, the compact 36px where a pointer aims
+            'focus-ring flex h-11 w-14 shrink-0 items-center justify-center rounded-md text-sm tabular-nums transition-colors sm:h-9',
             v === selectedValue
               ? 'bg-primary text-primary-foreground'
               : 'hover:bg-accent hover:text-accent-foreground'
@@ -98,7 +100,22 @@ export default function TimePicker({
             </span>
           </button>
         </PopoverTrigger>
-        <PopoverContent aria-label={t('common.pickTime')} className="w-auto p-0">
+        <PopoverContent
+          aria-label={t('common.pickTime')}
+          className="w-auto p-0"
+          // Both columns open on the time already set: an evening hour used to mean
+          // scrolling down from 00 every time. Scrolled inside each column only,
+          // so the page and the panel stay where they are.
+          onOpenAutoFocus={(e) => {
+            const panel = e.currentTarget;
+            requestAnimationFrame(() => {
+              panel?.querySelectorAll('[role="group"]').forEach((col) => {
+                const sel = col.querySelector('[aria-pressed="true"]');
+                if (sel) col.scrollTop = sel.offsetTop - (col.clientHeight - sel.offsetHeight) / 2;
+              });
+            });
+          }}
+        >
           <div className="flex divide-x divide-border rtl:divide-x-reverse">
             {column(hours, h, setHour, t('common.hour'))}
             {column(minutes, m, setMinute, t('common.minute'))}
@@ -114,7 +131,8 @@ export default function TimePicker({
         <button
           type="button"
           aria-label={t('common.clear')}
-          className="focus-ring absolute end-0.5 top-0.5 flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:text-foreground sm:top-1 sm:h-8 sm:w-10"
+          // The ::before takes the hit area to 44px on phones, over the field's edge
+          className="focus-ring absolute end-0.5 top-0.5 flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground before:absolute before:-inset-0.5 before:content-[''] hover:text-foreground sm:top-1 sm:h-8 sm:w-10 sm:before:content-none"
           onClick={() => {
             emit('');
             triggerRef.current?.focus();

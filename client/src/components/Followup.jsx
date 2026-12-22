@@ -153,9 +153,14 @@ export function ContactDialog({ open, member, contact, defaultChannel, onClose, 
           confirmLabel: t('followup.archiveConfirm'),
         });
         if (ok) {
-          await api.del(`/members/${member.id}`);
-          toast.success(t('followup.archived'));
-          onSaved?.(saved, { archived: true });
+          // The dialog is closed by now: a refusal goes to a toast, not to its hidden error line
+          try {
+            await api.del(`/members/${member.id}`);
+            toast.success(t('followup.archived'));
+            onSaved?.(saved, { archived: true });
+          } catch (err) {
+            toast.error(err);
+          }
         }
       }
     } catch (err) {
@@ -283,7 +288,7 @@ export function FollowupLog({ member, absences, onArchived }) {
           <Skeleton className="h-14" />
         </div>
       ) : res.error ? (
-        <ErrorState message={res.error} onRetry={res.reload} />
+        <ErrorState message={res.error} onRetry={res.reload} retryLabel={t('error.retry')} />
       ) : feed.length === 0 ? (
         <EmptyState icon={<IconPhone className="h-6 w-6" />} title={t('followup.empty')}>
           {t('followup.emptyHint')}
@@ -509,7 +514,7 @@ export function BranchFollowup({ branchId }) {
         <Skeleton className="h-16" />
       </div>
     );
-  if (res.error) return <ErrorState message={res.error} onRetry={res.reload} />;
+  if (res.error) return <ErrorState message={res.error} onRetry={res.reload} retryLabel={t('error.retry')} />;
   const items = (res.data || []).map((m) => ({
     ...m,
     absences: m.attendance?.absences,

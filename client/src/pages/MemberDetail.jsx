@@ -176,7 +176,17 @@ function PhoneValue({ value }) {
   );
 }
 
+/**
+ * Keyed by the id: ‹ › and a link to another عنصر keep this route mounted, and the
+ * last one's history search, status filter or open edit dialog must not carry over
+ * to the next (a search the shorter history then had no box to clear).
+ */
 export default function MemberDetail() {
+  const { id } = useParams();
+  return <MemberProfile key={id} />;
+}
+
+function MemberProfile() {
   const { id } = useParams();
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
@@ -356,21 +366,32 @@ export default function MemberDetail() {
   const former = (member.former_attendance || []).filter((f) => f.total > 0);
 
   const statCount = 1 + (total > 0 ? 1 : 0) + (subs ? 1 : 0);
-  const missing = [
-    member.birth_date,
-    member.father_name,
-    member.school,
-    ...(canContact ? [member.father_phone || member.mother_phone, member.address_abidjan] : []),
-  ].filter((v) => !v).length;
+  // Named, not only counted: «3 champs» sent the قائد hunting through four groups for the dashes
+  const missingLabels = [
+    [member.birth_date, 'member.birthDate'],
+    [member.father_name, 'member.fatherName'],
+    [member.school, 'member.school'],
+    ...(canContact
+      ? [
+          [member.father_phone || member.mother_phone, 'member.parentPhone'],
+          [member.address_abidjan, 'member.addressAbidjan'],
+        ]
+      : []),
+  ]
+    .filter(([v]) => !v)
+    .map(([, key]) => t(key));
+  const missing = missingLabels.length;
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-2">
+      {/* Wraps: back, ‹ n/total ›, export, archive and delete came to ~380px — past
+          a 320–375px phone's edge. The actions then take the next line, at its end. */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="ghost" size="sm" onClick={back} className="-ms-2">
           <IconBack className="rtl:rotate-180" />
           {t('member.title')}
         </Button>
-        <div className="flex items-center gap-2">
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
           {navAt >= 0 && navIds.length > 1 && (
             <nav aria-label={t('member.title')} className="flex items-center gap-0.5">
               <Button
@@ -571,7 +592,7 @@ export default function MemberDetail() {
             <button
               type="button"
               onClick={() => setTab('followup')}
-              className="focus-ring ms-auto rounded text-sm font-medium underline underline-offset-2"
+              className="focus-ring ms-auto inline-flex min-h-11 cursor-pointer items-center rounded text-sm font-medium underline underline-offset-2 sm:min-h-0"
             >
               {t('followup.open')}
             </button>
@@ -678,7 +699,21 @@ export default function MemberDetail() {
                       )}
                     </div>
                     {history.length === 0 ? (
-                      <EmptyState icon={<IconCalendar className="h-6 w-6" />} title={t('common.noResults')} />
+                      <EmptyState
+                        icon={<IconCalendar className="h-6 w-6" />}
+                        title={t('common.noResults')}
+                        action={
+                          <Button
+                            variant="outline"
+                            onClick={() => {
+                              setHistoryQuery('');
+                              setHistoryStatus('');
+                            }}
+                          >
+                            {t('common.clearFilters')}
+                          </Button>
+                        }
+                      />
                     ) : (
                       <AttendanceList rows={history} lang={lang} t={t} />
                     )}
@@ -801,7 +836,10 @@ export default function MemberDetail() {
             <Card className="divide-y divide-border">
               {canModify && missing > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
-                  <p className="text-sm text-muted-foreground">{t('member.missingFields', { count: missing })}</p>
+                  <div className="min-w-0 flex-1 basis-48">
+                    <p className="text-sm font-medium">{t('member.missingFields', { count: missing })}</p>
+                    <p className="text-xs text-muted-foreground">{missingLabels.join(lang === 'ar' ? '، ' : ', ')}</p>
+                  </div>
                   <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
                     <IconPencil />
                     {t('member.complete')}

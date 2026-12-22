@@ -450,7 +450,7 @@ function NotificationsPanel({ open, onClose, counts, onSettings, isAdmin }) {
         <>
           {byDay(list, i18n.language, t).map((day) => (
             <section key={day.key} aria-label={day.label} className="mb-1">
-              <h3 className="sticky top-0 z-[1] -mx-1 bg-card/95 px-1 pt-2 pb-1 text-xs font-medium text-muted-foreground backdrop-blur-sm first-letter:uppercase">
+              <h3 className="sticky top-0 z-[1] -mx-1 bg-card px-1 pt-2 pb-1 text-xs font-medium text-muted-foreground first-letter:uppercase">
                 {day.label}
               </h3>
               <ul className="-mx-2">

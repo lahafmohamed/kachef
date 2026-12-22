@@ -156,7 +156,10 @@ function AttendanceCard({ m, t, canEdit, onEdit }) {
  * not called to it — tapping the lit state again takes him off. Archived قادة show only
  * when they are already on the minutes. Guests are names, present by being there.
  */
-function AttendanceDialog({ m, open, onClose, onSaved, leaders, t }) {
+function AttendanceDialog({ m, open, onClose, onSaved, leaders, leadersState, t }) {
+  // The list of قادة still on its way, or failed: «no leaders» would be a false answer
+  const leadersPending = !!leadersState?.loading && !leadersState?.data;
+  const leadersFailed = !!leadersState?.error && !leadersState?.data;
   const toast = useToast();
   const [marks, setMarks] = useState({});
   const [guests, setGuests] = useState([]);
@@ -231,7 +234,7 @@ function AttendanceDialog({ m, open, onClose, onSaved, leaders, t }) {
             <Button variant="outline" onClick={onClose}>
               {t('common.cancel')}
             </Button>
-            <Button onClick={save} loading={saving}>
+            <Button onClick={save} loading={saving} disabled={leadersPending || leadersFailed}>
               {t('common.save')}
             </Button>
           </div>
@@ -254,13 +257,22 @@ function AttendanceDialog({ m, open, onClose, onSaved, leaders, t }) {
                 ? null
                 : t('meeting.branchLeadersOnly', { branches: meetingScope(m, i18n.language, t) })}
             </span>
-            <Button variant="link" size="sm" className="h-auto px-0" onClick={() => setShowAll((v) => !v)}>
+            {/* A text-like action that keeps the 44px target on a phone */}
+            <Button variant="ghost" size="sm" className="-mx-2 px-2 text-primary" onClick={() => setShowAll((v) => !v)}>
               {showAll ? t('meeting.showBranchLeaders') : t('meeting.showAllLeaders')}
             </Button>
           </div>
         )}
 
-        {pool.length === 0 ? (
+        {leadersFailed ? (
+          <ErrorState message={t('error.loadFailed')} onRetry={leadersState.reload} retryLabel={t('error.retry')} />
+        ) : leadersPending ? (
+          <div className="space-y-2" aria-busy="true">
+            <div className="skeleton h-11 rounded-md" />
+            <div className="skeleton h-11 rounded-md" />
+            <div className="skeleton h-11 rounded-md" />
+          </div>
+        ) : pool.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t('meeting.noLeaders')}</p>
         ) : (
           <ul className="divide-y divide-border rounded-xl border border-border">
@@ -310,7 +322,7 @@ function AttendanceDialog({ m, open, onClose, onSaved, leaders, t }) {
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="h-8 w-8 rounded-full sm:h-7 sm:w-7"
+                    className="h-11 w-11 rounded-full sm:h-7 sm:w-7"
                     aria-label={`${t('common.delete')} — ${g}`}
                     onClick={() => setGuests((list) => list.filter((_, j) => j !== i))}
                   >
@@ -720,7 +732,9 @@ function DecisionDialog({ m, decision, open, onClose, onSaved, leaders, t }) {
         : await api.post(`/meetings/${m.id}/decisions`, body);
       onSaved(res, decision ? 'meeting.decisionSaved' : 'meeting.decisionAdded');
     } catch (err) {
-      setError(ERRORS[err.message] ? t(ERRORS[err.message]) : displayError(err));
+      // By code: api.js turns «forbidden» into a generic sentence in err.message
+      const known = ERRORS[err.code] || ERRORS[err.message];
+      setError(known ? t(known) : displayError(err));
     } finally {
       setSaving(false);
     }
@@ -923,7 +937,6 @@ export default function MeetingDetail() {
   async function toggle(d) {
     const next = d.status === 'done' ? 'open' : 'done';
     const key = d.meeting_id === m.id ? 'decisions' : 'followups';
-    const prev = m[key];
     setBusy(d.id);
     setM((x) => ({
       ...x,
@@ -933,10 +946,11 @@ export default function MeetingDetail() {
       const r = await api.put(`/meetings/${d.meeting_id}/decisions/${d.id}/status`, { status: next });
       setM((x) => ({ ...x, [key]: x[key].map((y) => (y.id === d.id ? { ...y, ...r.decision } : y)) }));
     } catch (err) {
-      setM((x) => ({ ...x, [key]: prev }));
+      // This تكليف only: another ticked meanwhile was saved and stays ticked
+      setM((x) => ({ ...x, [key]: x[key].map((y) => (y.id === d.id && y.status === next ? d : y)) }));
       toast.error(displayError(err));
     } finally {
-      setBusy(null);
+      setBusy((b) => (b === d.id ? null : b));
     }
   }
 
@@ -965,7 +979,7 @@ export default function MeetingDetail() {
   return (
     <div className="space-y-4">
       {/* Same bar as an activity's: icon-only actions on phones */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         {backButton}
         <div className="flex items-center gap-2">
           {/* Upcoming: the convocation; held: what was decided — for the WhatsApp group */}
@@ -1196,6 +1210,7 @@ export default function MeetingDetail() {
               toast.success(t('meeting.attendanceSaved'));
             }}
             leaders={leaders.data || []}
+            leadersState={leaders}
             t={t}
           />
           <ItemDialog

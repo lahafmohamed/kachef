@@ -123,6 +123,12 @@ export default function EventFormDialog({ open, initial, onClose, onSaved }) {
   // arrive, an event would silently go to the whole فوج.
   const loadingLists = !loadFailed && (!branches.data || !leaders.data);
   const labelGroups = groupedBranches.length > 1;
+  // Editing the fee of an event with people on its list: those on the standard amount (no
+  // amount of their own, not a guest) will owe the new one
+  const feeChanged = !!initial && (form.fee === '' ? null : Number(form.fee)) !== (initial.fee ?? null);
+  const feeChangeCount = feeChanged
+    ? (initial.participants || []).filter((p) => !p.guest_name && (p.amount_due === null || p.amount_due === undefined)).length
+    : 0;
 
   function pickSection(s) {
     if (s === formSection) return;
@@ -297,6 +303,13 @@ export default function EventFormDialog({ open, initial, onClose, onSaved }) {
                   onChange={set('fee')}
                 />
                 <p className="text-xs text-muted-foreground">{t('event.feeHint')}</p>
+                {/* A new fee changes at once what everyone on the standard amount owes,
+                    those who already paid included: said before saving, not discovered after */}
+                {feeChangeCount > 0 && (
+                  <p role="status" className="text-xs font-medium text-warning">
+                    {t('event.feeChangeWarn', { count: feeChangeCount })}
+                  </p>
+                )}
               </div>
             )}
           </div>

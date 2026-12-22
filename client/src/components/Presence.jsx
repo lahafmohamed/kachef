@@ -203,7 +203,8 @@ export function PresenceButton({ navItems, side = 'bottom', className }) {
         align="end"
         sideOffset={side === 'top' ? 8 : 6}
         aria-label={t('presence.title')}
-        className="w-80 p-1.5"
+        // Never wider than a 320px phone, less the edge it keeps from the screen
+        className="w-[min(20rem,calc(100vw-1rem))] p-1.5"
       >
         <div className="flex items-baseline justify-between gap-2 px-2.5 pb-2 pt-1.5">
           <span className="text-sm font-semibold">{t('presence.title')}</span>

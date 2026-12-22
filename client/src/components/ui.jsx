@@ -102,6 +102,16 @@ export const IconCalendarCheck = (p) => (
     <path d="m9 16 2 2 4-4" />
   </Icon>
 );
+/** التقويم — lucide «calendar-days» */
+export const IconCalendarDays = (p) => (
+  <Icon {...p}>
+    <rect x="3" y="4" width="18" height="18" rx="2" />
+    <line x1="16" y1="2" x2="16" y2="6" />
+    <line x1="8" y1="2" x2="8" y2="6" />
+    <line x1="3" y1="10" x2="21" y2="10" />
+    <path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01" />
+  </Icon>
+);
 /** المخيمات و الدورات — lucide «tent» */
 export const IconTent = (p) => (
   <Icon {...p}>
@@ -240,6 +250,13 @@ export const IconSun = (p) => (
 export const IconMoon = (p) => (
   <Icon {...p}>
     <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+  </Icon>
+);
+// Half-lit disc: the theme that follows the device's own setting
+export const IconThemeAuto = (p) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" />
   </Icon>
 );
 export const IconPhone = (p) => (
@@ -487,26 +504,68 @@ export const IconImage = (p) => (
 
 const ThemeContext = createContext({
   theme: 'light',
-  setTheme: () => {},
+  pref: 'system',
+  setPref: () => {},
   toggle: () => {},
   setChromeTint: () => {},
 });
 
-function initialTheme() {
-  const saved = localStorage.getItem('theme');
-  if (saved === 'light' || saved === 'dark') return saved;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+// The device's choice, if the user made one: 'light' | 'dark'. No entry means
+// "follow the system". index.html reads the same key before first paint.
+const SCHEME_KEY = 'color-scheme';
+const systemDarkQuery = () => window.matchMedia('(prefers-color-scheme: dark)');
+
+function readPref() {
+  try {
+    const saved = localStorage.getItem(SCHEME_KEY);
+    return saved === 'light' || saved === 'dark' ? saved : 'system';
+  } catch {
+    return 'system';
+  }
 }
 
 export function ThemeProvider({ children }) {
-  const [theme, setTheme] = useState(initialTheme);
+  // 'system' | 'light' | 'dark' — what the user chose. `theme` is what renders.
+  const [pref, setPrefState] = useState(readPref);
+  const [systemDark, setSystemDark] = useState(() => systemDarkQuery().matches);
+  const theme = pref === 'system' ? (systemDark ? 'dark' : 'light') : pref;
   // A screen whose top edge isn't the page background (the sign-in scene) can
   // ask for the browser chrome to match it: the name of a CSS colour variable.
   const [chromeTint, setChromeTint] = useState(null);
 
+  // On "system", follow the OS as it changes (many switch at sunset); a choice
+  // made in another tab applies here too.
+  useEffect(() => {
+    const query = systemDarkQuery();
+    const onSystem = (e) => setSystemDark(e.matches);
+    const onStorage = (e) => {
+      if (e.key === SCHEME_KEY || e.key === null) setPrefState(readPref());
+    };
+    query.addEventListener('change', onSystem);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      query.removeEventListener('change', onSystem);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  // Stored only when the user picks: back to "system" removes the entry, so the
+  // device follows the OS again instead of staying pinned to today's scheme.
+  const setPref = useCallback((next) => {
+    try {
+      if (next === 'light' || next === 'dark') localStorage.setItem(SCHEME_KEY, next);
+      else localStorage.removeItem(SCHEME_KEY);
+    } catch {
+      // Storage blocked: the choice still applies for this visit
+    }
+    setPrefState(next === 'light' || next === 'dark' ? next : 'system');
+  }, []);
+
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
+    // The UA hint for what the page supports; CSS pins color-scheme per class.
+    document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', pref === 'system' ? 'light dark' : pref);
     // The browser chrome (a phone's status and address bars) takes the colour of the
     // screen's top edge — the app bar's card surface, unless a screen asks for a tint.
     // Read after the class flips, so it resolves in the new theme, and through a
@@ -519,17 +578,24 @@ export function ThemeProvider({ children }) {
     // Every theme-color meta: index.html scopes one per system colour scheme, and with
     // the app's theme set against the system's, the one left untouched would win
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', color));
-    localStorage.setItem('theme', theme);
-  }, [theme, chromeTint]);
+  }, [theme, pref, chromeTint]);
 
   const value = useMemo(
     () => ({
       theme,
-      setTheme,
-      toggle: () => setTheme((v) => (v === 'dark' ? 'light' : 'dark')),
+      pref,
+      setPref,
+      // The quick switch flips what is on screen. Landing back on the system's own
+      // scheme means "undo my override", so it returns to following the system
+      // rather than storing a value that would pin it against future OS changes.
+      toggle: () => {
+        const next = theme === 'dark' ? 'light' : 'dark';
+        const system = systemDarkQuery().matches ? 'dark' : 'light';
+        setPref(next === system ? 'system' : next);
+      },
       setChromeTint,
     }),
-    [theme]
+    [theme, pref, setPref]
   );
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
@@ -628,7 +694,7 @@ const buttonVariants = {
   ghost: 'text-foreground hover:bg-accent hover:text-accent-foreground active:scale-[0.97]',
   destructive:
     'ring-inset-light bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90 active:scale-[0.97]',
-  'destructive-ghost': 'text-destructive hover:bg-destructive/10 active:scale-[0.97]',
+  'destructive-ghost': 'text-destructive hover:bg-destructive-soft active:scale-[0.97]',
 };
 
 /* Touch targets are ≥44px on phones and tighten up on pointer devices. */
@@ -1156,7 +1222,10 @@ export function Dialog({ open, onClose, title, description, children, footer, si
     >
       <div
         className={cn(
-          'absolute inset-0 bg-black/50 backdrop-blur-sm',
+          // A plain scrim, no backdrop blur: blurring the whole page behind a sheet
+          // that is sliding in drops frames on the low-end phones leaders carry.
+          // A step darker in dark mode, where the page under it is already dark.
+          'absolute inset-0 bg-black/50 dark:bg-black/65',
           leaving ? 'animate-overlay-out' : 'animate-overlay-in'
         )}
         onPointerDown={onBackdropPointerDown}
@@ -1408,14 +1477,15 @@ export function EmptyState({ icon, title, children, action, className, headingAs
 
 /** Full-width error card with a retry affordance. */
 export function ErrorState({ message, onRetry, retryLabel, alert = true }) {
+  const { t } = useTranslation();
   return (
-    <Card className="border-destructive-line bg-destructive/5">
+    <Card className="border-destructive-line bg-destructive-soft">
       <CardContent className="flex flex-wrap items-center gap-3 p-4 sm:p-5">
         <IconAlert className="h-5 w-5 text-destructive" />
         <p role={alert ? 'alert' : undefined} className="min-w-40 flex-1 text-sm font-medium text-destructive">{displayError(message)}</p>
         {onRetry && (
           <Button variant="outline" size="sm" onClick={onRetry}>
-            {retryLabel}
+            {retryLabel || t('error.retry')}
           </Button>
         )}
       </CardContent>
@@ -1486,7 +1556,13 @@ export function SegmentedControl({ options, value, onChange, label, size = 'defa
             aria-pressed={active}
             onClick={() => onChange(o.value)}
             className={cn(
-              'focus-ring inline-flex flex-1 cursor-pointer items-center justify-center text-center leading-tight font-medium',
+              // Focus drawn inside the button, in its own text colour: the group clips
+              // its children (overflow-hidden, for the rounded corners), so the usual
+              // ring outside the edge was cut away on the end buttons, and the teal
+              // ring vanished on a selected teal button. currentColor is the label's,
+              // which passes AA on every tone, selected or not.
+              'inline-flex flex-1 cursor-pointer items-center justify-center text-center leading-tight font-medium',
+              'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-current focus-visible:-outline-offset-4',
               'transition-[color,background-color,border-color,scale] duration-150 active:scale-[0.97]',
               pad,
               !columns && i > 0 && 'border-s border-border',
@@ -1615,10 +1691,22 @@ export function StatTile({ icon, label, value, hint, tone = 'brand', className }
     warning: 'text-warning',
     plain: 'text-foreground',
   };
+  // The icon chip takes the value's tone, so a figure in orange does not sit
+  // beside a teal badge saying something else; brand and plain keep the teal
+  const chips = {
+    success: 'bg-success-soft text-success ring-success-line',
+    destructive: 'bg-destructive-soft text-destructive ring-destructive-line',
+    warning: 'bg-warning-soft text-warning ring-warning-line',
+  };
   return (
     <div className={cn('flex items-center gap-4', className)}>
       {icon && (
-        <div className="bg-brand-soft flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-primary ring-1 ring-primary/15">
+        <div
+          className={cn(
+            'flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ring-1',
+            chips[tone] || 'bg-brand-soft text-primary ring-primary/15'
+          )}
+        >
           {icon}
         </div>
       )}

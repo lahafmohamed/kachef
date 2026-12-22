@@ -161,7 +161,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   -- بند الخطة السنوية الذي ينفّذه هذا النشاط، يختاره القائد عند الإنشاء.
   -- SET NULL: حذف بند من الخطة لا يحذف النشاط، يفكّ الربط فقط.
   plan_item_id INTEGER REFERENCES annual_plan(id) ON DELETE SET NULL,
-  -- 'activity' = نشاط فرقة, 'visit' = زيارة الأهل (présence = who was visited),
+  -- 'activity' = نشاط فرقة (و ضيوفه في session_guests: من لم يُسجَّل بعد),
+  -- 'visit' = زيارة الأهل (présence = who was visited),
   -- 'leaders' = نشاط قادة (présence is the قادة themselves; فرق مدعوّة اختيارية في
   --   session_branches تضيف عناصرها إلى اللائحة، و الضيوف في session_guests),
   -- 'group' = نشاط عام للفوج (حضور مسجّل بالعدد لكل فرقة, لا بالأسماء)
@@ -197,8 +198,9 @@ CREATE TABLE IF NOT EXISTS session_branches (
   PRIMARY KEY (session_id, branch_id)
 );
 
--- ضيوف نشاط القادة: أسماء حرّة لمن حضر من خارج البرنامج (قائد من فوج آخر، مدرّب،
--- وليّ أمر...). لا ملفّ لهم و لا يدخلون أي معدّل: الاسم وحده يُحفظ، و وجوده يعني الحضور.
+-- ضيوف النشاط: أسماء حرّة لمن حضر بلا ملفّ — في نشاط القادة من خارج البرنامج (قائد من
+-- فوج آخر، مدرّب، وليّ أمر...)، و في نشاط الفرقة طفل لم يُسجَّل بعد. لا ملفّ لهم و لا
+-- يدخلون أي معدّل: الاسم وحده يُحفظ، و وجوده يعني الحضور.
 CREATE TABLE IF NOT EXISTS session_guests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -480,7 +482,7 @@ CREATE TABLE IF NOT EXISTS notification_seen (
 );
 
 -- الخطة السنوية للفوج، مفصّلة فرقةً فرقة: كل صف = يوم مبرمج و اسم النشاط المتوقع فيه،
--- ضمن سنة كشفية ("2025-2026" = أيلول حتى آب). عادةً كل سبت فيه نشاط، و يمكن برمجة أي
+-- ضمن سنة ميلادية ("2026" = كانون الثاني حتى كانون الأول). عادةً كل سبت فيه نشاط، و يمكن برمجة أي
 -- يوم آخر. A row is only the intent: achievement is derived from the أنشطة, never stored.
 CREATE TABLE IF NOT EXISTS annual_plan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -490,7 +492,7 @@ CREATE TABLE IF NOT EXISTS annual_plan (
   title TEXT NOT NULL
 );
 
--- اعتماد الخطة السنوية: كل فرقة تكتب خطتها أول السنة، ثم يعتمدها المسؤول. الاعتماد
+-- اعتماد الخطة السنوية: كل فرقة تكتب خطة السنة في كانون الأول الذي يسبقها، ثم يعتمدها المسؤول. الاعتماد
 -- يحفظ نسخة ثابتة من الخطة (plan_baseline)، و كل تغيير بعده يُقرأ بالمقارنة معها:
 -- بند معدَّل (يوم أو اسم)، بند محذوف، بند مضاف — لمعرفة هل التزمت الفرقة بخطتها.
 CREATE TABLE IF NOT EXISTS plan_validations (
@@ -1368,6 +1370,50 @@ function migrateAnnualPlan() {
   db.pragma('foreign_keys = ON');
 }
 
+// الخطة كانت بالسنة الكشفية ("2026-2027")، صارت بالسنة الميلادية ("2026"): الفوج يخطّط من
+// كانون الثاني إلى كانون الأول. كل بند يذهب إلى سنة تاريخه، و يبقى برقمه فلا ينفكّ نشاط
+// مربوط به. Driven by the shape of the year, not by a version mark: a database restored
+// from before converts too, and a converted one is left alone.
+function migratePlanCalendarYear() {
+  const OLD = "year LIKE '____-____'";
+  const old = ['annual_plan', 'plan_baseline', 'plan_validations'].some((t) =>
+    db.prepare(`SELECT 1 FROM ${t} WHERE ${OLD} LIMIT 1`).get()
+  );
+  if (!old) return;
+  db.transaction(() => {
+    // An اعتماد covers every calendar year its approved بنود fall in; when two scout years
+    // meet in one, the latest speaks for it
+    const validations = db.prepare(`SELECT * FROM plan_validations WHERE ${OLD} ORDER BY validated_at`).all();
+    const yearsOf = db.prepare('SELECT DISTINCT substr(date, 1, 4) AS y FROM plan_baseline WHERE branch_id = ? AND year = ?');
+    const validate = db.prepare(
+      `INSERT INTO plan_validations (branch_id, year, validated_at, validated_by) VALUES (?, ?, ?, ?)
+       ON CONFLICT (branch_id, year) DO UPDATE SET validated_at = excluded.validated_at,
+         validated_by = excluded.validated_by`
+    );
+    // The other half of that year was never submitted to an اعتماد: its بنود were planned
+    // before, not «مضاف» since, so they join the approved version as they stand. A بند
+    // truly added after an اعتماد sits in a validated scout year and stays «مضاف».
+    const neverApproved = db.prepare(
+      `SELECT id, date, title FROM annual_plan p
+        WHERE branch_id = ? AND ${OLD} AND substr(date, 1, 4) = ? AND baseline_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM plan_validations v WHERE v.branch_id = p.branch_id AND v.year = p.year)`
+    );
+    const approve = db.prepare('INSERT INTO plan_baseline (branch_id, year, date, title) VALUES (?, ?, ?, ?)');
+    const link = db.prepare('UPDATE annual_plan SET baseline_id = ? WHERE id = ?');
+    for (const v of validations)
+      for (const { y } of yearsOf.all(v.branch_id, v.year)) {
+        validate.run(v.branch_id, y, v.validated_at, v.validated_by);
+        for (const i of neverApproved.all(v.branch_id, y))
+          link.run(approve.run(v.branch_id, y, i.date, i.title).lastInsertRowid, i.id);
+      }
+    db.exec(`
+      DELETE FROM plan_validations WHERE ${OLD};
+      UPDATE plan_baseline SET year = substr(date, 1, 4) WHERE ${OLD};
+      UPDATE annual_plan SET year = substr(date, 1, 4) WHERE ${OLD};
+    `);
+  })();
+}
+
 // تسجيل عنصر لا يطلب إلا الاسم و الشهرة: تاريخ الميلاد و تاريخ الانتساب كثيرًا ما
 // يُجهلان يوم يُحضَر الولد أول مرة. SQLite cannot relax NOT NULL in place, so the table
 // is rebuilt — from its own stored DDL, because ensureColumn appended columns over the
@@ -1658,6 +1704,7 @@ function migrate() {
     'baseline_id',
     'baseline_id INTEGER REFERENCES plan_baseline(id) ON DELETE SET NULL'
   );
+  migratePlanCalendarYear();
   // الأنشطة القديمة كانت لفرقة واحدة و ببند خطة واحد: تُنسخ إلى الجدولين ليصيرا هما
   // المرجع لسؤالَي «أي فرق يخصّ؟» و «أي بنود ينفّذ؟». يُعاد التنفيذ بلا ضرر بفضل OR IGNORE.
   db.exec(`

@@ -100,7 +100,7 @@ export default function DatePicker({
               value={String(month.getMonth())}
               onChange={(e) => setMonth(new Date(month.getFullYear(), Number(e.target.value), 1))}
               aria-label={t('common.month')}
-              className="h-10 flex-1 sm:h-9"
+              className="h-11 flex-1 sm:h-9"
             >
               {months.map((m, i) => (
                 <option key={m} value={i}>
@@ -112,7 +112,7 @@ export default function DatePicker({
               value={String(month.getFullYear())}
               onChange={(e) => setMonth(new Date(Number(e.target.value), month.getMonth(), 1))}
               aria-label={t('common.year')}
-              className="h-10 w-24 sm:h-9 sm:w-28"
+              className="h-11 w-24 sm:h-9 sm:w-28"
             >
               {years.map((y) => (
                 <option key={y} value={y}>
@@ -158,7 +158,8 @@ export default function DatePicker({
         <button
           type="button"
           aria-label={t('common.clear')}
-          className="focus-ring absolute end-0.5 top-0.5 flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:text-foreground sm:top-1 sm:h-8 sm:w-10"
+          // The ::before takes the hit area to 44px on phones, over the field's edge
+          className="focus-ring absolute end-0.5 top-0.5 flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground before:absolute before:-inset-0.5 before:content-[''] hover:text-foreground sm:top-1 sm:h-8 sm:w-10 sm:before:content-none"
           onClick={() => {
             emit('');
             triggerRef.current?.focus();
