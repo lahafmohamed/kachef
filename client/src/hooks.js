@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from './api';
 import i18n from './i18n';
@@ -56,6 +56,19 @@ export function useFetch(path, { skip = false, section } = {}) {
   }, [reload]);
 
   return { data, error, errorStatus, loading, reload, setData };
+}
+
+/** Whether the screen matches a media query, kept live: for a layout too heavy to hold twice. */
+export function useMedia(query) {
+  const subscribe = useCallback(
+    (changed) => {
+      const m = window.matchMedia(query);
+      m.addEventListener('change', changed);
+      return () => m.removeEventListener('change', changed);
+    },
+    [query]
+  );
+  return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches);
 }
 
 /** Debounce any fast-changing value (search inputs). */

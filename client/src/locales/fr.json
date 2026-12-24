@@ -1787,7 +1787,14 @@
     "count_other": "{{count}} branches",
     "plansValidated": "{{done}}/{{total}} validés",
     "withoutMembers": "Sans membres",
-    "planAhead": "À venir"
+    "planAhead": "À venir",
+    "planEveryBranch": "Toutes les branches",
+    "planSameActivity": "La même activité",
+    "planEveryFilled": "Déjà rempli",
+    "planAllHint": "Une activité par samedi et par branche. La ligne « Toutes les branches » écrit la même activité dans les cases encore vides du jour. Pour prévoir un autre jour, relier une activité ou valider, ouvrir le plan de la branche.",
+    "planKept_one": "Enregistré. {{count}} case remplie entre-temps par quelqu'un d'autre a été gardée",
+    "planKept_other": "Enregistré. {{count}} cases remplies entre-temps par quelqu'un d'autre ont été gardées",
+    "planMoreBranches": "Branches sans membres ({{count}})"
   },
   "auth": {
     "title": "Connexion",

@@ -2693,18 +2693,27 @@ app.post('/api/branches/:id/plan/restore', requirePerm('branches.plan'), (req, r
 
 // كل الخطط في صفحة واحدة: لكل فرقة ظاهرة للمستخدم خطتها، اعتمادها، و ما تغيّر
 // منذ الاعتماد
-app.get('/api/plans/overview', requirePerm('branches.read'), (req, res) => {
-  const wanted = normYear(req.query.year);
-  const year = planYearRange(wanted) ? wanted : currentPlanYear();
+function plansOverview(req, year) {
   const branches = db
     .prepare(`SELECT id, name_fr, name_ar, section FROM branches ORDER BY ${sectionOrderSQL('section')}, sort_order, id`)
     .all()
     .filter((b) => branchOk(req, b.id));
-  res.json({
+  const plans = branches.map((b) => planFor(b.id, year));
+  // خطة السنة التالية لكل الفرق معًا، في كانون الأول وحده: محسومة متى اعتُمدت عند كل
+  // فرقة تكتب خطة، هذه السنة أو التالية
+  const nexts = plans.filter((p) => p.next_year && (p.total > 0 || p.next_year.total > 0)).map((p) => p.next_year);
+  return {
     year,
     years: planYears(),
-    branches: branches.map((b) => {
-      const plan = planFor(b.id, year);
+    next_year: nexts.length
+      ? {
+          year: nexts[0].year,
+          total: nexts.reduce((n, x) => n + x.total, 0),
+          validated: nexts.every((x) => x.validated),
+        }
+      : null,
+    branches: branches.map((b, n) => {
+      const plan = plans[n];
       return {
         ...b,
         total: plan.total,
@@ -2723,7 +2732,54 @@ app.get('/api/plans/overview', requirePerm('branches.read'), (req, res) => {
         })),
       };
     }),
-  });
+  };
+}
+
+app.get('/api/plans/overview', requirePerm('branches.read'), (req, res) => {
+  const wanted = normYear(req.query.year);
+  res.json(plansOverview(req, planYearRange(wanted) ? wanted : currentPlanYear()));
+});
+
+// الكتابة في خطط عدة فرق دفعة واحدة، من صفحة كل الخطط: خانة = فرقة + يوم. تُرسل الخانات
+// المعدَّلة وحدها، و مع كل خانة العنوان الذي كان ظاهرًا لمن كتب (was): خانة كتب فيها غيره
+// في هذه الأثناء تبقى كما هي و تُعاد في kept — لا يمحو أحد ما لم يره. الصف القائم يحتفظ
+// برقمه، فالنشاط المربوط به و أصله المعتمد يبقيان؛ العنوان الفارغ يحذفه.
+app.put('/api/plans/cells', requirePerm('branches.plan'), (req, res) => {
+  const year = normYear(req.body?.year);
+  const range = planYearRange(year);
+  if (!range) return res.status(400).json({ error: 'invalid year' });
+  if (!Array.isArray(req.body?.cells)) return res.status(400).json({ error: 'invalid cells' });
+  const branchIds = new Set(db.prepare('SELECT id FROM branches').all().map((b) => b.id));
+  const cells = [];
+  const seen = new Set();
+  for (const c of req.body.cells) {
+    const branchId = c?.branch_id;
+    if (!branchIds.has(branchId)) return res.status(404).json({ error: 'branch not found' });
+    if (!branchOk(req, branchId)) return res.status(403).json({ error: 'forbidden' });
+    const date = String(c.date || '');
+    if (!validISODate(date)) return res.status(400).json({ error: 'invalid date' });
+    if (date < range.from || date > range.to) return res.status(400).json({ error: 'date_outside_year' });
+    const key = `${branchId}|${date}`;
+    if (seen.has(key)) return res.status(409).json({ error: 'duplicate plan date' });
+    seen.add(key);
+    cells.push({ branch_id: branchId, date, title: String(c.title || '').trim(), was: planTitleKey(c.was) });
+  }
+  const at = db.prepare('SELECT id, title FROM annual_plan WHERE branch_id = ? AND year = ? AND date = ? ORDER BY id LIMIT 1');
+  const del = db.prepare('DELETE FROM annual_plan WHERE id = ?');
+  const upd = db.prepare('UPDATE annual_plan SET title = ? WHERE id = ?');
+  const ins = db.prepare('INSERT INTO annual_plan (year, branch_id, date, title) VALUES (?, ?, ?, ?)');
+  const kept = [];
+  db.transaction(() => {
+    for (const c of cells) {
+      const row = at.get(c.branch_id, year, c.date);
+      if ((row?.title ?? '') === c.title) continue;
+      if (planTitleKey(row?.title) !== c.was) kept.push({ branch_id: c.branch_id, date: c.date });
+      else if (!row) ins.run(year, c.branch_id, c.date, c.title);
+      else if (c.title) upd.run(c.title, row.id);
+      else del.run(row.id);
+    }
+  })();
+  res.json({ ...plansOverview(req, year), kept });
 });
 
 // فرق كل الأعمار تأتي بعد سلّم السنّ في كل القوائم — و إلا صارت أول فرقة، أي

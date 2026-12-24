@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigationType, useSearchParams } from 'react-rou
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import { useAuth, usePerms } from '../auth';
-import { useFetch, useLocalStorage } from '../hooks';
+import { useFetch, useLocalStorage, useMedia } from '../hooks';
 import { useSection } from '../section';
 import { toDate, toISO } from '../lib/date';
 import { avatarName, branchName, fmtAmount, fmtDate, memberName } from '../utils';
@@ -258,9 +258,9 @@ function BaseNote({ base, removed, showDate, canEdit, onRestore, className }) {
  * own text, laid unseen behind it (field-sizing is not in every browser). One day carries one
  * title, so a line break, typed or pasted, does not go in.
  */
-function PlanTitleField({ value, onChange, label }) {
+function PlanTitleField({ value, onChange, onFocus, label, hint: ownHint }) {
   const { t } = useTranslation();
-  const hint = t('branch.planActivityHint');
+  const hint = ownHint ?? t('branch.planActivityHint');
   const text =
     'col-start-1 row-start-1 min-w-0 px-3 py-2.5 text-base font-medium leading-snug [overflow-wrap:anywhere] sm:py-1.5 sm:text-[0.9375rem]';
   return (
@@ -275,6 +275,7 @@ function PlanTitleField({ value, onChange, label }) {
         dir="auto"
         value={value}
         onChange={(e) => onChange(e.target.value.replace(/\s*\n\s*/g, ' '))}
+        onFocus={onFocus}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.preventDefault();
         }}
@@ -516,6 +517,35 @@ function NextYearBar({ next, onOpen }) {
       </div>
       <Button size="sm" variant="outline" onClick={onOpen}>
         {t(next.total ? 'branch.planNextContinue' : 'branch.planNextStart', { year: next.year })}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Foot of a month being written. Sticks to the screen's bottom edge while a change waits: the
+ * save stays in reach from any row of a long month. `children`: what else the month offers.
+ */
+function PlanSaveBar({ dirty, saving, onSave, children }) {
+  const { t } = useTranslation();
+  return (
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-2 rounded-b-2xl bg-card px-4 py-3 sm:px-5',
+        dirty &&
+          'sticky bottom-[calc(var(--bottomnav-h)+0.5rem)] z-10 shadow-lg max-sm:mx-2.5 max-sm:rounded-2xl max-sm:px-2.5 lg:bottom-3'
+      )}
+    >
+      {children}
+      <span className="grow" />
+      {/* On a phone it stands over the two buttons, which then share one line */}
+      {dirty && (
+        <span className="px-1 text-[0.8125rem] font-semibold text-warning max-sm:order-first max-sm:basis-full">
+          {t('settings.unsaved')}
+        </span>
+      )}
+      <Button size="sm" variant={dirty ? 'brand' : 'ghost'} onClick={onSave} loading={saving} disabled={!dirty}>
+        {t('common.save')}
       </Button>
     </div>
   );
@@ -905,31 +935,13 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
           </ul>
         )}
 
-        {/* Sticks to the screen's bottom edge while a change waits: the save stays
-            in reach from any row of a long month */}
         {canEdit && (
-          <div
-            className={cn(
-              'flex flex-wrap items-center gap-2 rounded-b-2xl bg-card px-4 py-3 sm:px-5',
-              dirty &&
-                'sticky bottom-[calc(var(--bottomnav-h)+0.5rem)] z-10 shadow-lg max-sm:mx-2.5 max-sm:rounded-2xl max-sm:px-2.5 lg:bottom-3'
-            )}
-          >
+          <PlanSaveBar dirty={dirty} saving={saving} onSave={save}>
             <Button size="sm" variant="secondary" onClick={addDay} disabled={monthFull}>
               <IconPlus />
               {t('branch.planAddDay')}
             </Button>
-            <span className="grow" />
-            {/* On a phone it stands over the two buttons, which then share one line */}
-            {dirty && (
-              <span className="px-1 text-[0.8125rem] font-semibold text-warning max-sm:order-first max-sm:basis-full">
-                {t('settings.unsaved')}
-              </span>
-            )}
-            <Button size="sm" variant={dirty ? 'brand' : 'ghost'} onClick={save} loading={saving} disabled={!dirty}>
-              {t('common.save')}
-            </Button>
-          </div>
+          </PlanSaveBar>
         )}
       </Card>
 
@@ -949,59 +961,418 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
   );
 }
 
-/** What one فرقة planned on one day: as validated, moved since, added, or taken out. */
-function PlanCell({ validated, item, gone }) {
+/** What a فرقة has on one day of the grid, as typed when `draft` holds something. */
+function planCell(b, date, draft) {
+  const item = b.items.find((i) => i.date === date);
+  const title = draft ?? item?.title ?? '';
+  const planned = !!title.trim();
+  const base = item?.base || null;
+  return {
+    date,
+    title,
+    planned,
+    done: planned && !!item?.done,
+    base,
+    changed: differsFromBase({ date, title, base }),
+    added: !!b.validation && planned && !base,
+    gone: b.removed.find((r) => r.date === date),
+  };
+}
+
+/**
+ * What one فرقة planned on one day: as validated, moved since, added, or taken out.
+ * `onTitle`: the title is written in place, `label` naming its فرقة and its day.
+ */
+function PlanCell({ b, date, draft, label, onTitle }) {
   const { t } = useTranslation();
+  const { title, planned, done, base, changed, added, gone } = planCell(b, date, draft);
+  const doneMark = (className) =>
+    done && (
+      <span className={cn('rounded-full', LIT, className)}>
+        <span className="sr-only">{t('excel.planDone')}</span>
+      </span>
+    );
+  const addedMark = (className) =>
+    added && (
+      <span className={cn('whitespace-nowrap text-[0.8125rem] font-semibold text-info', className)}>{t('branch.planAdded')}</span>
+    );
+  const noteInset = onTitle && 'ps-3';
   return (
     <>
-      {item && (
-        <p className="leading-snug">
-          {item.done && (
-            <span className={cn('me-1.5 inline-block size-2 rounded-full align-middle', LIT)}>
-              <span className="sr-only">{t('excel.planDone')}</span>
-            </span>
-          )}
-          <bdi className="font-medium">{item.title}</bdi>
-          {validated && !item.base && (
-            <span className="ms-2 whitespace-nowrap text-[0.8125rem] font-semibold text-info">{t('branch.planAdded')}</span>
-          )}
-        </p>
+      {onTitle ? (
+        <>
+          <div className="relative">
+            <PlanTitleField value={title} onChange={(v) => onTitle([b.id], date, v)} label={label} hint="" />
+            {/* In the field's own margin, so titles stay aligned whether done or not */}
+            {doneMark('pointer-events-none absolute start-0.5 top-4.5 size-1.5 sm:top-3.5')}
+          </div>
+          {addedMark('block ps-3')}
+        </>
+      ) : (
+        planned && (
+          <p className="leading-snug">
+            {doneMark('me-1.5 inline-block size-2 align-middle')}
+            <bdi className="font-medium">{title}</bdi>
+            {addedMark('ms-2')}
+          </p>
+        )
       )}
-      {item?.changed && <BaseNote base={item.base} showDate={item.base.date !== item.date} className="mt-0.5" />}
-      {gone && <BaseNote base={gone} removed className={item && 'mt-0.5'} />}
+      {changed && (
+        <BaseNote base={base} removed={!planned} showDate={base.date !== date} className={cn('mt-0.5', noteInset)} />
+      )}
+      {gone && <BaseNote base={gone} removed className={cn((planned || onTitle) && 'mt-0.5', noteInset)} />}
     </>
   );
 }
 
+const cellKey = (branchId, date) => `${branchId}|${date}`;
+
 /**
  * كل الخطط السنوية في صفحة واحدة: لكل فرقة حال اعتمادها و التزامها بها، ثم جدول
- * الشهر فرقةً بجانب فرقة — ما بقي كما اعتُمد، ما عُدِّل (و ماذا كان)، ما حُذف، ما أُضيف.
+ * الشهر: الفرق في الأسطر و الأيام في الأعمدة — ما بقي كما اعتُمد، ما عُدِّل (و ماذا كان)،
+ * ما حُذف، ما أُضيف. من يملك branches.plan يكتب فيه مباشرةً، كل سبت لكل فرقة، و يحفظ مرّة واحدة.
+ * `usual`: الفرق التي تُعرض للكتابة و لو كانت خطتها فارغة؛ الباقي (بلا عناصر) يُضاف بزرّ.
  */
-function PlansOverview({ onOpenBranch }) {
+function PlansOverview({ usual, onOpenBranch, onChange, onDirtyChange }) {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
+  const toast = useToast();
+  const { can } = usePerms();
+  const canEdit = can('branches.plan');
+  const wide = useMedia('(min-width: 40rem)');
   const [year, setYear] = useState('');
   const [month, setMonth] = useState(openingMonth);
+  // Only what was typed, by فرقة and day: the save sends these cells and no other, so it
+  // never touches what a قائد wrote meanwhile in his own plan
+  const [edits, setEdits] = useState({});
+  // The title typed for all the فرق of a day, and the ones it is being written to
+  const [commons, setCommons] = useState({});
+  const followers = useRef([]);
+  const [saving, setSaving] = useState(false);
+  const [unfolded, setUnfolded] = useState(false);
   const res = useFetch(`/plans/overview${year ? `?year=${encodeURIComponent(year)}` : ''}`);
   const data = res.data;
   const key = data ? monthKey(data.year, month) : null;
 
-  // الأيام: كل يوم فيه بند أو بند معتمد محذوف عند أي فرقة
-  const dates = data
-    ? [
-        ...new Set(
-          data.branches.flatMap((b) => [...b.items, ...b.removed].map((i) => i.date).filter((d) => d.startsWith(key)))
-        ),
-      ].sort()
+  const changes = data
+    ? data.branches.flatMap((b) =>
+        Object.entries(edits).flatMap(([k, typed]) => {
+          const date = k.slice(k.indexOf('|') + 1);
+          if (k !== cellKey(b.id, date)) return [];
+          const was = b.items.find((i) => i.date === date)?.title ?? '';
+          const title = typed.trim();
+          return title === was ? [] : [{ branch_id: b.id, date, was, title }];
+        })
+      )
     : [];
-  const stats = data ? monthStats(data.branches.flatMap((b) => b.items), data.year) : [];
-  // من كتب خطة (أو حُذف منها شيء) في سطر و في عمود؛ الباقون في سطر واحد، بأسمائهم
+  const dirty = changes.length > 0;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  // من كتب خطة (أو حُذف منها شيء)؛ الباقون في سطر واحد، بأسمائهم
   const written = data ? data.branches.filter((b) => b.total > 0 || b.removed.length > 0) : [];
   const unwritten = data ? data.branches.filter((b) => !written.includes(b)) : [];
+  // أسطر الجدول: من كتب، و معه عند الكتابة كل فرقة لها عناصر أو خطة هذه السنة
+  const expected = canEdit && data ? data.branches.filter((b) => written.includes(b) || usual.has(b.id)) : written;
+  const rows = canEdit && data && (unfolded || !expected.length) ? data.branches : expected;
+  const folded = canEdit && data ? data.branches.length - rows.length : 0;
+  // الأيام: كل سبت عند الكتابة، و كل يوم فيه بند أو بند معتمد محذوف عند أي فرقة
+  const dates = data
+    ? [
+        ...new Set([
+          ...(canEdit ? saturdaysOf(key) : []),
+          ...written.flatMap((b) => [...b.items, ...b.removed].map((i) => i.date).filter((d) => d.startsWith(key))),
+        ]),
+      ].sort()
+    : [];
+  const cellOf = (b, d) => planCell(b, d, edits[cellKey(b.id, d)]);
+  // The open month counts from the draft, as in a فرقة's own plan
+  const drafted = rows.flatMap((b) => dates.map((d) => cellOf(b, d))).filter((c) => c.planned);
+  const stats = data
+    ? monthStats(data.branches.flatMap((b) => b.items), data.year).map((s) =>
+        s.month === month ? { ...s, planned: drafted.length, done: drafted.filter((c) => c.done).length } : s
+      )
+    : [];
+  const open = stats[month - 1];
+  const nextYear = canEdit && data?.next_year && !data.next_year.validated ? data.next_year : null;
   // الاسم نفسه في قسمين (Kachafa): يُذكر القسم معه، و إلا لا حاجة إليه
   const names = data ? data.branches.map((b) => branchName(b, lng)) : [];
   const sectionOf = (b) => names.filter((n) => n === branchName(b, lng)).length > 1 && t(`section.${b.section}`);
-  const open = stats[month - 1];
+
+  const setTitle = (branchIds, d, v) =>
+    setEdits((cur) => ({ ...cur, ...Object.fromEntries(branchIds.map((id) => [cellKey(id, d), v])) }));
+
+  // One title for all the فرق of a day: the one being typed as long as some فرقة bears it,
+  // or the one they already share
+  const commonOf = (d) => {
+    const titles = rows.map((b) => cellOf(b, d).title);
+    if (commons[d] && titles.some((x) => titleKey(x) === titleKey(commons[d]))) return commons[d];
+    return titles.every((x) => titleKey(x) === titleKey(titles[0])) ? titles[0] : '';
+  };
+  // It goes to the فرق with nothing that day, or with that same title; never over another
+  const followersOf = (d) => {
+    const common = titleKey(commonOf(d));
+    return rows.filter((b) => titleKey(cellOf(b, d).title) === common).map((b) => b.id);
+  };
+  const commonDays = canEdit && rows.length > 1 ? dates.filter((d) => followersOf(d).length > 0) : [];
+  const commonField = (d, hint) => (
+    <PlanTitleField
+      value={commonOf(d)}
+      // Settled on entry: a title met on the way («A», then «Atelier») takes in nobody else
+      onFocus={() => {
+        followers.current = followersOf(d);
+      }}
+      onChange={(v) => {
+        setCommons((cur) => ({ ...cur, [d]: v }));
+        setTitle(followers.current, d, v);
+      }}
+      label={`${t('branch.planEveryBranch')} — ${fmtDayMonth(d)}`}
+      hint={hint}
+    />
+  );
+  const cell = (b, d) => (
+    <PlanCell
+      b={b}
+      date={d}
+      draft={edits[cellKey(b.id, d)]}
+      label={`${[branchName(b, lng), sectionOf(b)].filter(Boolean).join(', ')} — ${fmtDayMonth(d)}`}
+      onTitle={canEdit ? setTitle : undefined}
+    />
+  );
+
+  async function save() {
+    const sent = edits;
+    setSaving(true);
+    try {
+      const { kept, ...fresh } = await api.put('/plans/cells', { year: data.year, cells: changes });
+      res.setData(fresh);
+      // What was typed while it travelled still waits to be saved
+      setEdits((cur) => Object.fromEntries(Object.entries(cur).filter(([k, v]) => v !== sent[k])));
+      onChange?.();
+      if (kept.length) toast.info(t('branch.planKept', { count: kept.length }));
+      else toast.success(t('common.saved'));
+      return true;
+    } catch (err) {
+      toast.error(displayError(err));
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // Leaving a month saves it first, as in a فرقة's own plan; it stays put if the save fails
+  async function goMonth(m) {
+    if (m === month) return;
+    if (dirty && !(await save())) return;
+    setMonth(m);
+  }
+  async function goYear(y) {
+    if (y === data.year) return;
+    if (dirty && !(await save())) return;
+    setEdits({});
+    setCommons({});
+    setYear(y);
+    setMonth(openingMonth(y));
+  }
+
+  // Each فرقة's plan in a line; those with nothing written share the last one
+  const summary = data && (
+    <Card className="overflow-hidden pb-1.5">
+      <ul className="[--line-start:1rem] sm:[--line-start:1.25rem]">
+        {written.map((b) => (
+          <li key={b.id} className={ITEM_LINE}>
+            <button
+              type="button"
+              onClick={() => onOpenBranch(b.id)}
+              className="focus-ring grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1.5 px-4 py-3 text-start transition-colors hover:bg-accent/40 sm:min-h-15 sm:grid-cols-[minmax(9rem,1fr)_minmax(12rem,1.4fr)_minmax(0,1.8fr)] sm:px-5 sm:py-2"
+            >
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5 text-[1.0625rem] font-medium leading-snug sm:text-[0.9375rem]">
+                  <bdi>{branchName(b, lng)}</bdi>
+                  <PlanMark plan={b} />
+                </span>
+                {sectionOf(b) && (
+                  <span className="block text-[0.8125rem] leading-snug text-muted-foreground">{sectionOf(b)}</span>
+                )}
+              </span>
+              <span className="contents sm:flex sm:items-center sm:gap-3">
+                <ProgressBar sun
+                  value={b.rate}
+                  label={t('branch.planRate')}
+                  className="max-sm:col-span-2 max-sm:row-start-2 sm:flex-1"
+                />
+                <span className="shrink-0 text-[0.8125rem] tabular-nums text-muted-foreground max-sm:self-start max-sm:pt-0.5">
+                  {t('branch.planProgress', { done: b.done_count, total: b.total })}
+                </span>
+              </span>
+              <span className="text-[0.8125rem] leading-snug text-muted-foreground max-sm:col-span-2 sm:text-end">
+                {b.validation ? (
+                  <MetaParts
+                    parts={[
+                      <>
+                        {t('branch.planRespect')}{' '}
+                        <span dir="ltr" className="font-semibold tabular-nums text-foreground">
+                          {b.summary.respect ?? 0}%
+                        </span>
+                      </>,
+                      ...planChanges(b.summary, t),
+                    ]}
+                  />
+                ) : (
+                  <span className="font-semibold text-warning">{t('branch.planDraftShort')}</span>
+                )}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {unwritten.length > 0 && (
+        <div className={cn('px-4 pt-4 pb-3 sm:px-5', written.length > 0 && 'mt-1.5 border-t border-border')}>
+          <p className="text-[0.8125rem] text-muted-foreground">{t('branch.planFree')}</p>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {unwritten.map((b) => (
+              <li key={b.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpenBranch(b.id)}
+                  className="focus-ring min-h-11 cursor-pointer rounded-lg bg-field px-3 text-sm font-medium transition-colors hover:bg-secondary sm:min-h-8.5"
+                >
+                  <bdi>{branchName(b, lng)}</bdi>
+                  {sectionOf(b) && <span className="font-normal text-muted-foreground"><Sep />{sectionOf(b)}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Card>
+  );
+  // Clipped only without a save bar: that one sticks to the screen, not to the card
+  const grid = data && (
+    <Card className={cn('@container', !canEdit && 'overflow-hidden pb-2')}>
+      {nextYear && (
+        <div className="px-4 pt-4 sm:px-5 sm:pt-5">
+          <NextYearBar next={nextYear} onOpen={() => goYear(nextYear.year)} />
+        </div>
+      )}
+      <div className="px-2.5 pt-4 sm:px-3.5">
+        <MonthStrip stats={stats} value={month} onChange={goMonth} />
+      </div>
+      <MonthHeading monthKey={key}>{open.planned > 0 && `${open.done}/${open.planned}`}</MonthHeading>
+
+      {dates.length === 0 || rows.length === 0 ? (
+        <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t('branch.planFree')}</p>
+      ) : wide ? (
+        // الجدول وحده يمرّ أفقيًا على شاشة ضيّقة، لا الصفحة؛ عمود الفرق يبقى ظاهرًا
+        <div className="mt-1 overflow-x-auto">
+          <table
+            className="w-full table-fixed border-collapse text-sm"
+            style={{ minWidth: `${8.5 + dates.length * 7.5}rem` }}
+          >
+            <thead className="border-y border-border bg-field text-muted-foreground">
+              <tr>
+                <th scope="col" className="sticky start-0 z-1 w-34 bg-field px-5 py-2 text-start text-[0.8125rem] font-medium lg:w-46">
+                  {t('branch.pageTitle')}
+                </th>
+                {dates.map((d) => (
+                  <th key={d} scope="col" className="px-1.5 py-2 text-start font-normal text-foreground last:pe-3.5">
+                    <DayMark iso={d} />
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {commonDays.length > 0 && (
+                <tr className="group align-top">
+                  <th scope="row" className={cn(ROW_LINE, 'sticky start-0 z-1 bg-card py-2 ps-5 pe-2 text-start font-normal')}>
+                    <span className="block pt-1.5 text-[0.9375rem] font-medium leading-snug">{t('branch.planEveryBranch')}</span>
+                    <span className="block text-[0.8125rem] leading-snug text-muted-foreground">{t('branch.planSameActivity')}</span>
+                  </th>
+                  {dates.map((d) => (
+                    <td key={d} className={cn(ROW_LINE, 'px-1.5 py-2 last:pe-3.5')}>
+                      {commonDays.includes(d) ? (
+                        commonField(d, '')
+                      ) : (
+                        <p className="px-3 py-2 text-[0.8125rem] text-muted-foreground">{t('branch.planEveryFilled')}</p>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              )}
+              {rows.map((b) => (
+                <tr key={b.id} className="group align-top">
+                  <th
+                    scope="row"
+                    className={cn(ROW_LINE, 'sticky start-0 z-1 bg-card ps-5 pe-2 text-start font-normal', canEdit ? 'py-2' : 'py-3')}
+                  >
+                    <span className={cn('block text-[0.9375rem] font-medium leading-snug', canEdit && 'pt-1.5')}>
+                      <bdi>{branchName(b, lng)}</bdi>
+                    </span>
+                    {sectionOf(b) && (
+                      <span className="block text-[0.8125rem] leading-snug text-muted-foreground">{sectionOf(b)}</span>
+                    )}
+                  </th>
+                  {dates.map((d) => {
+                    const c = cellOf(b, d);
+                    return (
+                      <td key={d} className={cn(ROW_LINE, 'px-1.5 last:pe-3.5', canEdit ? 'py-2' : 'py-3')}>
+                        {canEdit || c.planned || c.gone ? cell(b, d) : <span className="text-muted-foreground">—</span>}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        // Phones: day by day, a فرقة under the other. Side by side they ran off the screen
+        <ul>
+          {dates.map((d) => (
+            <li key={d} className={cn(ITEM_LINE, 'flex gap-3 px-4 py-3')}>
+              {/* A day holds a dozen فرق: it stays in sight while they go by */}
+              <DayMark iso={d} className="sticky top-3 self-start pt-1" />
+              <ul className={cn('min-w-0 flex-1', canEdit ? 'space-y-2' : 'space-y-2.5')}>
+                {commonDays.includes(d) && (
+                  <li>
+                    <p className="mb-1 text-[0.8125rem] font-medium leading-snug">{t('branch.planEveryBranch')}</p>
+                    {commonField(d, t('branch.planSameActivity'))}
+                  </li>
+                )}
+                {rows.map((b) => {
+                  const c = cellOf(b, d);
+                  return (
+                    (canEdit || c.planned || c.gone) && (
+                      <li key={b.id}>
+                        <p className={cn('text-[0.8125rem] leading-snug text-muted-foreground', canEdit && 'mb-1')}>
+                          <bdi>{branchName(b, lng)}</bdi>
+                          {sectionOf(b) && <><Sep />{sectionOf(b)}</>}
+                        </p>
+                        {cell(b, d)}
+                      </li>
+                    )
+                  );
+                })}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {canEdit && (
+        <PlanSaveBar dirty={dirty} saving={saving} onSave={save}>
+          {folded > 0 && (
+            <Button size="sm" variant="secondary" onClick={() => setUnfolded(true)}>
+              <IconPlus />
+              {t('branch.planMoreBranches', { count: folded })}
+            </Button>
+          )}
+        </PlanSaveBar>
+      )}
+    </Card>
+  );
 
   return (
     <>
@@ -1013,10 +1384,7 @@ function PlansOverview({ onOpenBranch }) {
           <Select
             className="w-auto border-transparent tabular-nums shadow-xs"
             value={data.year}
-            onChange={(e) => {
-              setYear(e.target.value);
-              setMonth(openingMonth(e.target.value));
-            }}
+            onChange={(e) => goYear(e.target.value)}
             aria-label={t('common.year')}
           >
             {data.years.map((y) => (
@@ -1035,152 +1403,15 @@ function PlansOverview({ onOpenBranch }) {
         {res.loading && <Skeleton className="h-64 rounded-2xl" />}
         {res.error && <ErrorState message={t('error.loadFailed')} onRetry={res.reload} retryLabel={t('error.retry')} />}
 
-        {data && (
+        {data && !res.loading && (
           <>
-            <Card className="overflow-hidden pb-1.5">
-              <ul className="[--line-start:1rem] sm:[--line-start:1.25rem]">
-                {written.map((b) => (
-                  <li key={b.id} className={ITEM_LINE}>
-                    <button
-                      type="button"
-                      onClick={() => onOpenBranch(b.id)}
-                      className="focus-ring grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1.5 px-4 py-3 text-start transition-colors hover:bg-accent/40 sm:min-h-15 sm:grid-cols-[minmax(9rem,1fr)_minmax(12rem,1.4fr)_minmax(0,1.8fr)] sm:px-5 sm:py-2"
-                    >
-                      <span className="min-w-0">
-                        <span className="flex items-center gap-1.5 text-[1.0625rem] font-medium leading-snug sm:text-[0.9375rem]">
-                          <bdi>{branchName(b, lng)}</bdi>
-                          <PlanMark plan={b} />
-                        </span>
-                        {sectionOf(b) && (
-                          <span className="block text-[0.8125rem] leading-snug text-muted-foreground">{sectionOf(b)}</span>
-                        )}
-                      </span>
-                      <span className="contents sm:flex sm:items-center sm:gap-3">
-                        <ProgressBar sun
-                          value={b.rate}
-                          label={t('branch.planRate')}
-                          className="max-sm:col-span-2 max-sm:row-start-2 sm:flex-1"
-                        />
-                        <span className="shrink-0 text-[0.8125rem] tabular-nums text-muted-foreground max-sm:self-start max-sm:pt-0.5">
-                          {t('branch.planProgress', { done: b.done_count, total: b.total })}
-                        </span>
-                      </span>
-                      <span className="text-[0.8125rem] leading-snug text-muted-foreground max-sm:col-span-2 sm:text-end">
-                        {b.validation ? (
-                          <MetaParts
-                            parts={[
-                              <>
-                                {t('branch.planRespect')}{' '}
-                                <span dir="ltr" className="font-semibold tabular-nums text-foreground">
-                                  {b.summary.respect ?? 0}%
-                                </span>
-                              </>,
-                              ...planChanges(b.summary, t),
-                            ]}
-                          />
-                        ) : (
-                          <span className="font-semibold text-warning">{t('branch.planDraftShort')}</span>
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {unwritten.length > 0 && (
-                <div className={cn('px-4 pt-4 pb-3 sm:px-5', written.length > 0 && 'mt-1.5 border-t border-border')}>
-                  <p className="text-[0.8125rem] text-muted-foreground">{t('branch.planFree')}</p>
-                  <ul className="mt-2 flex flex-wrap gap-2">
-                    {unwritten.map((b) => (
-                      <li key={b.id}>
-                        <button
-                          type="button"
-                          onClick={() => onOpenBranch(b.id)}
-                          className="focus-ring min-h-11 cursor-pointer rounded-lg bg-field px-3 text-sm font-medium transition-colors hover:bg-secondary sm:min-h-8.5"
-                        >
-                          <bdi>{branchName(b, lng)}</bdi>
-                          {sectionOf(b) && <span className="font-normal text-muted-foreground"><Sep />{sectionOf(b)}</span>}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </Card>
-
-            <Card className="@container overflow-hidden pb-2">
-              <div className="px-2.5 pt-4 sm:px-3.5">
-                <MonthStrip stats={stats} value={month} onChange={setMonth} />
-              </div>
-              <MonthHeading monthKey={key}>{open.planned > 0 && `${open.done}/${open.planned}`}</MonthHeading>
-
-              {dates.length === 0 ? (
-                <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t('branch.planFree')}</p>
-              ) : (
-                <>
-                  {/* Phones: day by day, a فرقة under the other. Side by side they ran off the screen */}
-                  <ul className="sm:hidden">
-                    {dates.map((d) => (
-                      <li key={d} className={cn(ITEM_LINE, 'flex gap-3 px-4 py-3')}>
-                        <DayMark iso={d} className="pt-1" />
-                        <ul className="min-w-0 flex-1 space-y-2.5">
-                          {written.map((b) => {
-                            const item = b.items.find((i) => i.date === d);
-                            const gone = b.removed.find((r) => r.date === d);
-                            return (
-                              (item || gone) && (
-                                <li key={b.id}>
-                                  <p className="text-[0.8125rem] leading-snug text-muted-foreground">{branchName(b, lng)}</p>
-                                  <PlanCell validated={!!b.validation} item={item} gone={gone} />
-                                </li>
-                              )
-                            );
-                          })}
-                        </ul>
-                      </li>
-                    ))}
-                  </ul>
-                  {/* الجدول وحده يمرّ أفقيًا متى كثرت الفرق، لا الصفحة؛ عمود التاريخ يبقى ظاهرًا */}
-                  <div className="mt-1 hidden overflow-x-auto sm:block">
-                    <table className="w-full border-collapse text-sm">
-                      <thead className="border-y border-border bg-field text-[0.8125rem] text-muted-foreground">
-                        <tr>
-                          <th scope="col" className="sticky start-0 bg-field px-5 py-2.5 text-start font-medium">
-                            {t('common.date')}
-                          </th>
-                          {written.map((b) => (
-                            <th key={b.id} scope="col" className="min-w-32 px-3 py-2.5 text-start font-medium">
-                              {branchName(b, lng)}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {dates.map((d) => (
-                          <tr key={d} className="group align-top">
-                            <th scope="row" className={cn(ROW_LINE, 'sticky start-0 bg-card px-5 py-3 font-normal')}>
-                              <DayMark iso={d} />
-                            </th>
-                            {written.map((b) => {
-                              const item = b.items.find((i) => i.date === d);
-                              const gone = b.removed.find((r) => r.date === d);
-                              return (
-                                <td key={b.id} className={cn(ROW_LINE, 'px-3 py-3')}>
-                                  {item || gone ? (
-                                    <PlanCell validated={!!b.validation} item={item} gone={gone} />
-                                  ) : (
-                                    <span className="text-muted-foreground">—</span>
-                                  )}
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-            </Card>
+            {/* Whoever writes finds the grid first; under the summary, it would slide away as the plans fill */}
+            {!canEdit && summary}
+            {grid}
+            {canEdit && (
+              <p className="px-1 text-[0.8125rem] leading-relaxed text-muted-foreground max-sm:px-0">{t('branch.planAllHint')}</p>
+            )}
+            {canEdit && summary}
           </>
         )}
       </DetailSheet>
@@ -2792,7 +3023,7 @@ export default function Branches() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const [creating, setCreating] = useState(false);
-  // A month typed but not saved, in the open فرقة's plan: switching فرقة would lose it
+  // A month typed but not saved, in the plan on screen: switching فرقة would lose it
   const planDirty = useRef(false);
   // Stable: the plan reports through it from an effect
   const onPlanDirty = useCallback((v) => {
@@ -2928,6 +3159,9 @@ export default function Branches() {
 
       {showAll ? (
         <PlansOverview
+          usual={new Set(branches.filter((x) => x.members.active > 0 || planOf(x.id)?.total > 0).map((x) => x.id))}
+          onChange={() => plans.reload({ quiet: true })}
+          onDirtyChange={onPlanDirty}
           onOpenBranch={(id) => {
             setTab('plan');
             select(id);

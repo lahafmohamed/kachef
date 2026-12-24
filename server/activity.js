@@ -160,6 +160,7 @@ const RULES = [
   ['*', '/api/branches/:id/plan/month', 'branches.plan'],
   ['*', '/api/branches/:id/plan/restore', 'branches.plan'],
   ['*', '/api/branches/:id/plan/validate', 'branches.plan'],
+  ['*', '/api/plans/cells', 'branches.plan'],
   ['GET', '/api/branches/:id/groups', 'branches.groups_read'],
   ['*', '/api/branches/:id/groups', 'branches.groups'],
   ['*', '/api/branches/:id/groups/:gid', 'branches.groups'],
