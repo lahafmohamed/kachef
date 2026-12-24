@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
-import { useAuth } from '../auth';
+import { useAuth, usePerms } from '../auth';
 import { useFetch, useUrlFilters } from '../hooks';
 import { displayError } from '../lib/errors';
 import { monthEnd, monthStart, toDate, toISO } from '../lib/date';
 import { fmtLongDate } from '../lib/meetings';
-import { todayISO } from '../utils';
+import { useSection } from '../section';
+import { branchName, fmtTime, todayISO } from '../utils';
 import {
   Badge,
   Button,
@@ -27,6 +29,9 @@ import {
  * التقويم: a Gregorian month with, on each day, its hijri date, the religious events and
  * Côte d'Ivoire's public holidays. The server does all the reckoning (server/calendar.js):
  * phones disagree on the hijri date, and the admin's own month starts live there.
+ *
+ * The أنشطة come from their own list, not from /calendar: that one is open to every account,
+ * while a نشاط is seen only by whoever has the right to it, in his قسم and his فرق.
  */
 
 const locale = (lng) => (lng === 'ar' ? 'ar-LB-u-nu-latn' : 'fr-FR');
@@ -220,10 +225,29 @@ function MonthStart({ month, isAdmin, onChange }) {
   );
 }
 
-const DOTS = { holiday: 'bg-warning', main: 'bg-primary', other: 'bg-muted-foreground/50' };
+const SESSION_KIND = {
+  visit: { key: 'session.kindVisit', variant: 'warning' },
+  leaders: { key: 'session.kindLeaders', variant: 'info' },
+  group: { key: 'session.kindGroup', variant: 'info' },
+};
+
+/** Whose نشاط it is: its فرقة (and how many more share it), or its قسم when it has none. */
+function useSessionScope() {
+  const { t, lng } = useCalendarLabels();
+  const { section } = useSection();
+  return (s) => {
+    if (!s.branch_id) return section ? '' : t(`section.name${s.section}`);
+    const more = (s.branch_ids?.length || 1) - 1;
+    // Isolated: beside an Arabic name the sign would slip to the other side of the number
+    return branchName(s, lng) + (more > 0 ? ` \u2066+${more}\u2069` : '');
+  };
+}
+
+// A نشاط is a dash among the round dots: on a phone colour alone would have to tell them apart
+const DOTS = { holiday: 'bg-warning', session: 'w-3 bg-info', main: 'bg-primary', other: 'bg-muted-foreground/50' };
 const Dot = ({ kind }) => <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', DOTS[kind])} />;
 
-function DayCell({ iso, hijri, holidays, events, selected, isToday, onSelect }) {
+function DayCell({ iso, hijri, holidays, sessions, events, selected, isToday, onSelect }) {
   const { t, lng, monthName, hijri: hijriLabel, holiday, event } = useCalendarLabels();
   const main = events.filter((e) => e.main);
   // What the cell has room to name, from sm up: a holiday first
@@ -231,12 +255,15 @@ function DayCell({ iso, hijri, holidays, events, selected, isToday, onSelect }) 
     ...holidays.map((h) => ({ key: `h${h.key}${h.after ? 1 : 0}`, kind: 'holiday', label: holiday(h) })),
     ...main.map((e) => ({ key: e.id, kind: 'main', label: event(e) })),
   ];
-  const shown = named.slice(0, 2);
+  // The أنشطة have a line of their own: the title of the only one, or how many there are
+  const shown = named.slice(0, sessions.length ? 1 : 2);
+  const sessionCount = t('calendar.sessions', { count: sessions.length });
   const rest = holidays.length + events.length - shown.length;
   const label = [
     fmtLongDate(iso, lng),
     hijri && hijriLabel(hijri),
     ...holidays.map((h) => `${t('calendar.publicHoliday')} : ${holiday(h)}`),
+    sessions.length > 0 && sessionCount,
     events.length > 0 && t('calendar.events', { count: events.length }),
   ].filter(Boolean);
   return (
@@ -277,11 +304,17 @@ function DayCell({ iso, hijri, holidays, events, selected, isToday, onSelect }) 
       </span>
       <span className="flex gap-0.5 sm:hidden">
         {holidays.length > 0 && <Dot kind="holiday" />}
+        {sessions.length > 0 && <Dot kind="session" />}
         {main.length > 0 && <Dot kind="main" />}
         {events.length > main.length && <Dot kind="other" />}
       </span>
       <span className="hidden min-w-0 flex-col gap-0.5 sm:flex">
         {hijri?.day === 1 && <span className="text-xs font-semibold text-primary">{monthName(hijri.month)}</span>}
+        {sessions.length > 0 && (
+          <bdi className="line-clamp-2 rounded-xs bg-info-soft px-1 py-0.5 text-xs font-medium leading-snug text-info">
+            {sessions.length === 1 ? sessions[0].title : sessionCount}
+          </bdi>
+        )}
         {shown.map((n) => (
           <bdi
             key={n.key}
@@ -300,8 +333,43 @@ function DayCell({ iso, hijri, holidays, events, selected, isToday, onSelect }) 
   );
 }
 
+/** One نشاط of the chosen day, opening its page. */
+function SessionLine({ s }) {
+  const { t } = useCalendarLabels();
+  const scopeOf = useSessionScope();
+  const tag = SESSION_KIND[s.kind];
+  const facts = [fmtTime(s.start_time), scopeOf(s), s.place?.trim(), s.leader].filter(Boolean);
+  return (
+    <Link
+      to={`/sessions/${s.id}`}
+      className="focus-ring group flex gap-2.5 px-4 py-3 transition-colors hover:bg-accent/40 sm:px-5"
+    >
+      <span className="flex h-5 items-center">
+        <Dot kind="session" />
+      </span>
+      <span className="min-w-0 flex-1 space-y-1">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <bdi className="text-sm font-medium [overflow-wrap:anywhere] group-hover:text-primary">{s.title}</bdi>
+          {tag && <Badge variant={tag.variant}>{t(tag.key)}</Badge>}
+        </span>
+        {/* Each fact keeps its own direction, and the dot stays with the one before it */}
+        {facts.length > 0 && (
+          <span className="block text-sm text-muted-foreground">
+            {facts.map((f, i) => (
+              <Fragment key={i}>
+                {i > 0 && '\u00a0· '}
+                <bdi>{f}</bdi>
+              </Fragment>
+            ))}
+          </span>
+        )}
+      </span>
+    </Link>
+  );
+}
+
 /** Everything of the chosen day, with the source's own text under each event. */
-function DayPanel({ iso, hijri, holidays, events, isAdmin, onChangeHoliday, headRef }) {
+function DayPanel({ iso, hijri, holidays, sessions, events, isAdmin, onChangeHoliday, headRef }) {
   const { t, lng, hijri: hijriLabel, holiday, event } = useCalendarLabels();
   return (
     // Beside the grid it stays on screen, and a long day scrolls inside its card
@@ -311,7 +379,7 @@ function DayPanel({ iso, hijri, holidays, events, isAdmin, onChangeHoliday, head
         <CardTitle className="first-letter:uppercase">{fmtLongDate(iso, lng)}</CardTitle>
         {hijri && <p className="text-sm text-muted-foreground">{hijriLabel(hijri)}</p>}
       </CardHeader>
-      {holidays.length + events.length === 0 ? (
+      {holidays.length + sessions.length + events.length === 0 ? (
         <p className="px-4 pb-5 text-sm text-muted-foreground sm:px-5">{t('calendar.nothing')}</p>
       ) : (
         <ul className="divide-y divide-border border-t border-border">
@@ -329,6 +397,11 @@ function DayPanel({ iso, hijri, holidays, events, isAdmin, onChangeHoliday, head
                   {t('calendar.changeDate')}
                 </Button>
               )}
+            </li>
+          ))}
+          {sessions.map((s) => (
+            <li key={`s${s.id}`}>
+              <SessionLine s={s} />
             </li>
           ))}
           {events.map((e) => (
@@ -354,9 +427,10 @@ function DayPanel({ iso, hijri, holidays, events, isAdmin, onChangeHoliday, head
   );
 }
 
-/** The month's holidays and main events, day after day. */
+/** The month's holidays, أنشطة and main events, day after day. */
 function Agenda({ days, months, onSelect }) {
   const { t, lng, monthName, holiday, event } = useCalendarLabels();
+  const scopeOf = useSessionScope();
   return (
     <section aria-labelledby="calendar-agenda" className="space-y-2">
       <h2 id="calendar-agenda" className="px-1 text-base font-semibold">
@@ -367,7 +441,7 @@ function Agenda({ days, months, onSelect }) {
           <p className="px-4 py-5 text-sm text-muted-foreground sm:px-5">{t('calendar.agendaEmpty')}</p>
         ) : (
           <ul className="divide-y divide-border">
-            {days.map(({ iso, holidays, main }) => {
+            {days.map(({ iso, holidays, sessions, main }) => {
               const h = hijriOf(months, iso);
               return (
                 <li key={iso}>
@@ -394,6 +468,22 @@ function Agenda({ days, months, onSelect }) {
                           {x.estimated && <Badge variant="outline">{t('calendar.estimated')}</Badge>}
                         </span>
                       ))}
+                      {sessions.map((s) => (
+                        <span key={`s${s.id}`} className="flex gap-2">
+                          <span className="flex h-5 items-center">
+                            <Dot kind="session" />
+                          </span>
+                          <span className="min-w-0 [overflow-wrap:anywhere]">
+                            <bdi className="font-medium">{s.title}</bdi>
+                            {[fmtTime(s.start_time), scopeOf(s)].filter(Boolean).map((f) => (
+                              <span key={f} className="text-muted-foreground">
+                                {'\u00a0· '}
+                                <bdi>{f}</bdi>
+                              </span>
+                            ))}
+                          </span>
+                        </span>
+                      ))}
                       {main.map((e) => (
                         <span key={e.id} className="block">
                           {event(e)}
@@ -415,6 +505,8 @@ export default function Calendar() {
   const { t, lng, hijri: hijriLabel } = useCalendarLabels();
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
+  const { has } = usePerms();
+  const seesSessions = has('sessions.read');
   const [sp, patch] = useUrlFilters();
   const [choice, setChoice] = useState(null); // { kind: 'month' | 'holiday', item }
   const gridRef = useRef(null);
@@ -433,6 +525,11 @@ export default function Calendar() {
   const selected = [picked, sp.get('d'), today, from].find((iso) => isos.includes(iso));
 
   const { data, error, loading, reload } = useFetch(`/calendar?from=${from}&to=${to}`);
+  // Apart from the calendar itself: if this one fails, the hijri month still shows
+  const sessionList = useFetch(`/sessions?from=${from}&to=${to}&sort=date_asc`, { skip: !seesSessions });
+  const sessions = groupByDate(
+    [...(sessionList.data || [])].sort((a, b) => fmtTime(a.start_time).localeCompare(fmtTime(b.start_time)))
+  );
   const holidays = groupByDate(data?.holidays);
   const events = groupByDate(data?.events);
   const months = data?.months;
@@ -480,8 +577,13 @@ export default function Calendar() {
   }
 
   const agenda = isos
-    .map((iso) => ({ iso, holidays: holidays.get(iso) || [], main: (events.get(iso) || []).filter((e) => e.main) }))
-    .filter((d) => d.holidays.length || d.main.length);
+    .map((iso) => ({
+      iso,
+      holidays: holidays.get(iso) || [],
+      sessions: sessions.get(iso) || [],
+      main: (events.get(iso) || []).filter((e) => e.main),
+    }))
+    .filter((d) => d.holidays.length || d.sessions.length || d.main.length);
 
   return (
     <div className="space-y-4">
@@ -533,6 +635,15 @@ export default function Calendar() {
               )}
             </div>
 
+            {sessionList.error && (
+              <div role="alert" className="flex flex-wrap items-center gap-2 px-1 pb-3 text-sm text-warning">
+                {t('calendar.sessionsFailed')}
+                <Button variant="outline" size="sm" onClick={() => sessionList.reload()}>
+                  {t('error.retry')}
+                </Button>
+              </div>
+            )}
+
             <div aria-hidden="true" className="grid grid-cols-7 gap-1 pb-1 text-center text-xs text-muted-foreground">
               {weekdays.map((d) => (
                 <span key={d} className="truncate">
@@ -553,6 +664,7 @@ export default function Calendar() {
                     iso={iso}
                     hijri={hijriOf(months, iso)}
                     holidays={holidays.get(iso) || []}
+                    sessions={sessions.get(iso) || []}
                     events={events.get(iso) || []}
                     selected={iso === selected}
                     isToday={iso === today}
@@ -565,6 +677,7 @@ export default function Calendar() {
             <ul className="flex flex-wrap gap-x-4 gap-y-1 px-1 pt-3 text-xs text-muted-foreground">
               {[
                 ['holiday', 'calendar.publicHolidayLong'],
+                ...(seesSessions ? [['session', 'calendar.session']] : []),
                 ['main', 'calendar.mainEvent'],
                 ['other', 'calendar.otherEvent'],
               ].map(([kind, key]) => (
@@ -589,6 +702,7 @@ export default function Calendar() {
             iso={selected}
             hijri={hijriOf(months, selected)}
             holidays={holidays.get(selected) || []}
+            sessions={sessions.get(selected) || []}
             events={events.get(selected) || []}
             isAdmin={isAdmin}
             onChangeHoliday={(item) => setChoice({ kind: 'holiday', item })}
