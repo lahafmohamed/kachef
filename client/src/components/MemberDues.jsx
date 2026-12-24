@@ -18,6 +18,7 @@ import {
   Field,
   Input,
   SegmentedControl,
+  Sep,
   Skeleton,
   useToast,
   IconCalendar,
@@ -78,13 +79,8 @@ function DuesMonth({ data, month, session, busy, onCollect, onUndo }) {
   return (
     <div className="max-w-xl space-y-3">
       {info && (
-        <div
-          className={cn(
-            'space-y-2 rounded-xl border p-3',
-            info.full ? 'border-success-line bg-success-soft' : 'border-warning-line bg-warning-soft'
-          )}
-        >
-          <p className={cn('flex items-center gap-2 font-medium', info.full ? 'text-success' : 'text-warning')}>
+        <div className="space-y-1.5 rounded-xl bg-field px-4 py-3">
+          <p className={cn('flex items-start gap-2 text-[0.9375rem] font-semibold', info.full ? 'text-success' : 'text-warning')}>
             {info.full ? (
               <IconCalendarCheck className="h-5 w-5 shrink-0" />
             ) : (
@@ -96,16 +92,16 @@ function DuesMonth({ data, month, session, busy, onCollect, onUndo }) {
                 : t('session.duesMonthPart', { month: name, amount: fmtAmount(info.amount), left: fmtAmount(left) })}
             </span>
           </p>
-          <ul className="divide-y divide-border/60">
+          <ul className="divide-y divide-border">
             {info.payments.map((p) => (
-              <li key={p.id} className="flex min-h-11 items-center gap-3 py-1 sm:min-h-9">
-                <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+              <li key={p.id} className="flex min-h-11 items-center gap-3 py-1 sm:min-h-10">
+                <p className="min-w-0 flex-1 text-[0.8125rem] text-muted-foreground">
                   <span className="font-semibold tabular-nums text-foreground">{fmtAmount(p.amount)}</span>
-                  {' · '}
+                  <Sep />
                   {where(p)}
                 </p>
                 {canEdit && (
-                  <Button variant="destructive-ghost" size="sm" disabled={busy} onClick={() => onUndo(p)}>
+                  <Button variant="destructive-ghost" size="sm" className="-me-2" disabled={busy} onClick={() => onUndo(p)}>
                     {t('session.duesUndo')}
                   </Button>
                 )}
@@ -115,10 +111,10 @@ function DuesMonth({ data, month, session, busy, onCollect, onUndo }) {
         </div>
       )}
       {canEdit && left > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-3">
           {left > STEP && (
             <div className="space-y-1.5">
-              <p className="text-xs font-medium text-muted-foreground">{t('session.duesAmount')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('session.duesAmount')}</p>
               <SegmentedControl
                 label={t('session.duesAmount')}
                 value={amount}
@@ -132,7 +128,7 @@ function DuesMonth({ data, month, session, busy, onCollect, onUndo }) {
             <IconCalendarCheck />
             {t('session.duesCollect', { month: monthName(month, lng), amount: fmtAmount(amount) })}
           </Button>
-          {!owed && !info && <p className="text-xs text-muted-foreground">{t('session.duesNotOwed')}</p>}
+          {!owed && !info && <p className="text-[0.8125rem] text-muted-foreground">{t('session.duesNotOwed')}</p>}
         </div>
       )}
       {!info && rate === 0 && <p className="text-sm text-muted-foreground">{t('arrears.exemptMonth', { month: name })}</p>}
@@ -157,14 +153,14 @@ function splitOwed(summary, amount) {
 // «oct. 2026 · 2 000 F» — a line of the split, the month left in part saying so
 function SplitList({ split, lng, t }) {
   return (
-    <ul className="divide-y divide-border/60 text-sm">
+    <ul className="divide-y divide-border text-sm">
       {split.map((s) => (
         <li key={s.month} className="flex min-h-9 items-center justify-between gap-3 py-1">
           <span>{arrearsMonths([s.month], lng)}</span>
           <span className="text-end tabular-nums">
             <span className="font-semibold">{fmtAmount(s.amount)}</span>
             {s.left > 0 && (
-              <span className="block text-xs text-warning">{t('dues.settleLeft', { amount: fmtAmount(s.left) })}</span>
+              <span className="block text-[0.8125rem] text-warning">{t('dues.settleLeft', { amount: fmtAmount(s.left) })}</span>
             )}
           </span>
         </li>
@@ -174,11 +170,12 @@ function SplitList({ split, lng, t }) {
 }
 
 /**
- * Régler plusieurs mois: one sum given, spread over the months owed, oldest first —
- * the split read before it is taken. Once taken, the receipt is a tap away on WhatsApp
- * when the family's number is known (`phone`).
+ * What he owes and what can be done about it, in one place: remind the family
+ * (`reminder`, on the profile) and Régler plusieurs mois — one sum given, spread over the
+ * months owed, oldest first, the split read before it is taken. Once taken, the receipt is
+ * a tap away on WhatsApp when the family's number is known (`phone`).
  */
-function SettleMonths({ data, memberId, session, phone, firstName, onDone }) {
+function SettleMonths({ data, memberId, session, phone, firstName, reminder, onDone }) {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
   const toast = useToast();
@@ -227,88 +224,114 @@ function SettleMonths({ data, memberId, session, phone, firstName, onDone }) {
     return `${waHref(phone)}?text=${encodeURIComponent(text)}`;
   };
 
+  // «Plusieurs»: one month owed is taken from its own card
+  const many = data.can_edit && summary.unpaid_months.length > 1;
+  const start = many && !open && !done && (
+    <Button
+      variant="outline"
+      size={reminder ? 'sm' : undefined}
+      // On a phone it takes the line under the sum, whole
+      className={reminder ? 'max-sm:order-last max-sm:me-2 max-sm:mb-1.5 max-sm:basis-full' : 'w-full max-w-xl sm:w-auto'}
+      onClick={() => setOpen(true)}
+    >
+      <IconCalendarCheck className="size-4" />
+      {t('dues.settleMany')}
+    </Button>
+  );
+  const owing = reminder ? (
+    <div className="flex max-w-xl flex-wrap items-center gap-x-1 gap-y-1 rounded-xl bg-field py-2 ps-4 pe-2">
+      <p className="min-w-0 flex-1 basis-36 text-[0.9375rem] font-semibold text-warning">
+        {t('dues.owedLine', { count: summary.unpaid_months.length, amount: fmtAmount(owed) })}
+      </p>
+      {start}
+      {reminder}
+    </div>
+  ) : (
+    start
+  );
+
   if (done)
     return (
-      <div className="max-w-xl space-y-2 rounded-xl border border-success-line bg-success-soft p-3">
-        <p className="flex items-center gap-2 font-medium text-success">
-          <IconCalendarCheck className="h-5 w-5 shrink-0" />
-          {t('dues.settled', { amount: fmtAmount(done.amount), count: done.months.length })}
-        </p>
-        <SplitList split={done.months} lng={lng} t={t} />
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={() => setDone(null)}>
-            {t('common.close')}
-          </Button>
-          {phone && (
-            <a
-              href={receiptHref(done)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="focus-ring inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs font-medium shadow-xs transition-colors hover:border-whatsapp/40 hover:bg-whatsapp/10 sm:h-8"
-            >
-              <IconWhatsApp className="h-4 w-4 text-whatsapp" />
-              {t('dues.sendReceipt')}
-            </a>
-          )}
+      <>
+        {owing}
+        <div className="max-w-xl space-y-2 rounded-xl bg-field px-4 py-3">
+          <p className="flex items-start gap-2 text-[0.9375rem] font-semibold text-success">
+            <IconCalendarCheck className="h-5 w-5 shrink-0" />
+            {t('dues.settled', { amount: fmtAmount(done.amount), count: done.months.length })}
+          </p>
+          <SplitList split={done.months} lng={lng} t={t} />
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setDone(null)}>
+              {t('common.close')}
+            </Button>
+            {phone && (
+              <a
+                href={receiptHref(done)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="focus-ring inline-flex h-11 items-center gap-2 rounded-lg bg-card px-3 text-[0.8125rem] font-semibold shadow-xs transition-colors hover:bg-whatsapp/10 sm:h-8.5"
+              >
+                <IconWhatsApp className="h-4 w-4 text-whatsapp" />
+                {t('dues.sendReceipt')}
+              </a>
+            )}
+          </div>
         </div>
-      </div>
+      </>
     );
 
-  // «Plusieurs»: one month owed is taken from its own card above
-  if (summary.unpaid_months.length < 2) return null;
-  if (!open)
-    return (
-      <Button variant="outline" className="w-full max-w-xl sm:w-auto" onClick={() => setOpen(true)}>
-        <IconCalendarCheck />
-        {t('dues.settleMany')}
-      </Button>
-    );
+  if (!open || !many) return owing || null;
 
   return (
-    <form onSubmit={settle} className="max-w-xl space-y-3 rounded-xl border border-border p-3">
-      <p className="text-sm font-medium">{t('dues.settleMany')}</p>
-      <p className="text-xs text-muted-foreground">
-        {t('dues.settleOwed', { count: summary.unpaid_months.length, amount: fmtAmount(owed) })}
-      </p>
-      <div className="flex items-end gap-2">
-        <Field label={t('dues.settleAmount')} className="min-w-0 flex-1">
-          {(a) => (
-            <Input
-              {...a}
-              aria-invalid={!!error}
-              type="number"
-              inputMode="numeric"
-              min={STEP}
-              max={owed}
-              step={STEP}
-              required
-              autoFocus
-              className="tabular-nums"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-            />
-          )}
-        </Field>
-        <Button variant="secondary" onClick={() => setValue(String(owed))}>
-          {t('dues.settleAll')}
-        </Button>
-      </div>
-      {error && <p className="text-xs font-medium text-destructive">{error}</p>}
-      {split.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-xs font-medium text-muted-foreground">{t('dues.settlePreview')}</p>
-          <SplitList split={split} lng={lng} t={t} />
+    <>
+      {owing}
+      <form onSubmit={settle} className="max-w-xl space-y-3 rounded-xl bg-field px-4 py-3.5">
+        <div>
+          <p className="text-[0.9375rem] font-semibold">{t('dues.settleMany')}</p>
+          <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">
+            {t('dues.settleOwed', { count: summary.unpaid_months.length, amount: fmtAmount(owed) })}
+          </p>
         </div>
-      )}
-      <div className="flex justify-end gap-2">
-        <Button variant="outline" onClick={() => setOpen(false)}>
-          {t('common.cancel')}
-        </Button>
-        <Button type="submit" variant="brand" loading={busy} disabled={!split.length}>
-          {t('dues.settleConfirm', { amount: fmtAmount(amount) })}
-        </Button>
-      </div>
-    </form>
+        <div className="flex items-end gap-2">
+          <Field label={t('dues.settleAmount')} className="min-w-0 flex-1">
+            {(a) => (
+              <Input
+                {...a}
+                aria-invalid={!!error}
+                type="number"
+                inputMode="numeric"
+                min={STEP}
+                max={owed}
+                step={STEP}
+                required
+                autoFocus
+                className="tabular-nums"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            )}
+          </Field>
+          <Button variant="outline" onClick={() => setValue(String(owed))}>
+            {t('dues.settleAll')}
+          </Button>
+        </div>
+        {error && <p className="text-[0.8125rem] font-medium text-destructive">{error}</p>}
+        {split.length > 0 && (
+          <div className="space-y-1">
+            <p className="text-[0.8125rem] text-muted-foreground">{t('dues.settlePreview')}</p>
+            <SplitList split={split} lng={lng} t={t} />
+          </div>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" variant="brand" loading={busy} disabled={!split.length}>
+            {t('dues.settleConfirm', { amount: fmtAmount(amount) })}
+          </Button>
+        </div>
+      </form>
+    </>
   );
 }
 
@@ -396,30 +419,23 @@ export function MemberDuesPanel({
   };
   const owing = data.summary.unpaid_months;
   // The reminder of what is owed, on the profile: a نشاط is where it is paid, not asked
-  const remind = !session && phone && owing.length > 0 && (
-    <div className="flex max-w-xl items-center gap-2 rounded-xl border border-destructive-line bg-destructive/5 ps-3">
-      <p className="min-w-0 flex-1 py-2 text-sm text-destructive">
-        {t('dues.owedLine', { count: owing.length, amount: fmtAmount(data.summary.owed_total) })}
-      </p>
-      <WhatsAppSquare
-        href={duesReminderHref(t, lng, phone, { first_name: firstName, months: owing, owed: data.summary.owed_total })}
-        label={t('arrears.remindParent', { name, number: fmtPhone(phone) })}
-      />
-    </div>
+  const reminder = !session && phone && owing.length > 0 && (
+    <WhatsAppSquare
+      href={duesReminderHref(t, lng, phone, { first_name: firstName, months: owing, owed: data.summary.owed_total })}
+      label={t('arrears.remindParent', { name, number: fmtPhone(phone) })}
+    />
   );
   const panel = (
     <>
-      {remind}
-      {data.can_edit && (
-        <SettleMonths
-          data={data}
-          memberId={memberId}
-          session={session}
-          phone={phone}
-          firstName={firstName || name}
-          onDone={settled}
-        />
-      )}
+      <SettleMonths
+        data={data}
+        memberId={memberId}
+        session={session}
+        phone={phone}
+        firstName={firstName || name}
+        reminder={reminder}
+        onDone={settled}
+      />
       <DuesMonth data={data} month={picked} session={session} busy={busy} onCollect={collect} onUndo={undo} />
     </>
   );
@@ -428,7 +444,7 @@ export function MemberDuesPanel({
     <PersonalRate data={data} memberId={memberId} onSaved={() => res.reload({ quiet: true })} />
   );
   const hint = (
-    <p className="text-xs text-muted-foreground">
+    <p className="text-[0.8125rem] text-muted-foreground">
       {data.can_edit ? t(session ? 'session.duesHint' : 'dues.memberHint') : t('dues.memberLegend')}
     </p>
   );
@@ -512,13 +528,13 @@ function PersonalRate({ data, memberId, onSaved }) {
       : t('arrears.ratePersonal', { amount: fmtAmount(p.amount), month: monthLabel(p.from || data.start_month) });
 
   return (
-    <div className="flex max-w-xl flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-border px-3 py-2">
-      <div className="min-w-0 flex-1 text-sm">
-        <p className={cn('font-medium', p && 'text-info')}>{label}</p>
-        {p?.note && <p className="text-xs text-muted-foreground">{t('arrears.reason', { note: p.note })}</p>}
+    <div className="flex max-w-xl items-center gap-x-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-[0.9375rem] font-medium">{label}</p>
+        {p?.note && <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{t('arrears.reason', { note: p.note })}</p>}
       </div>
       {data.can_exempt && (
-        <Button variant="ghost" size="sm" onClick={start}>
+        <Button variant="ghost" size="sm" className="-me-3 text-primary" onClick={start}>
           <IconPencil />
           {t('common.edit')}
         </Button>
@@ -608,9 +624,11 @@ export function MemberDuesCard({ member }) {
  * calendar while nothing is; a tap opens the dialog. The month's name shows from sm up;
  * on a phone the line already holds the name, the نشاط's coin and the présence control,
  * and the card above the roster names the month — a part paid still shows its amount.
- * An account that only reads sees a month paid or begun, nothing otherwise.
+ * An account that only reads sees a month paid or begun, and the months owed before it;
+ * nothing when there is neither.
  */
-export function DuesChip({ m, month, editable, onOpen }) {
+/** `late`: how many earlier months are owed — said on the chip itself, where they are paid. */
+export function DuesChip({ m, month, editable, onOpen, late = 0 }) {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
   const info = m.dues.month;
@@ -631,35 +649,44 @@ export function DuesChip({ m, month, editable, onOpen }) {
             : t('dues.notYet'),
   });
   const amount = part && <span className="tabular-nums">{fmtAmount(part, { unit: false })}</span>;
+  const owed = late > 0 ? t('session.duesLate', { count: late }) : null;
+  // The month and the ones before it: «déc. +2»
+  const plus = late > 0 && (
+    <span aria-hidden="true" dir="ltr" className="tabular-nums">
+      +{late}
+    </span>
+  );
   if (!editable)
-    return full || part ? (
-      <Badge variant={full ? 'success' : 'warning'} title={label}>
+    return full || part || owed ? (
+      <Badge variant={full ? 'success' : 'warning'} title={owed ? `${label} · ${owed}` : label}>
         {full ? <IconCalendarCheck className="h-3 w-3" /> : <IconCalendar className="h-3 w-3" />}
         {short}
-        {part && <> · {amount}</>}
+        {part && <><Sep />{amount}</>}
+        {plus}
+        {owed && <span className="sr-only">{owed}</span>}
       </Badge>
     ) : null;
   const Icon = full ? IconCalendarCheck : IconCalendar;
   return (
     <Button
-      variant={full || part ? 'secondary' : 'ghost'}
+      variant="secondary"
       size="sm"
       onClick={onOpen}
-      aria-label={label}
-      title={label}
+      aria-label={owed ? `${label} · ${owed}` : label}
+      title={owed ? `${label} · ${owed}` : label}
       className={cn(
-        'gap-1.5 sm:w-auto sm:px-3',
-        part ? 'px-2.5' : 'w-11 px-0',
-        full ? 'text-success' : part ? 'text-warning' : 'text-muted-foreground'
+        'relative h-8 gap-1.5 rounded-md px-2.5 before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[""] sm:h-8 sm:before:content-none',
+        full
+          ? 'bg-success-soft text-success hover:bg-success-soft'
+          : part || late > 0
+            ? 'bg-warning-soft text-warning hover:bg-warning-soft'
+            : 'text-muted-foreground'
       )}
     >
-      <Icon className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-      <span className="sr-only sm:not-sr-only">{short}</span>
-      {part && (
-        <span aria-hidden="true" className="sm:before:content-['·_']">
-          {amount}
-        </span>
-      )}
+      <Icon className="size-3.5" />
+      <span>{short}</span>
+      {part && <span aria-hidden="true">· {amount}</span>}
+      {plus}
     </Button>
   );
 }

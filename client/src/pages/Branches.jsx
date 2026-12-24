@@ -1,6 +1,6 @@
 import { displayError } from '../lib/errors';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import { useAuth, usePerms } from '../auth';
@@ -19,17 +19,25 @@ import TreasuryEntryDialog from '../components/TreasuryEntryDialog';
 import { RateValue, UnderlineTabs } from '../components/MemberParts';
 import {
   Avatar,
-  Badge,
   Button,
   Card,
+  DayMark,
+  DetailSheet,
   Dialog,
   EmptyState,
   ErrorState,
+  Figure,
+  Figures,
+  HeaderAction,
+  ITEM_LINE,
   Input,
   Label,
+  MetaParts,
   PageHeader,
   ProgressBar,
+  ROW_LINE,
   Select,
+  Sep,
   Skeleton,
   cn,
   useConfirm,
@@ -47,11 +55,11 @@ import {
   IconPlus,
   IconReceipt,
   IconRefresh,
-  IconSparkles,
   IconTrash,
   IconUnlink,
   IconUserCheck,
   IconUsers,
+  IconX,
 } from '../components/ui';
 import { BranchRequirementGrid } from '../components/MatalibCatalog';
 import { BranchFollowup } from '../components/Followup';
@@ -123,11 +131,10 @@ function monthStats(items, year) {
   return PLAN_MONTHS.map((m) => {
     const key = monthKey(year, m);
     const planned = items.filter((i) => i.date.startsWith(key) && String(i.title || '').trim());
-    return { month: m, key, planned: planned.length, done: planned.filter(isDone).length };
+    const marks = planned.map(isDone);
+    return { month: m, key, planned: marks.length, done: marks.filter(Boolean).length, marks };
   });
 }
-
-const intlLocale = (lng) => (lng === 'ar' ? 'ar-LB-u-nu-latn' : 'fr-FR');
 
 // "sam. 06/09" — weekday and day, latin digits in both locales
 const dayLabelFormats = {};
@@ -141,18 +148,8 @@ function fmtDay(iso, lng) {
   return f.format(toDate(iso)).replace(/[‎‏؜]/g, '');
 }
 
-const weekdayFormats = {};
-const fmtWeekday = (iso, lng) =>
-  (weekdayFormats[lng] ??= new Intl.DateTimeFormat(intlLocale(lng), { weekday: 'long' })).format(toDate(iso));
-
 // "05/09" — day first, as on the paper plan
 const fmtDayMonth = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
-
-const shortMonthFormats = {};
-const fmtShortMonth = (iso, lng) =>
-  (shortMonthFormats[lng] ??= new Intl.DateTimeFormat(intlLocale(lng), { month: 'short' }))
-    .format(toDate(iso))
-    .replace(/\.$/, '');
 
 function agesLabel(b, t) {
   if (b.all_ages) return t('branch.allAges');
@@ -163,86 +160,54 @@ function agesLabel(b, t) {
    Shared pieces
    ============================================================ */
 
-/** One cell of the figures strip — same shape as the عنصر profile's. */
-function Stat({ label, children, className }) {
-  return (
-    <div className={cn('min-w-0 space-y-2 bg-card p-4', className)}>
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      {children}
-    </div>
-  );
-}
-
-/** Thin share bar — a part of a whole, drawn without the progressbar semantics. */
-function ShareBar({ value, tone = 'primary', className }) {
-  const pct = Math.max(0, Math.min(100, value || 0));
-  return (
-    <span aria-hidden="true" className={cn('block h-1.5 overflow-hidden rounded-full bg-muted', className)}>
-      <span
-        className={cn('block h-full rounded-full', tone === 'success' ? 'bg-success' : tone === 'warning' ? 'bg-warning' : 'bg-primary')}
-        style={{ width: `${pct}%` }}
-      />
-    </span>
-  );
-}
+// A light per activity: lit once it took place. A hollow ring reads as «not yet» without
+// colour, in greyscale too.
+const LIT = 'bg-primary';
+const UNLIT = 'ring-[1.75px] ring-inset ring-input';
 
 /**
- * The twelve months of the plan's year, each with what it planned and what got done.
- * One tap opens a month; the bars read as the year at a glance. A row on phones
- * (scrolls sideways), two half-years on wide screens.
+ * The twelve months of the plan's year. `lights`: one per نشاط of the month, in the order of
+ * its days, so the year reads at a glance; without it (many فرق together, or a month too full)
+ * the count stands in. One tap opens a month.
  */
-function MonthStrip({ stats, value, onChange }) {
+function MonthStrip({ stats, value, onChange, lights = false }) {
   const { t, i18n } = useTranslation();
-  const refs = useRef({});
   const todayKey = toISO(new Date()).slice(0, 7);
-
-  // Sideways only, and only when the strip is on screen: opening the page must not
-  // drag it down to the strip.
-  useEffect(() => {
-    const el = refs.current[value];
-    const box = el?.parentElement?.getBoundingClientRect();
-    if (box && box.top >= 0 && box.bottom <= window.innerHeight)
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [value]);
-
   return (
-    <div
-      role="group"
-      aria-label={t('common.month')}
-      className="no-scrollbar relative -mx-4 flex scroll-px-4 gap-1.5 overflow-x-auto px-4 py-0.5 sm:mx-0 sm:grid sm:scroll-px-0 sm:grid-cols-4 sm:gap-2 sm:overflow-visible sm:px-0 md:grid-cols-6"
-    >
+    <div role="group" aria-label={t('common.month')} className="grid grid-cols-4 gap-1 @xl:grid-cols-6 @4xl:grid-cols-12">
       {stats.map((s) => {
         const on = s.month === value;
-        const full = s.planned > 0 && s.done === s.planned;
+        const drawn = lights && s.planned > 0 && s.planned <= 7;
         return (
           <button
             key={s.month}
-            ref={(el) => (refs.current[s.month] = el)}
             type="button"
             aria-pressed={on}
             onClick={() => onChange(s.month)}
             className={cn(
-              'focus-ring flex min-w-[5.5rem] shrink-0 cursor-pointer flex-col gap-1.5 rounded-lg border px-2.5 py-2 text-start transition-colors sm:min-w-0',
-              on
-                ? 'border-primary/40 bg-accent text-accent-foreground'
-                : 'border-border hover:bg-accent/50'
+              'focus-ring flex min-h-14 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl px-1 transition-colors',
+              on ? 'bg-foreground text-background' : 'hover:bg-accent/60'
             )}
           >
-            <span className="flex items-center gap-1.5 whitespace-nowrap text-[0.8125rem] font-medium leading-tight">
+            <span className="relative whitespace-nowrap text-[0.8125rem] font-medium leading-tight">
               {monthName(s.month, i18n.language)}
               {s.key === todayKey && (
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary">
+                <span className="absolute -end-2 top-0 size-1.5 rounded-full bg-sun">
                   <span className="sr-only">{t('common.today')}</span>
                 </span>
               )}
             </span>
-            <span className={cn('text-xs tabular-nums', on ? 'text-accent-foreground/80' : 'text-muted-foreground')}>
-              {s.planned ? `${s.done}/${s.planned}` : '—'}
+            <span className={cn('flex h-2 items-center gap-1 text-xs leading-none tabular-nums', !on && 'text-muted-foreground')}>
+              {drawn &&
+                s.marks.map((lit, i) => (
+                  <span
+                    key={i}
+                    aria-hidden="true"
+                    className={cn('size-1.75 rounded-full', lit ? LIT : UNLIT, on && (lit ? 'bg-background' : 'ring-background/70'))}
+                  />
+                ))}
+              <span className={drawn ? 'sr-only' : undefined}>{s.planned ? `${s.done}/${s.planned}` : '—'}</span>
             </span>
-            {/* No bar on a month with nothing planned: an empty track read as 0 % done */}
-            {s.planned > 0 && (
-              <ShareBar value={(s.done / s.planned) * 100} tone={full ? 'success' : 'primary'} className="h-1" />
-            )}
           </button>
         );
       })}
@@ -251,12 +216,13 @@ function MonthStrip({ stats, value, onChange }) {
 }
 
 /** «Décembre 2027» over the days it opens: the strip chooses a month, this names it. */
-function MonthHeading({ monthKey: key }) {
+function MonthHeading({ monthKey: key, children }) {
   const { i18n } = useTranslation();
   return (
-    <h3 className="border-t border-border bg-muted/40 px-4 py-2.5 text-sm font-semibold sm:px-5">
-      {fmtMonth(key, i18n.language)}
-    </h3>
+    <div className="flex items-baseline justify-between gap-3 px-4 pt-5 pb-1 sm:px-5">
+      <h3 className="text-sm font-semibold">{fmtMonth(key, i18n.language)}</h3>
+      {children && <span className="text-[0.8125rem] tabular-nums text-muted-foreground">{children}</span>}
+    </div>
   );
 }
 
@@ -264,47 +230,21 @@ function MonthHeading({ monthKey: key }) {
    Annual plan
    ============================================================ */
 
-/** خانة اليوم: سبوت الشهر ثابتة، و اليوم الإضافي يُختار من أيام الشهر الحرّة. */
-function DayCell({ row, index, days, canEdit, onDate }) {
-  const { t, i18n } = useTranslation();
-  // An extra day stays changeable; the Saturdays of the month are fixed rows.
-  // The picker never narrows below its longest label («الخميس، 08/10»): squeezed,
-  // it cut off the day itself.
-  return row.extra && canEdit ? (
-    <Select
-      value={row.date}
-      onChange={(e) => onDate(index, e.target.value)}
-      aria-label={t('common.date')}
-      className="h-11 min-w-[9.25rem] sm:h-9"
-    >
-      {days.map((d) => (
-        <option key={d} value={d}>
-          {fmtDay(d, i18n.language)}
-        </option>
-      ))}
-    </Select>
-  ) : (
-    <span className="flex items-baseline gap-2 leading-tight sm:flex-col sm:gap-0.5">
-      <span className="text-sm font-semibold tabular-nums">{fmtDayMonth(row.date)}</span>
-      <span className="text-xs text-muted-foreground">{fmtWeekday(row.date, i18n.language)}</span>
-    </span>
-  );
-}
-
 /** سطر تحت بند تغيّر منذ الاعتماد: ما كان في الخطة المعتمدة، و زرّ يعيده كما كان. */
 function BaseNote({ base, removed, showDate, canEdit, onRestore, className }) {
   const { t, i18n } = useTranslation();
   return (
-    <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 text-xs', className)}>
-      <Badge variant={removed ? 'destructive' : 'warning'}>
-        {t(removed ? 'branch.planRemoved' : 'branch.planChanged')}
-      </Badge>
-      <span className="text-muted-foreground">
-        {t('branch.planWas')} <span className="font-medium text-foreground">{base.title}</span>
-        {showDate && <span className="tabular-nums"> · {fmtDay(base.date, i18n.language)}</span>}
+    <div className={cn('flex flex-wrap items-center gap-x-2 text-[0.8125rem] leading-snug text-muted-foreground', className)}>
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        <span className={cn('font-semibold', removed ? 'text-destructive' : 'text-warning')}>
+          {t(removed ? 'branch.planRemoved' : 'branch.planChanged')}
+        </span>
+        <Sep />
+        {t('branch.planWas')} <bdi className="font-medium text-foreground">{base.title}</bdi>
+        {showDate && <span className="whitespace-nowrap tabular-nums"><Sep />{fmtDay(base.date, i18n.language)}</span>}
       </span>
       {canEdit && (
-        <Button size="sm" variant="ghost" className="px-2 sm:h-7" onClick={() => onRestore(base.id)}>
+        <Button size="sm" variant="ghost" className="px-2.5 text-primary" onClick={() => onRestore(base.id)}>
           <IconRefresh />
           {t('branch.planRestore')}
         </Button>
@@ -314,166 +254,244 @@ function BaseNote({ base, removed, showDate, canEdit, onRestore, className }) {
 }
 
 /**
- * صف واحد من الشهر: يوم + النشاط المبرمج فيه + حالته. على الهاتف اليوم و الحالة
- * في سطر، و العنوان تحتهما بعرض الشاشة كلّه — الخانة الضيّقة تقطع ما يُكتب.
+ * The day's title, written in place. A title is never cut: the field takes the height of its
+ * own text, laid unseen behind it (field-sizing is not in every browser). One day carries one
+ * title, so a line break, typed or pasted, does not go in.
  */
-function PlanRow({ row, index, days, canEdit, validated, removedHere, today, onTitle, onDate, onRemove, onLink, onRestore }) {
+function PlanTitleField({ value, onChange, label }) {
   const { t } = useTranslation();
-  const changed = differsFromBase(row);
-  const planned = !!row.title.trim();
-  // A past day whose نشاط never happened reads differently from one still ahead
-  const late = planned && !row.session && row.date < today;
-
+  const hint = t('branch.planActivityHint');
+  const text =
+    'col-start-1 row-start-1 min-w-0 px-3 py-2.5 text-base font-medium leading-snug [overflow-wrap:anywhere] sm:py-1.5 sm:text-[0.9375rem]';
   return (
-    <li className="grid grid-cols-1 items-center gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[9.25rem_minmax(0,1fr)_auto] sm:px-5 sm:py-2.5">
-      {/* Phones: the day and the status share a line, and the status drops under the
-          day when an extra day's picker leaves it no room — side by side they
-          overlapped. From sm up the wrapper steps aside and both take their column,
-          the first one as wide as the picker's longest day. */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:contents">
-        <div className="min-w-0 sm:col-start-1 sm:row-start-1">
-          <DayCell row={row} index={index} days={days} canEdit={canEdit} onDate={onDate} />
-        </div>
-
-        <div className="ms-auto flex items-center justify-end gap-1.5 sm:col-start-3 sm:row-start-1">
-          {/* أُضيف بعد اعتماد الخطة */}
-          {validated && !row.base && planned && <Badge variant="info">{t('branch.planAdded')}</Badge>}
-          {row.session ? (
-            // The pill stays small; on a phone its tap area reaches the line's full height
-            <Link
-              to={`/sessions/${row.session.id}`}
-              className="focus-ring relative inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-success-line bg-success-soft px-2.5 py-0.5 text-xs font-medium tabular-nums text-success before:absolute before:inset-x-0 before:-inset-y-3 before:content-[''] hover:bg-success/20 sm:before:content-none"
-            >
-              <IconCheck className="h-3 w-3" />
-              {fmtDate(row.session.date)}
-            </Link>
-          ) : planned ? (
-            <span className={cn('inline-flex items-center gap-1 text-xs', late ? 'font-medium text-warning' : 'text-muted-foreground')}>
-              <IconClock className="h-3.5 w-3.5" />
-              {t('branch.planNotDone')}
-            </span>
-          ) : (
-            !canEdit && <span className="text-xs text-muted-foreground">{t('branch.planFree')}</span>
-          )}
-          {/* الربط اليدوي: نشاط أُنشئ باسم آخر لا يلتقطه التطابق بالاسم، فيُربط من هنا.
-              يحتاج بندًا محفوظًا — صف لم يُحفظ بعد لا id له يُربط به. */}
-          {canEdit && row.id && (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              onClick={() => onLink(row)}
-              aria-label={t('branch.planLink')}
-              title={t('branch.planLink')}
-            >
-              <IconLink />
-            </Button>
-          )}
-          {canEdit && row.extra && (
-            <Button size="icon-sm" variant="ghost" onClick={() => onRemove(index)} aria-label={t('common.delete')}>
-              <IconTrash />
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="min-w-0 sm:col-start-2 sm:row-start-1">
-        {canEdit ? (
-          <Input
-            value={row.title}
-            onChange={(e) => onTitle(index, e.target.value)}
-            placeholder={t('branch.planActivityHint')}
-            autoComplete="off"
-            className="h-11 sm:h-9"
-            aria-label={`${t('branch.planActivity')} — ${fmtDayMonth(row.date)}`}
-          />
-        ) : (
-          <span className="text-sm">{row.title || <span className="text-muted-foreground">—</span>}</span>
+    <div className={cn('grid min-w-0 rounded-lg bg-field transition-colors', value && 'pointer-fine:not-focus-within:bg-transparent pointer-fine:hover:bg-field')}>
+      <span aria-hidden="true" className={cn(text, 'invisible whitespace-pre-wrap')}>
+        {value || hint}
+      </span>
+      {/* dir="auto" keeps «(ع)» in its place; the text still starts beside its day, on the
+          page's own side */}
+      <textarea
+        rows={1}
+        dir="auto"
+        value={value}
+        onChange={(e) => onChange(e.target.value.replace(/\s*\n\s*/g, ' '))}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.preventDefault();
+        }}
+        placeholder={hint}
+        autoComplete="off"
+        aria-label={label}
+        className={cn(
+          text,
+          'focus-ring resize-none overflow-hidden rounded-lg bg-transparent text-left placeholder:font-normal placeholder:text-muted-foreground in-[[dir=rtl]]:text-right'
         )}
-      </div>
-
-      {changed && (
-        <BaseNote
-          base={row.base}
-          removed={!planned}
-          showDate={row.date !== row.base.date}
-          canEdit={canEdit}
-          onRestore={onRestore}
-          className="sm:col-span-2 sm:col-start-2"
-        />
-      )}
-      {!changed && removedHere && (
-        <BaseNote
-          base={removedHere}
-          removed
-          canEdit={canEdit}
-          onRestore={onRestore}
-          className="sm:col-span-2 sm:col-start-2"
-        />
-      )}
-    </li>
+      />
+    </div>
   );
 }
 
 /**
+ * صف واحد من الشهر: يوم + النشاط المبرمج فيه + حالته. على الهاتف الحالة و الأزرار تحت
+ * العنوان، و العنوان بعرض السطر كلّه — الخانة الضيّقة تقطع ما يُكتب.
+ */
+function PlanRow({ row, index, days, canEdit, validated, removedHere, today, onTitle, onDate, onRemove, onLink, onRestore }) {
+  const { t, i18n } = useTranslation();
+  const changed = differsFromBase(row);
+  const planned = !!row.title.trim();
+  // A past day whose نشاط never happened reads differently from one still ahead
+  const late = planned && !row.session && row.date < today;
+  // An extra day stays changeable; the Saturdays of the month are fixed rows
+  const movable = canEdit && row.extra;
+  // Under the title's own text, which its field sets in by as much
+  const noteInset = cn('max-sm:mt-1.5', canEdit && 'ps-3');
+
+  return (
+    <li className={cn(ITEM_LINE, 'flex gap-3 px-4 py-2 sm:px-5')}>
+      <DayMark iso={row.date} className="pt-1 sm:pt-0" />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-4 sm:flex-nowrap">
+          <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+            {canEdit ? (
+              <PlanTitleField
+                value={row.title}
+                onChange={(v) => onTitle(index, v)}
+                label={`${t('branch.planActivity')} — ${fmtDayMonth(row.date)}`}
+              />
+            ) : (
+              planned && (
+                <p className="py-1.5 text-[1.0625rem] font-medium leading-snug sm:text-[0.9375rem]">
+                  <bdi>{row.title}</bdi>
+                </p>
+              )
+            )}
+          </div>
+
+          {(planned || movable || !canEdit) && (
+            <div
+              className={cn(
+                'flex min-h-11 flex-1 flex-wrap items-center gap-x-3 text-[0.8125rem] sm:min-h-9 sm:flex-none sm:justify-end',
+                movable && 'max-sm:mt-1.5 max-sm:gap-y-1.5'
+              )}
+            >
+              {/* أُضيف بعد اعتماد الخطة */}
+              {validated && !row.base && planned && (
+                <span className="font-semibold text-info">{t('branch.planAdded')}</span>
+              )}
+              {row.session ? (
+                // A line of text; on a phone its tap area reaches the line's full height
+                <Link
+                  to={`/sessions/${row.session.id}`}
+                  className="focus-ring relative inline-flex items-center gap-2 whitespace-nowrap rounded text-muted-foreground transition-colors before:absolute before:-inset-x-2 before:-inset-y-3.5 before:content-[''] hover:text-primary hover:underline sm:before:content-none"
+                >
+                  <span aria-hidden="true" className={cn('size-2 rounded-full', LIT)} />
+                  <span>{t('print.planDone', { date: fmtDate(row.session.date) })}</span>
+                </Link>
+              ) : planned ? (
+                <span className={cn('inline-flex items-center gap-2 whitespace-nowrap', late ? 'font-medium text-warning' : 'text-muted-foreground')}>
+                  <span aria-hidden="true" className={cn('size-2 rounded-full', late ? 'bg-warning' : UNLIT)} />
+                  {t(late ? 'branch.planNotDone' : 'branch.planAhead')}
+                </span>
+              ) : (
+                !canEdit && <span className="text-muted-foreground">{t('branch.planFree')}</span>
+              )}
+              {/* On a phone the day and its two buttons share a line, under the state */}
+              {movable && planned && <span aria-hidden="true" className="basis-full sm:hidden" />}
+              {movable && (
+                // Never narrower than its longest label («الخميس، 08/10»): squeezed, it cut
+                // off the day itself
+                <Select
+                  value={row.date}
+                  onChange={(e) => onDate(index, e.target.value)}
+                  aria-label={t('common.date')}
+                  className="w-auto min-w-[8.5rem] border-transparent bg-field sm:h-9"
+                >
+                  {days.map((d) => (
+                    <option key={d} value={d}>
+                      {fmtDay(d, i18n.language)}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              <span className="ms-auto flex items-center sm:ms-0">
+                {/* الربط اليدوي: نشاط أُنشئ باسم آخر لا يلتقطه التطابق بالاسم، فيُربط من هنا.
+                    يحتاج بندًا محفوظًا — صف لم يُحفظ بعد لا id له يُربط به. */}
+                {canEdit && row.id && (
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    className="text-muted-foreground max-sm:-me-2.5"
+                    onClick={() => onLink(row)}
+                    aria-label={t('branch.planLink')}
+                    title={t('branch.planLink')}
+                  >
+                    <IconLink />
+                  </Button>
+                )}
+                {movable && (
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    className="text-muted-foreground max-sm:-me-2.5"
+                    onClick={() => onRemove(index)}
+                    aria-label={t('common.delete')}
+                  >
+                    <IconTrash />
+                  </Button>
+                )}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {changed && (
+          <BaseNote
+            base={row.base}
+            removed={!planned}
+            showDate={row.date !== row.base.date}
+            canEdit={canEdit}
+            onRestore={onRestore}
+            className={noteInset}
+          />
+        )}
+        {!changed && removedHere && (
+          <BaseNote base={removedHere} removed canEdit={canEdit} onRestore={onRestore} className={noteInset} />
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** What moved since the validation, in words: only what is not zero. */
+const planChanges = (sum, t) =>
+  [
+    ['changed', 'branch.planCountChanged', 'text-warning'],
+    ['removed', 'branch.planCountRemoved', 'text-destructive'],
+    ['added', 'branch.planCountAdded', 'text-info'],
+  ]
+    .filter(([k]) => sum[k] > 0)
+    .map(([k, key, tone]) => (
+      <span key={k} className={cn('font-semibold', tone)}>
+        {t(key, { count: sum[k] })}
+      </span>
+    ));
+
+/**
  * حال اعتماد الخطة: مسودّة، أو معتمدة مع نسبة الالتزام بها و ما تغيّر منذ اعتمادها.
  * الاعتماد و سحبه للمسؤول و لمن مُنح branches.validate، كما في الخادم.
+ * `quiet`: a month waits to be saved, whose button is then the one solid of the screen.
  */
-function ValidationBar({ plan, canValidate, busy, onValidate, onUnvalidate }) {
+function ValidationBar({ plan, canValidate, busy, quiet, onValidate, onUnvalidate }) {
   const { t } = useTranslation();
   const v = plan.validation;
   const sum = plan.summary;
   return (
-    <div
-      className={cn(
-        'flex flex-wrap items-start gap-3 rounded-xl border px-3.5 py-3',
-        v ? 'border-success-line bg-success-soft' : 'border-warning-line bg-warning-soft'
-      )}
-    >
-      <span
-        className={cn(
-          'flex h-8 w-8 shrink-0 items-center justify-center rounded-full',
-          v ? 'bg-success-soft text-success' : 'bg-warning-soft text-warning'
-        )}
-      >
-        {v ? <IconCheck className="h-4 w-4" /> : <IconClock className="h-4 w-4" />}
-      </span>
-      <div className="min-w-48 flex-1 space-y-2 pt-1">
-        <p className="text-sm font-medium leading-snug">
-          {v
-            ? t('branch.planValidated', { date: fmtDate(v.validated_at.slice(0, 10)), by: v.validated_by || '—' })
-            : t('branch.planDraft')}
-        </p>
+    <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-2', !v && 'rounded-xl bg-warning-soft px-4 py-3')}>
+      <div className="flex min-w-60 flex-1 gap-2">
         {v ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant={sum.respect === 100 ? 'success' : 'warning'}>
-              {t('branch.planRespect')} · {sum.respect ?? 0}%
-            </Badge>
-            <Badge variant="outline">{t('branch.planCountSame', { count: sum.same, total: sum.validated_total })}</Badge>
-            {sum.changed > 0 && <Badge variant="warning">{t('branch.planCountChanged', { count: sum.changed })}</Badge>}
-            {sum.removed > 0 && (
-              <Badge variant="destructive">{t('branch.planCountRemoved', { count: sum.removed })}</Badge>
-            )}
-            {sum.added > 0 && <Badge variant="info">{t('branch.planCountAdded', { count: sum.added })}</Badge>}
-          </div>
+          <IconCheck className="mt-0.5 size-4 shrink-0 text-success" strokeWidth={2.5} />
         ) : (
-          <p className="text-xs leading-relaxed text-muted-foreground">{t('branch.planValidateHint')}</p>
+          <IconClock className="mt-0.5 size-4 shrink-0 text-warning" strokeWidth={2} />
         )}
+        <div className="min-w-0 text-[0.8125rem] leading-relaxed text-muted-foreground">
+          <p className="text-sm font-medium leading-snug text-foreground">
+            {v
+              ? t('branch.planValidated', { date: fmtDate(v.validated_at.slice(0, 10)), by: v.validated_by || '—' })
+              : t('branch.planDraft')}
+          </p>
+          {v ? (
+            <p className="mt-0.5">
+              <MetaParts
+                parts={[
+                  <>
+                    {t('branch.planRespect')}{' '}
+                    <span dir="ltr" className="font-semibold tabular-nums text-foreground">
+                      {sum.respect ?? 0}%
+                    </span>
+                  </>,
+                  t('branch.planCountSame', { count: sum.same, total: sum.validated_total }),
+                  ...planChanges(sum, t),
+                ]}
+              />
+            </p>
+          ) : (
+            <p className="mt-0.5">{t('branch.planValidateHint')}</p>
+          )}
+        </div>
       </div>
       {canValidate && (
         <div className="flex flex-wrap items-center gap-2">
           {v && (
-            <Button size="sm" variant="ghost" onClick={onUnvalidate} disabled={busy}>
+            <Button size="sm" variant="ghost" className="max-sm:-ms-1" onClick={onUnvalidate} disabled={busy}>
               {t('branch.planUnvalidate')}
             </Button>
           )}
           <Button
             size="sm"
-            variant={v ? 'outline' : 'brand'}
+            variant={v ? 'secondary' : quiet ? 'outline' : 'brand'}
             onClick={onValidate}
             loading={busy}
             disabled={!v && plan.total === 0}
           >
-            <IconCheck />
             {t(v ? 'branch.planRevalidate' : 'branch.planValidate')}
           </Button>
         </div>
@@ -489,15 +507,14 @@ function ValidationBar({ plan, canValidate, busy, onValidate, onUnvalidate }) {
 function NextYearBar({ next, onOpen }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-muted/40 px-3.5 py-3">
-      <div className="min-w-48 flex-1">
+    <div className="flex items-center gap-3 rounded-xl bg-field py-2.5 ps-4 pe-2.5">
+      <div className="min-w-0 flex-1">
         <p className="text-sm font-medium leading-snug">{t('branch.planNextTitle', { year: next.year })}</p>
-        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+        <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
           {next.total ? t('branch.planNextDraft', { count: next.total }) : t('branch.planNextEmpty')}
         </p>
       </div>
       <Button size="sm" variant="outline" onClick={onOpen}>
-        <IconCalendar />
         {t(next.total ? 'branch.planNextContinue' : 'branch.planNextStart', { year: next.year })}
       </Button>
     </div>
@@ -550,13 +567,13 @@ function LinkSessionDialog({ branchId, year, item, onClose, onDone }) {
     >
       <div className="space-y-3">
         {linked && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-success-line bg-success-soft px-3 py-2">
-            <div className="min-w-0 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-field py-2 ps-4 pe-2">
+            <p className="min-w-0 text-sm leading-snug [overflow-wrap:anywhere]">
               <span className="text-muted-foreground">{t('branch.planLinkCurrent')}</span>{' '}
-              <span className="font-medium">{linked.title}</span>{' '}
-              <span className="tabular text-muted-foreground">({fmtDate(linked.date)})</span>
-            </div>
-            <Button size="sm" variant="outline" onClick={() => pick(null)} loading={busy === 'none'}>
+              <bdi className="font-medium">{linked.title}</bdi>{' '}
+              <span className="whitespace-nowrap tabular-nums text-muted-foreground">({fmtDate(linked.date)})</span>
+            </p>
+            <Button size="sm" variant="outline" className="ms-auto" onClick={() => pick(null)} loading={busy === 'none'}>
               <IconUnlink />
               {t('branch.planUnlink')}
             </Button>
@@ -574,35 +591,36 @@ function LinkSessionDialog({ branchId, year, item, onClose, onDone }) {
           (list.length === 0 ? (
             <EmptyState icon={<IconCalendar className="h-6 w-6" />} title={t('branch.planLinkEmpty')} />
           ) : (
-            <ul className="max-h-[45dvh] divide-y divide-border overflow-y-auto rounded-xl border border-border">
+            <ul className="-mx-4 max-h-[45dvh] overflow-y-auto sm:-mx-5">
               {list.map((s) => {
                 const current = s.id === linked?.id;
                 // مربوط ببند آخر: الاختيار ينقله، فيُعرض بندُه الحالي قبل الضغط
                 const elsewhere = s.plan_item_id && s.plan_item_id !== item.id ? s.plan_title : null;
                 return (
-                  <li key={s.id}>
+                  <li key={s.id} className={ITEM_LINE}>
                     <button
                       type="button"
                       disabled={current || busy !== null}
                       onClick={() => pick(s.id)}
-                      className="focus-ring flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-accent disabled:opacity-60 disabled:hover:bg-transparent"
+                      className="focus-ring flex min-h-15 w-full cursor-pointer items-center gap-3 px-4 py-2 text-start transition-colors hover:bg-accent/40 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent sm:px-5"
                     >
-                      <span className="tabular w-[4.5rem] shrink-0 text-xs text-muted-foreground sm:w-24 sm:text-sm">
-                        {fmtDate(s.date)}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{s.title}</span>
-                      {current ? (
-                        <Badge variant="success">
-                          <IconCheck className="h-3 w-3" />
-                          {t('branch.planLinkCurrentShort')}
-                        </Badge>
-                      ) : elsewhere ? (
-                        <Badge variant="outline" className="hidden max-w-[10rem] shrink-0 sm:inline-flex">
-                          <span className="min-w-0 truncate">
+                      <DayMark iso={s.date} sub="month" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[1.0625rem] font-medium leading-snug sm:text-[0.9375rem]">
+                          <bdi>{s.title}</bdi>
+                        </span>
+                        {elsewhere && (
+                          <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">
                             {t('branch.planLinkedTo', { title: elsewhere })}
                           </span>
-                        </Badge>
-                      ) : null}
+                        )}
+                      </span>
+                      {current && (
+                        <span className="inline-flex shrink-0 items-center gap-2 text-[0.8125rem]">
+                          <span aria-hidden="true" className={cn('size-2 rounded-full', LIT)} />
+                          {t('branch.planLinkCurrentShort')}
+                        </span>
+                      )}
                     </button>
                   </li>
                 );
@@ -610,7 +628,7 @@ function LinkSessionDialog({ branchId, year, item, onClose, onDone }) {
             </ul>
           ))}
 
-        <p className="text-xs leading-relaxed text-muted-foreground">{t('branch.planLinkHint')}</p>
+        <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">{t('branch.planLinkHint')}</p>
       </div>
     </Dialog>
   );
@@ -774,10 +792,10 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
 
   if (res.loading)
     return (
-      <Card className="space-y-4 p-4 sm:p-5">
+      <Card aria-busy="true" className="space-y-4 p-4 sm:p-5">
         <Skeleton className="h-10 w-2/5" />
-        <Skeleton className="h-16" />
-        <Skeleton className="h-40" />
+        <Skeleton className="h-14" />
+        <Skeleton className="h-56" />
       </Card>
     );
   if (res.error)
@@ -791,49 +809,55 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
   const removedMonth = (plan.removed || []).filter((b) => key && b.date.startsWith(key));
   const removedAt = (row) => removedMonth.find((b) => b.date === row.date && row.base?.id !== b.id);
   const removedLoose = removedMonth.filter((b) => !rows.some((r) => r.date === b.date));
-  // The open month counts from the draft, so a title typed shows on its bar at once
+  // The open month counts from the draft, so a title typed lights its place at once
+  const drafted = rows.filter((r) => r.title.trim()).map(isDone);
   const stats = monthStats(plan.items, plan.year).map((s) =>
     s.month === month
-      ? { ...s, planned: rows.filter((r) => r.title.trim()).length, done: rows.filter((r) => r.title.trim() && r.session).length }
+      ? { ...s, planned: drafted.length, done: drafted.filter(Boolean).length, marks: drafted }
       : s
   );
+  const open = stats[month - 1];
   const monthFull = key && daysOf(key).every((d) => rows.some((r) => r.date === d));
 
   return (
     <div className="space-y-3">
-      <Card>
+      <Card className="@container">
         <div className="space-y-4 p-4 sm:p-5">
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-muted-foreground">{t('branch.planRate')}</p>
-              <p className="mt-1 flex flex-wrap items-baseline gap-x-2">
-                <span dir="ltr" className="text-2xl font-bold tabular-nums">
-                  {plan.total > 0 ? `${plan.rate}%` : '—'}
-                </span>
-                {plan.total > 0 && (
-                  <span className="text-sm text-muted-foreground">
-                    {t('branch.planProgress', { done: plan.done_count, total: plan.total })}
-                  </span>
-                )}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Select className="w-auto" value={plan.year} onChange={(e) => goYear(e.target.value)} aria-label={t('common.year')}>
+          <div>
+            <div className="flex items-end gap-x-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('branch.planRate')}</p>
+                <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-[1.625rem] font-semibold leading-tight tracking-[-0.025em] tabular-nums">
+                  <span dir="ltr">{plan.total > 0 ? `${plan.rate}%` : '—'}</span>
+                  {plan.total > 0 && (
+                    <span className="text-sm font-normal tracking-normal text-muted-foreground">
+                      {t('branch.planProgress', { done: plan.done_count, total: plan.total })}
+                    </span>
+                  )}
+                </p>
+              </div>
+              <Select
+                className="w-auto border-transparent bg-field tabular-nums sm:h-8.5"
+                value={plan.year}
+                onChange={(e) => goYear(e.target.value)}
+                aria-label={t('common.year')}
+              >
                 {plan.years.map((y) => (
                   <option key={y} value={y}>
                     {y}
                   </option>
                 ))}
               </Select>
-              <ExportPdfButton kind="plan" id={branchId} query={`year=${encodeURIComponent(plan.year)}`} compact />
+              <ExportPdfButton kind="plan" id={branchId} query={`year=${encodeURIComponent(plan.year)}`} size="sm" compact />
             </div>
+            {plan.total > 0 && <ProgressBar sun value={plan.rate} label={t('branch.planRate')} className="mt-2.5" />}
           </div>
-          {plan.total > 0 && <ProgressBar value={plan.rate} label={t('branch.planRate')} className="h-2" />}
 
           <ValidationBar
             plan={plan}
             canValidate={canValidate}
             busy={validating}
+            quiet={dirty}
             onValidate={validate}
             onUnvalidate={unvalidate}
           />
@@ -842,17 +866,15 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
           )}
         </div>
 
-        <div className="border-t border-border px-4 py-3 sm:px-5 sm:py-4">
-          <MonthStrip stats={stats} value={month} onChange={goMonth} />
+        <div className="px-2.5 sm:px-3.5">
+          <MonthStrip stats={stats} value={month} onChange={goMonth} lights />
         </div>
-        <MonthHeading monthKey={key} />
+        <MonthHeading monthKey={key}>{open.planned > 0 && `${open.done}/${open.planned}`}</MonthHeading>
 
         {rows.length === 0 ? (
-          <p className="border-t border-border px-4 py-8 text-center text-sm text-muted-foreground">
-            {t('branch.planEmptyMonth')}
-          </p>
+          <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t('branch.planEmptyMonth')}</p>
         ) : (
-          <ul className="divide-y divide-border border-t border-border">
+          <ul>
             {rows.map((row, i) => (
               <PlanRow
                 key={`${row.id ?? 'new'}-${i}`}
@@ -874,7 +896,7 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
         )}
 
         {removedLoose.length > 0 && (
-          <ul className="space-y-2 border-t border-dashed border-border px-4 py-3 sm:px-5">
+          <ul className="space-y-2 px-4 py-3 ps-17.5 sm:px-5 sm:ps-19">
             {removedLoose.map((b) => (
               <li key={b.id}>
                 <BaseNote base={b} removed showDate canEdit={canEdit} onRestore={restore} />
@@ -888,24 +910,30 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
         {canEdit && (
           <div
             className={cn(
-              'flex flex-wrap items-center gap-2 rounded-b-2xl border-t border-border bg-card px-4 py-3 sm:px-5',
-              dirty && 'sticky bottom-[calc(var(--bottomnav-h)+0.5rem)] z-10 shadow-[0_-10px_20px_-16px_hsl(220_25%_12%/0.35)] lg:bottom-3'
+              'flex flex-wrap items-center gap-2 rounded-b-2xl bg-card px-4 py-3 sm:px-5',
+              dirty &&
+                'sticky bottom-[calc(var(--bottomnav-h)+0.5rem)] z-10 shadow-lg max-sm:mx-2.5 max-sm:rounded-2xl max-sm:px-2.5 lg:bottom-3'
             )}
           >
-            <Button size="sm" variant="outline" onClick={addDay} disabled={monthFull}>
+            <Button size="sm" variant="secondary" onClick={addDay} disabled={monthFull}>
               <IconPlus />
               {t('branch.planAddDay')}
             </Button>
             <span className="grow" />
-            {dirty && <span className="text-xs font-medium text-warning">{t('settings.unsaved')}</span>}
-            <Button size="sm" variant="brand" onClick={save} loading={saving} disabled={!dirty}>
+            {/* On a phone it stands over the two buttons, which then share one line */}
+            {dirty && (
+              <span className="px-1 text-[0.8125rem] font-semibold text-warning max-sm:order-first max-sm:basis-full">
+                {t('settings.unsaved')}
+              </span>
+            )}
+            <Button size="sm" variant={dirty ? 'brand' : 'ghost'} onClick={save} loading={saving} disabled={!dirty}>
               {t('common.save')}
             </Button>
           </div>
         )}
       </Card>
 
-      <p className="px-1 text-xs leading-relaxed text-muted-foreground">{t('branch.planHint')}</p>
+      <p className="px-1 text-[0.8125rem] leading-relaxed text-muted-foreground max-sm:px-0">{t('branch.planHint')}</p>
 
       {linkItem && (
         <LinkSessionDialog
@@ -918,6 +946,30 @@ function AnnualPlan({ branchId, onChange, onDirtyChange }) {
         />
       )}
     </div>
+  );
+}
+
+/** What one فرقة planned on one day: as validated, moved since, added, or taken out. */
+function PlanCell({ validated, item, gone }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {item && (
+        <p className="leading-snug">
+          {item.done && (
+            <span className={cn('me-1.5 inline-block size-2 rounded-full align-middle', LIT)}>
+              <span className="sr-only">{t('excel.planDone')}</span>
+            </span>
+          )}
+          <bdi className="font-medium">{item.title}</bdi>
+          {validated && !item.base && (
+            <span className="ms-2 whitespace-nowrap text-[0.8125rem] font-semibold text-info">{t('branch.planAdded')}</span>
+          )}
+        </p>
+      )}
+      {item?.changed && <BaseNote base={item.base} showDate={item.base.date !== item.date} className="mt-0.5" />}
+      {gone && <BaseNote base={gone} removed className={item && 'mt-0.5'} />}
+    </>
   );
 }
 
@@ -943,14 +995,23 @@ function PlansOverview({ onOpenBranch }) {
       ].sort()
     : [];
   const stats = data ? monthStats(data.branches.flatMap((b) => b.items), data.year) : [];
+  // من كتب خطة (أو حُذف منها شيء) في سطر و في عمود؛ الباقون في سطر واحد، بأسمائهم
+  const written = data ? data.branches.filter((b) => b.total > 0 || b.removed.length > 0) : [];
+  const unwritten = data ? data.branches.filter((b) => !written.includes(b)) : [];
+  // الاسم نفسه في قسمين (Kachafa): يُذكر القسم معه، و إلا لا حاجة إليه
+  const names = data ? data.branches.map((b) => branchName(b, lng)) : [];
+  const sectionOf = (b) => names.filter((n) => n === branchName(b, lng)).length > 1 && t(`section.${b.section}`);
+  const open = stats[month - 1];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">{t('branch.planAllSubtitle')}</p>
+    <>
+      <section aria-labelledby="plans-title" className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3">
+        <h2 id="plans-title" className="text-2xl font-semibold leading-tight tracking-[-0.022em] sm:text-[1.875rem]">
+          {t('branch.planAll')}
+        </h2>
         {data && (
           <Select
-            className="w-auto"
+            className="w-auto border-transparent tabular-nums shadow-xs"
             value={data.year}
             onChange={(e) => {
               setYear(e.target.value);
@@ -965,140 +1026,165 @@ function PlansOverview({ onOpenBranch }) {
             ))}
           </Select>
         )}
-      </div>
+        <p className="col-span-2 mt-1.5 max-w-3xl text-[0.9375rem] leading-snug text-muted-foreground sm:text-sm">
+          {t('branch.planAllSubtitle')}
+        </p>
+      </section>
 
-      {res.loading && <Skeleton className="h-64 rounded-2xl" />}
-      {res.error && <ErrorState message={t('error.loadFailed')} onRetry={res.reload} retryLabel={t('error.retry')} />}
+      <DetailSheet aria-busy={res.loading || undefined}>
+        {res.loading && <Skeleton className="h-64 rounded-2xl" />}
+        {res.error && <ErrorState message={t('error.loadFailed')} onRetry={res.reload} retryLabel={t('error.retry')} />}
 
-      {data && (
-        <>
-          <Card className="overflow-hidden">
-            <ul className="divide-y divide-border">
-              {data.branches.map((b) => {
-                const sum = b.summary;
-                return (
-                  <li key={b.id}>
+        {data && (
+          <>
+            <Card className="overflow-hidden pb-1.5">
+              <ul className="[--line-start:1rem] sm:[--line-start:1.25rem]">
+                {written.map((b) => (
+                  <li key={b.id} className={ITEM_LINE}>
                     <button
                       type="button"
                       onClick={() => onOpenBranch(b.id)}
-                      className="focus-ring grid grid-cols-1 w-full cursor-pointer items-center gap-x-6 gap-y-2 px-4 py-3.5 text-start transition-colors hover:bg-accent/40 sm:grid-cols-[minmax(8rem,1fr)_minmax(10rem,1.4fr)_minmax(0,1.6fr)] sm:px-5"
+                      className="focus-ring grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1.5 px-4 py-3 text-start transition-colors hover:bg-accent/40 sm:min-h-15 sm:grid-cols-[minmax(9rem,1fr)_minmax(12rem,1.4fr)_minmax(0,1.8fr)] sm:px-5 sm:py-2"
                     >
-                      <span className="flex items-center gap-2">
-                        <span className="font-semibold">{branchName(b, lng)}</span>
-                        {b.total > 0 && (
-                          <Badge variant={b.validation ? 'success' : 'warning'}>
-                            {t(b.validation ? 'branch.planValidatedShort' : 'branch.planDraftShort')}
-                          </Badge>
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-1.5 text-[1.0625rem] font-medium leading-snug sm:text-[0.9375rem]">
+                          <bdi>{branchName(b, lng)}</bdi>
+                          <PlanMark plan={b} />
+                        </span>
+                        {sectionOf(b) && (
+                          <span className="block text-[0.8125rem] leading-snug text-muted-foreground">{sectionOf(b)}</span>
                         )}
                       </span>
-                      {b.total > 0 ? (
-                        <span className="flex items-center gap-3">
-                          <ShareBar value={b.rate} className="flex-1" />
-                          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                            {t('branch.planProgress', { done: b.done_count, total: b.total })}
-                          </span>
+                      <span className="contents sm:flex sm:items-center sm:gap-3">
+                        <ProgressBar sun
+                          value={b.rate}
+                          label={t('branch.planRate')}
+                          className="max-sm:col-span-2 max-sm:row-start-2 sm:flex-1"
+                        />
+                        <span className="shrink-0 text-[0.8125rem] tabular-nums text-muted-foreground max-sm:self-start max-sm:pt-0.5">
+                          {t('branch.planProgress', { done: b.done_count, total: b.total })}
                         </span>
-                      ) : (
-                        <span className="text-sm text-muted-foreground">{t('branch.planFree')}</span>
-                      )}
-                      <span className="flex flex-wrap gap-1.5 sm:justify-end">
-                        {b.validation && (
-                          <>
-                            <Badge variant={sum.respect === 100 ? 'success' : 'warning'}>
-                              {t('branch.planRespect')} · {sum.respect ?? 0}%
-                            </Badge>
-                            {sum.changed > 0 && (
-                              <Badge variant="warning">{t('branch.planCountChanged', { count: sum.changed })}</Badge>
-                            )}
-                            {sum.removed > 0 && (
-                              <Badge variant="destructive">{t('branch.planCountRemoved', { count: sum.removed })}</Badge>
-                            )}
-                            {sum.added > 0 && <Badge variant="info">{t('branch.planCountAdded', { count: sum.added })}</Badge>}
-                          </>
+                      </span>
+                      <span className="text-[0.8125rem] leading-snug text-muted-foreground max-sm:col-span-2 sm:text-end">
+                        {b.validation ? (
+                          <MetaParts
+                            parts={[
+                              <>
+                                {t('branch.planRespect')}{' '}
+                                <span dir="ltr" className="font-semibold tabular-nums text-foreground">
+                                  {b.summary.respect ?? 0}%
+                                </span>
+                              </>,
+                              ...planChanges(b.summary, t),
+                            ]}
+                          />
+                        ) : (
+                          <span className="font-semibold text-warning">{t('branch.planDraftShort')}</span>
                         )}
                       </span>
                     </button>
                   </li>
-                );
-              })}
-            </ul>
-          </Card>
-
-          <Card className="overflow-hidden">
-            <div className="px-4 py-3 sm:px-5 sm:py-4">
-              <MonthStrip stats={stats} value={month} onChange={setMonth} />
-            </div>
-            <MonthHeading monthKey={key} />
-
-            {dates.length === 0 ? (
-              <p className="border-t border-border px-4 py-8 text-center text-sm text-muted-foreground">
-                {t('branch.planFree')}
-              </p>
-            ) : (
-              // الجدول وحده يمرّ أفقيًا على الهاتف، لا الصفحة؛ عمود التاريخ يبقى ظاهرًا
-              <div className="overflow-x-auto border-t border-border">
-                <table className="w-full min-w-[40rem] border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-border bg-muted text-xs text-muted-foreground">
-                      <th scope="col" className="sticky start-0 bg-muted px-4 py-2.5 text-start font-medium sm:px-5">
-                        {t('common.date')}
-                      </th>
-                      {data.branches.map((b) => (
-                        <th key={b.id} scope="col" className="px-3 py-2.5 text-start font-medium">
-                          {branchName(b, lng)}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {dates.map((d) => (
-                      <tr key={d} className="align-top">
-                        <th
-                          scope="row"
-                          className="sticky start-0 whitespace-nowrap bg-card px-4 py-2.5 text-start font-normal sm:px-5"
+                ))}
+              </ul>
+              {unwritten.length > 0 && (
+                <div className={cn('px-4 pt-4 pb-3 sm:px-5', written.length > 0 && 'mt-1.5 border-t border-border')}>
+                  <p className="text-[0.8125rem] text-muted-foreground">{t('branch.planFree')}</p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {unwritten.map((b) => (
+                      <li key={b.id}>
+                        <button
+                          type="button"
+                          onClick={() => onOpenBranch(b.id)}
+                          className="focus-ring min-h-11 cursor-pointer rounded-lg bg-field px-3 text-sm font-medium transition-colors hover:bg-secondary sm:min-h-8.5"
                         >
-                          <span className="block font-semibold tabular-nums">{fmtDayMonth(d)}</span>
-                          <span className="block text-xs text-muted-foreground">{fmtWeekday(d, lng)}</span>
-                        </th>
-                        {data.branches.map((b) => {
-                          const item = b.items.find((i) => i.date === d);
-                          const gone = b.removed.find((r) => r.date === d);
-                          return (
-                            <td key={b.id} className="space-y-1 px-3 py-2.5">
-                              {item && (
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {item.done && <IconCheck className="h-3.5 w-3.5 shrink-0 text-success" />}
-                                  <span className="font-medium">{item.title}</span>
-                                  {item.changed && <Badge variant="warning">{t('branch.planChanged')}</Badge>}
-                                  {b.validation && !item.base && <Badge variant="info">{t('branch.planAdded')}</Badge>}
-                                </div>
-                              )}
-                              {item?.changed && (
-                                <div className="text-xs text-muted-foreground">
-                                  {t('branch.planWas')} {item.base.title}
-                                  {item.base.date !== item.date && ` · ${fmtDay(item.base.date, lng)}`}
-                                </div>
-                              )}
-                              {gone && (
-                                <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-                                  <span className="line-through">{gone.title}</span>
-                                  <Badge variant="destructive">{t('branch.planRemoved')}</Badge>
-                                </div>
-                              )}
-                              {!item && !gone && <span className="text-muted-foreground">—</span>}
-                            </td>
-                          );
-                        })}
-                      </tr>
+                          <bdi>{branchName(b, lng)}</bdi>
+                          {sectionOf(b) && <span className="font-normal text-muted-foreground"><Sep />{sectionOf(b)}</span>}
+                        </button>
+                      </li>
                     ))}
-                  </tbody>
-                </table>
+                  </ul>
+                </div>
+              )}
+            </Card>
+
+            <Card className="@container overflow-hidden pb-2">
+              <div className="px-2.5 pt-4 sm:px-3.5">
+                <MonthStrip stats={stats} value={month} onChange={setMonth} />
               </div>
-            )}
-          </Card>
-        </>
-      )}
-    </div>
+              <MonthHeading monthKey={key}>{open.planned > 0 && `${open.done}/${open.planned}`}</MonthHeading>
+
+              {dates.length === 0 ? (
+                <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t('branch.planFree')}</p>
+              ) : (
+                <>
+                  {/* Phones: day by day, a فرقة under the other. Side by side they ran off the screen */}
+                  <ul className="sm:hidden">
+                    {dates.map((d) => (
+                      <li key={d} className={cn(ITEM_LINE, 'flex gap-3 px-4 py-3')}>
+                        <DayMark iso={d} className="pt-1" />
+                        <ul className="min-w-0 flex-1 space-y-2.5">
+                          {written.map((b) => {
+                            const item = b.items.find((i) => i.date === d);
+                            const gone = b.removed.find((r) => r.date === d);
+                            return (
+                              (item || gone) && (
+                                <li key={b.id}>
+                                  <p className="text-[0.8125rem] leading-snug text-muted-foreground">{branchName(b, lng)}</p>
+                                  <PlanCell validated={!!b.validation} item={item} gone={gone} />
+                                </li>
+                              )
+                            );
+                          })}
+                        </ul>
+                      </li>
+                    ))}
+                  </ul>
+                  {/* الجدول وحده يمرّ أفقيًا متى كثرت الفرق، لا الصفحة؛ عمود التاريخ يبقى ظاهرًا */}
+                  <div className="mt-1 hidden overflow-x-auto sm:block">
+                    <table className="w-full border-collapse text-sm">
+                      <thead className="border-y border-border bg-field text-[0.8125rem] text-muted-foreground">
+                        <tr>
+                          <th scope="col" className="sticky start-0 bg-field px-5 py-2.5 text-start font-medium">
+                            {t('common.date')}
+                          </th>
+                          {written.map((b) => (
+                            <th key={b.id} scope="col" className="min-w-32 px-3 py-2.5 text-start font-medium">
+                              {branchName(b, lng)}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {dates.map((d) => (
+                          <tr key={d} className="group align-top">
+                            <th scope="row" className={cn(ROW_LINE, 'sticky start-0 bg-card px-5 py-3 font-normal')}>
+                              <DayMark iso={d} />
+                            </th>
+                            {written.map((b) => {
+                              const item = b.items.find((i) => i.date === d);
+                              const gone = b.removed.find((r) => r.date === d);
+                              return (
+                                <td key={b.id} className={cn(ROW_LINE, 'px-3 py-3')}>
+                                  {item || gone ? (
+                                    <PlanCell validated={!!b.validation} item={item} gone={gone} />
+                                  ) : (
+                                    <span className="text-muted-foreground">—</span>
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </Card>
+          </>
+        )}
+      </DetailSheet>
+    </>
   );
 }
 
@@ -1106,37 +1192,51 @@ function PlansOverview({ onOpenBranch }) {
    Activities
    ============================================================ */
 
-/** حضور نشاط: النسبة، و «حاضر من مسجَّل»، و شريط يقرأ بلمحة. */
+/** حضور نشاط: النسبة، و تحتها «حاضر من مسجَّل». */
 function AttendanceMeter({ present, total }) {
   const { t } = useTranslation();
   if (!total)
-    return <span className="max-w-24 shrink-0 text-end text-xs text-muted-foreground">{t('session.notMarked')}</span>;
-  const pct = Math.round((present / total) * 100);
+    return (
+      <span className="max-w-24 shrink-0 text-end text-[0.8125rem] leading-snug text-muted-foreground">
+        {t('session.notMarked')}
+      </span>
+    );
   return (
     <span
       role="img"
       aria-label={t('member.presentOf', { present, total })}
-      className="flex w-20 shrink-0 flex-col gap-1.5 sm:w-32"
+      className="flex shrink-0 flex-col items-end leading-snug"
     >
-      <span className="flex items-baseline justify-between gap-2 text-xs">
-        <RateValue rate={pct} />
-        <span className="tabular-nums text-muted-foreground" dir="ltr">
-          {present}/{total}
-        </span>
+      <RateValue rate={Math.round((present / total) * 100)} className="text-[0.9375rem]" />
+      <span className="text-[0.8125rem] tabular-nums text-muted-foreground" dir="ltr">
+        {present}/{total}
       </span>
-      <ShareBar value={pct} tone="success" />
     </span>
   );
 }
 
-const KIND_BADGE = {
-  visit: ['warning', 'session.kindVisit'],
-  group: ['info', 'session.kindGroup'],
-};
+const KIND_LABEL = { visit: 'session.kindVisit', group: 'session.kindGroup' };
+
+/** «Animateurs …», «Absent …»: names in a row, each keeping its own direction. */
+function NamesLine({ label, tone, people }) {
+  const { t } = useTranslation();
+  if (!people?.length) return null;
+  return (
+    <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
+      <span className={cn('font-semibold', tone ?? 'text-foreground')}>{label}</span>{' '}
+      {people.map((m, i) => (
+        <Fragment key={m.id}>
+          {i > 0 && t('member.listSep')}
+          <bdi>{memberName(m)}</bdi>
+        </Fragment>
+      ))}
+    </p>
+  );
+}
 
 /** A نشاط row: date, title and attendance always visible, participants unfolded on demand. */
-function SessionRow({ s }) {
-  const { t, i18n } = useTranslation();
+function SessionRow({ s, repeat }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   // The فرقة page reads with branches.read alone: a link to a page the account cannot
   // open (a عنصر's file, the نشاط itself) would end on «not found»
@@ -1144,105 +1244,93 @@ function SessionRow({ s }) {
   const canMembers = can('members.read');
   const canSessions = can('sessions.read');
   const excused = s.excused?.length || 0;
-  const kind = KIND_BADGE[s.kind];
+  const kind = KIND_LABEL[s.kind] && t(KIND_LABEL[s.kind]);
 
   return (
-    <li>
+    <li className={ITEM_LINE}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="focus-ring flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-accent/40 sm:gap-4 sm:px-5"
+        className="focus-ring flex min-h-15 w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-start transition-colors hover:bg-accent/40 sm:gap-4 sm:px-5"
       >
-        <span className="flex w-14 shrink-0 flex-col items-center rounded-lg border border-border bg-muted/40 px-1 py-1.5 text-center">
-          <span className="text-lg font-bold leading-none tabular-nums">{Number(s.date.slice(8, 10))}</span>
-          <span className="mt-1 text-[0.6875rem] leading-tight text-muted-foreground">{fmtShortMonth(s.date, i18n.language)}</span>
-        </span>
+        <DayMark iso={s.date} repeat={repeat} />
         <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 font-medium leading-snug sm:line-clamp-1">{s.title}</span>
-          <span className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-            {kind && <Badge variant={kind[0]}>{t(kind[1])}</Badge>}
-            {s.leader && <span dir="auto" className="truncate">{s.leader}</span>}
+          <span className="block text-[1.0625rem] font-medium leading-snug sm:text-[0.9375rem]">
+            <bdi>{s.title}</bdi>
+          </span>
+          <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">
+            {/* A زيارة is titled «زيارة منزلية» unless someone wrote otherwise */}
+            <MetaParts parts={[s.title !== kind && kind, s.leader]} />
           </span>
         </span>
         {s.kind === 'visit' ? (
-          <span className="shrink-0 text-xs text-muted-foreground">
+          <span className="max-w-28 shrink-0 text-end text-[0.8125rem] leading-snug text-muted-foreground">
             {t('session.visitedCount', { count: s.present.length })}
           </span>
         ) : (
           <AttendanceMeter present={s.present.length} total={s.present.length + s.absent.length + excused} />
         )}
         <IconChevronDown
-          className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-180')}
+          className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-180')}
         />
       </button>
 
       {open && (
-        <div className="space-y-3 px-4 pb-4 sm:pe-5 sm:ps-[5.75rem]">
+        <div className="@container space-y-3 px-4 pt-1 pb-5 sm:ps-20 sm:pe-5">
+          {canSessions && (
+            <Link
+              to={`/sessions/${s.id}`}
+              className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded text-sm font-medium text-primary hover:underline sm:min-h-0"
+            >
+              {t('branch.openSession')}
+              <IconArrow className="size-4 rtl:rotate-180" />
+            </Link>
+          )}
           {s.matalib.length > 0 && (
-            <div className="text-xs text-muted-foreground">
-              <span className="font-medium">{t('branch.matalib')}:</span>{' '}
-              <span dir="ltr">{s.matalib.join(' · ')}</span>
-            </div>
+            <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
+              <span className="font-semibold text-foreground">{t('branch.matalib')}</span>{' '}
+              <span dir="ltr" className="tabular-nums">
+                <MetaParts parts={s.matalib} />
+              </span>
+            </p>
           )}
-          {s.animators.length > 0 && (
-            <div className="text-xs text-muted-foreground">
-              <span className="font-medium">{t('branch.animators')}:</span>{' '}
-              {s.animators.map(memberName).join(' · ')}
-            </div>
-          )}
+          <NamesLine label={t('branch.animators')} people={s.animators} />
           {s.present.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('branch.noParticipants')}</p>
           ) : (
-            <ul className="flex flex-wrap gap-1.5">
+            <ul className="grid grid-cols-2 gap-x-4 @xl:grid-cols-3 @4xl:grid-cols-4">
               {s.present.map((m) => {
-                const chip = (
+                const row = 'flex min-h-11 items-center gap-2.5 py-1 text-[0.8125rem] leading-snug sm:min-h-10';
+                const person = (
                   <>
-                    <Avatar photo={m.photo} name={avatarName(m)} className="h-6 w-6 text-[0.6875rem]" />
-                    {memberName(m)}
+                    <Avatar photo={m.photo} name={avatarName(m)} className="size-8 text-xs" />
+                    <bdi className="min-w-0 [overflow-wrap:anywhere]">{memberName(m)}</bdi>
                   </>
                 );
                 return (
                   <li key={m.id}>
                     {canMembers ? (
-                      <Link
-                        to={`/members/${m.id}`}
-                        className="focus-ring flex min-h-11 items-center gap-2 rounded-full border border-border bg-card py-1 pe-3 ps-1 text-xs transition-colors hover:border-primary/35 hover:bg-accent sm:min-h-8"
-                      >
-                        {chip}
+                      <Link to={`/members/${m.id}`} className={cn('focus-ring rounded-lg transition-colors hover:text-primary', row)}>
+                        {person}
                       </Link>
                     ) : (
-                      <span className="flex min-h-8 items-center gap-2 rounded-full border border-border bg-card py-1 pe-3 ps-1 text-xs">
-                        {chip}
-                      </span>
+                      <span className={row}>{person}</span>
                     )}
                   </li>
                 );
               })}
             </ul>
           )}
-          {s.absent.length > 0 && (
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              <span className="font-medium text-destructive">{t('session.absent')}:</span>{' '}
-              {s.absent.map(memberName).join(' · ')}
-            </p>
-          )}
-          {/* A line of text, but a full-height tap on a phone */}
-          {canSessions && (
-            <Link
-              to={`/sessions/${s.id}`}
-              className="focus-ring relative inline-block rounded text-xs font-medium text-primary before:absolute before:-inset-x-2 before:-inset-y-3.5 before:content-[''] hover:underline sm:before:content-none"
-            >
-              {t('branch.openSession')}
-            </Link>
-          )}
+          <NamesLine label={t('session.absent')} tone="text-destructive" people={s.absent} />
+          <NamesLine label={t('session.excused')} tone="text-warning" people={s.excused} />
         </div>
       )}
     </li>
   );
 }
 
-/** أنشطة of the selected فرقة, newest first, paged so a long history stays usable. */
+/** أنشطة of the selected فرقة, newest first, month by month, paged so a long history stays usable. */
 function BranchSessions({ branchId }) {
   const { t } = useTranslation();
   const [limit, setLimit] = useState(10);
@@ -1251,8 +1339,8 @@ function BranchSessions({ branchId }) {
 
   if (res.loading)
     return (
-      <Card className="space-y-3 p-4 sm:p-5">
-        <Skeleton className="h-11" />
+      <Card aria-busy="true" className="space-y-3 p-4 sm:p-5">
+        <Skeleton className="h-11 rounded-xl" />
         <Skeleton className="h-14" />
         <Skeleton className="h-14" />
       </Card>
@@ -1285,10 +1373,16 @@ function BranchSessions({ branchId }) {
           .filter(Boolean)
           .some((v) => String(v).toLowerCase().includes(q))
       );
+  const months = [];
+  for (const s of sessions.slice(0, limit)) {
+    const key = s.date.slice(0, 7);
+    if (months.at(-1)?.key !== key) months.push({ key, rows: [] });
+    months.at(-1).rows.push(s);
+  }
 
   return (
-    <Card className="overflow-hidden">
-      <div className="border-b border-border p-3 sm:p-4">
+    <Card className="overflow-hidden pb-2">
+      <div className="p-4 pb-0 sm:p-5 sm:pb-0">
         <SearchInput
           value={query}
           onChange={(v) => {
@@ -1297,20 +1391,26 @@ function BranchSessions({ branchId }) {
           }}
           autoFocusHotkey={false}
           placeholder={t('branch.searchSessions')}
+          className="[&_input]:bg-field [&_input]:shadow-none [&_input]:inset-ring-0"
         />
       </div>
       {sessions.length === 0 ? (
         <EmptyState icon={<IconCalendar className="h-6 w-6" />} title={t('common.noResults')} />
       ) : (
-        <ul className="divide-y divide-border">
-          {sessions.slice(0, limit).map((s) => (
-            <SessionRow key={s.id} s={s} />
-          ))}
-        </ul>
+        months.map((m) => (
+          <section key={m.key}>
+            <MonthHeading monthKey={m.key} />
+            <ul className="[--line-start:4.5rem] sm:[--line-start:5rem]">
+              {m.rows.map((s, i) => (
+                <SessionRow key={s.id} s={s} repeat={i > 0 && m.rows[i - 1].date === s.date} />
+              ))}
+            </ul>
+          </section>
+        ))
       )}
       {sessions.length > limit && (
-        <div className="border-t border-border p-3 text-center sm:p-4">
-          <Button variant="ghost" size="sm" onClick={() => setLimit((n) => n + 20)}>
+        <div className="px-4 pt-2 text-center">
+          <Button variant="ghost" size="sm" className="text-primary" onClick={() => setLimit((n) => n + 20)}>
             {t('branch.showMore', { count: sessions.length - limit })}
           </Button>
         </div>
@@ -1334,9 +1434,51 @@ function BranchSessions({ branchId }) {
  * الطليعة ذات الفئة العمرية (البراعم: ٥–٦، ٦–٧، ٧–٨) تأخذ عناصرها بسنة ميلادهم:
  * «التوزيع حسب السنّ» يعرض من ليس في طليعة سنّه، ثم ينقلهم — كل أيلول يصعد الجميع.
  */
-// The end of a طليعة row: its edit and delete, or the «بلا طليعة» row's button.
-// One width from sm up, wide enough for that button's longest label.
-const groupRowEnd = 'flex shrink-0 items-center justify-end sm:flex sm:w-44';
+// Where the hairline of a list of people starts: under the name, past the tick and the face
+const pickLine = '[--line-start:6.15rem] sm:[--line-start:6.4rem]';
+const faceLine = '[--line-start:4.25rem] sm:[--line-start:4.5rem]';
+
+/** One عنصر of a list to sort out: ticked by whoever may move him, only read by the others. */
+function MemberLine({ m, checked, onToggle, end, children }) {
+  const Row = onToggle ? 'label' : 'div';
+  return (
+    <li className={ITEM_LINE}>
+      <Row
+        className={cn(
+          'flex min-h-14 items-center gap-3 px-4 py-2 sm:px-5',
+          onToggle && 'cursor-pointer transition-colors hover:bg-accent/40'
+        )}
+      >
+        {onToggle && <input type="checkbox" checked={checked} onChange={onToggle} />}
+        <Avatar photo={m.photo} name={avatarName(m)} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[1.0625rem] font-medium leading-snug sm:text-[0.9375rem]">
+            <bdi>{memberName(m)}</bdi>
+          </span>
+          <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">{children}</span>
+        </span>
+        {end && <span className="shrink-0 text-[0.8125rem] tabular-nums text-muted-foreground">{end}</span>}
+      </Row>
+    </li>
+  );
+}
+
+/** The first faces of a طليعة, one over the other, then how many stand behind them. */
+function FacePile({ people }) {
+  const shown = people.slice(0, 5);
+  return (
+    <span aria-hidden="true" className="flex shrink-0 items-center">
+      {shown.map((m) => (
+        <Avatar key={m.id} photo={m.photo} name={avatarName(m)} className="-ms-1 size-8 text-xs ring-2 ring-field first:ms-0" />
+      ))}
+      {people.length > shown.length && (
+        <span dir="ltr" className="ms-2 text-[0.8125rem] tabular-nums text-muted-foreground">
+          +{people.length - shown.length}
+        </span>
+      )}
+    </span>
+  );
+}
 
 function BranchGroups({ branchId }) {
   const { t } = useTranslation();
@@ -1387,8 +1529,7 @@ function BranchGroups({ branchId }) {
   const outOfRange = (g) =>
     staffing && g.member_count > 0 &&
     (g.member_count < staffing.limits.group_min || g.member_count > staffing.limits.group_max);
-  const activeCount = members.filter((m) => m.status === 'active').length;
-  const unassigned = members.filter((m) => !m.group_id && m.status === 'active').length;
+  const unassigned = members.filter((m) => !m.group_id && m.status === 'active');
 
   // سنّ السنة بساعة الخادم، فالمعاينة تطابق ما سيفعله. التوزيع حسب السنّ للعناصر
   // النشطين وحدهم: من عاد بعد غياب يُوزَّع في المرة التالية.
@@ -1538,10 +1679,13 @@ function BranchGroups({ branchId }) {
 
   if (res.loading)
     return (
-      <Card className="space-y-3 p-4 sm:p-5">
+      <Card aria-busy="true" className="space-y-3 p-4 sm:p-5">
         <Skeleton className="h-10" />
-        <Skeleton className="h-14" />
-        <Skeleton className="h-14" />
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Skeleton className="h-36 rounded-xl" />
+          <Skeleton className="h-36 rounded-xl" />
+          <Skeleton className="h-36 rounded-xl" />
+        </div>
       </Card>
     );
   if (res.error)
@@ -1554,15 +1698,17 @@ function BranchGroups({ branchId }) {
   });
   const shownIds = shown.map((m) => m.id);
   const allShownPicked = shownIds.length > 0 && shownIds.every((id) => picked.has(id));
-  const share = (n) => (activeCount ? (n / activeCount) * 100 : 0);
 
   return (
-    <Card className="overflow-hidden">
-      <div className="flex flex-wrap items-start gap-3 border-b border-border p-4 sm:p-5">
-        <p className="min-w-60 flex-1 text-sm leading-relaxed text-muted-foreground">{t('branch.groupsHint')}</p>
-        {/* Under the hint on a phone, the buttons share its width — one line each when
-            their words are long — instead of two ragged widths */}
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+    <Card className="flex flex-col gap-4 p-4 sm:p-5">
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-3 max-sm:contents">
+        {/* On a phone the explanation closes the page: the طلائع come first */}
+        <p className="min-w-60 flex-1 text-[0.8125rem] leading-relaxed text-muted-foreground max-sm:order-last">
+          {t('branch.groupsHint')}
+        </p>
+        {/* The buttons share the phone's width, without their icons — one line each when
+            their words are long */}
+        <div className="flex flex-wrap items-center gap-2 max-sm:[&_svg]:hidden">
           {groups.length > 0 && (
             <Button size="sm" variant="outline" className="flex-1 sm:flex-none" onClick={() => openAssign()}>
               <IconUsers />
@@ -1570,7 +1716,7 @@ function BranchGroups({ branchId }) {
             </Button>
           )}
           {canEdit && (
-            <Button size="sm" variant="brand" className="flex-1 sm:flex-none" onClick={newGroup}>
+            <Button size="sm" className="flex-1 sm:flex-none" onClick={newGroup}>
               <IconPlus />
               {t('branch.groupNew')}
             </Button>
@@ -1578,141 +1724,133 @@ function BranchGroups({ branchId }) {
         </div>
       </div>
 
-      {staffing && (groups.length > 0 || staffing.count > 0) && (
-        <StaffingAlerts staffing={staffing} canEdit={canEdit} onLimits={() => setLimitsOpen(true)} />
+      {/* من ليس في طليعة سنّه — أول السنة الكشفية يكون الجميع تقريبًا: يصعدون فئةً */}
+      {agePlan.moves.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl bg-warning-soft px-4 py-3">
+          <p className="min-w-52 flex-1 text-sm font-medium leading-snug">
+            {t('branch.groupByAgePending', { count: agePlan.moves.length })}
+          </p>
+          <Button size="sm" variant="outline" onClick={openByAge}>
+            {t(canEdit ? 'branch.groupByAge' : 'branch.groupByAgeView')}
+          </Button>
+        </div>
       )}
 
       {groups.length === 0 ? (
-        <EmptyState icon={<IconUsers className="h-6 w-6" />} title={t('branch.groupsEmpty')}>
+        <EmptyState icon={<IconUsers className="h-6 w-6" />} title={t('branch.groupsEmpty')} className="py-8">
           {t('branch.groupsEmptyHint')}
         </EmptyState>
       ) : (
-        <ul className="divide-y divide-border">
-          {/* من ليس في طليعة سنّه — أول السنة الكشفية يكون الجميع تقريبًا: يصعدون فئةً */}
-          {agePlan.moves.length > 0 && (
-            <li className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-muted/30 px-4 py-3 sm:px-5">
-              <p className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-                <IconSparkles className="h-4 w-4 shrink-0 text-warning" />
-                <span className="min-w-0">{t('branch.groupByAgePending', { count: agePlan.moves.length })}</span>
-              </p>
-              <Button size="sm" variant="outline" className="shrink-0" onClick={openByAge}>
-                {t(canEdit ? 'branch.groupByAge' : 'branch.groupByAgeView')}
-              </Button>
-            </li>
-          )}
-          {groups.map((g) => (
-            <li key={g.id} className="flex items-center gap-3 px-4 py-3 sm:px-5">
-              <div className="grid min-w-0 flex-1 grid-cols-1 items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,20rem)]">
-                {/* The count drops under the name when both do not fit: beside it, it
-                    cut the French ages short («nés en 20…») */}
-                <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 sm:block">
-                  <div className="min-w-0">
-                    <p dir="auto" className="truncate font-medium">{g.name}</p>
-                    {isAgeGroup(g) && (
-                      <p className="truncate text-xs tabular-nums text-muted-foreground">{ageLabel(g)}</p>
-                    )}
-                    {/* عريف الطليعة و مساعدها: أول ما يُسأل عنه في المخيم و المجلس */}
-                    {(() => {
-                      const lead = leadOf(g);
-                      const second = seconderOf(g);
-                      if (!lead && !second && !g.member_count) return null;
-                      return (
-                        <p className="truncate text-xs text-muted-foreground">
-                          {lead ? (
-                            <>
-                              {respLabel(t, lead)}: <bdi className="text-foreground">{memberName(lead)}</bdi>
-                            </>
-                          ) : (
-                            <span className="text-warning">{t('resp.noLead')}</span>
-                          )}
-                          {second && (
-                            <>
-                              {' · '}
-                              {respLabel(t, second)}: <bdi className="text-foreground">{memberName(second)}</bdi>
-                            </>
-                          )}
-                        </p>
-                      );
-                    })()}
+        <>
+          <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(17rem,100%),1fr))] gap-3">
+            {groups.map((g) => {
+              // عريف الطليعة و مساعدها: أول ما يُسأل عنه في المخيم و المجلس
+              const lead = leadOf(g);
+              const second = seconderOf(g);
+              return (
+                <li key={g.id} className="flex min-w-0 flex-col gap-3 rounded-xl bg-field p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="text-[1.0625rem] font-semibold leading-snug">
+                        <bdi>{g.name}</bdi>
+                      </h3>
+                      {isAgeGroup(g) && (
+                        <p className="mt-0.5 text-[0.8125rem] leading-snug tabular-nums text-muted-foreground">{ageLabel(g)}</p>
+                      )}
+                    </div>
+                    <div className="-me-2.5 -mt-2.5 flex shrink-0 text-muted-foreground sm:-me-2 sm:-mt-1.5">
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`${t('resp.title')} — ${g.name}`}
+                        title={t('resp.title')}
+                        onClick={() => setRespGroup(g)}
+                      >
+                        <IconUserCheck />
+                      </Button>
+                      {canEdit && (
+                        <>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={`${t('branch.groupEdit')} — ${g.name}`}
+                            title={t('branch.groupEdit')}
+                            onClick={() =>
+                              openEditor({ id: g.id, name: g.name, age_from: g.age_from ?? '', age_to: g.age_to ?? '' })
+                            }
+                          >
+                            <IconPencil />
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={`${t('branch.groupDelete')} — ${g.name}`}
+                            title={t('branch.groupDelete')}
+                            onClick={() => removeGroup(g)}
+                          >
+                            <IconTrash />
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <p
-                    className={cn(
-                      'shrink-0 text-xs tabular-nums text-muted-foreground',
-                      outOfRange(g) && 'font-medium text-warning'
-                    )}
-                  >
-                    {t('branch.groupMembers', { count: g.member_count })}
-                  </p>
-                </div>
-                <ShareBar value={share(g.member_count)} />
-              </div>
-              {/* From sm up every row ends on the same width as the «بلا طليعة» row's
-                  button, so the bars line up and compare */}
-              <div className={groupRowEnd}>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={`${t('resp.title')} — ${g.name}`}
-                  title={t('resp.title')}
-                  onClick={() => setRespGroup(g)}
-                >
-                  <IconUserCheck />
-                </Button>
-                {canEdit && (
-                    <>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label={`${t('branch.groupEdit')} — ${g.name}`}
-                        title={t('branch.groupEdit')}
-                        onClick={() =>
-                          openEditor({ id: g.id, name: g.name, age_from: g.age_from ?? '', age_to: g.age_to ?? '' })
-                        }
-                      >
-                        <IconPencil />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label={`${t('branch.groupDelete')} — ${g.name}`}
-                        title={t('branch.groupDelete')}
-                        onClick={() => removeGroup(g)}
-                      >
-                        <IconTrash />
-                      </Button>
-                    </>
+                  {(lead || second || g.member_count > 0) && (
+                    <div className="space-y-1 text-[0.8125rem] leading-snug text-muted-foreground">
+                      {lead ? (
+                        <p>
+                          {respLabel(t, lead)} <bdi className="font-medium text-foreground">{memberName(lead)}</bdi>
+                        </p>
+                      ) : (
+                        <p className="font-semibold text-warning">{t('resp.noLead')}</p>
+                      )}
+                      {second && (
+                        <p>
+                          {respLabel(t, second)} <bdi className="font-medium text-foreground">{memberName(second)}</bdi>
+                        </p>
+                      )}
+                    </div>
                   )}
-              </div>
-            </li>
-          ))}
+                  <div className="mt-auto flex items-center justify-between gap-3">
+                    <p
+                      className={cn(
+                        'text-[0.8125rem] tabular-nums',
+                        outOfRange(g) ? 'font-semibold text-warning' : 'text-muted-foreground'
+                      )}
+                    >
+                      {t('branch.groupMembers', { count: g.member_count })}
+                    </p>
+                    <FacePile people={members.filter((m) => m.group_id === g.id && m.status === 'active')} />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
 
           {/* بلا طليعة: أول ما يُبحث عنه عند التوزيع، فالسطر يفتح النافذة عليهم وحدهم */}
-          <li className="flex items-center gap-3 bg-muted/30 px-4 py-3 sm:px-5">
-            {unassigned > 0 ? (
-              <>
-                <div className="grid min-w-0 flex-1 grid-cols-1 items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,20rem)]">
-                  <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 sm:block">
-                    <p className="truncate font-medium text-warning">{t('branch.groupNone')}</p>
-                    <p className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                      {t('branch.groupMembers', { count: unassigned })}
-                    </p>
-                  </div>
-                  <ShareBar value={share(unassigned)} tone="warning" />
-                </div>
-                <div className={groupRowEnd}>
-                  <Button size="sm" variant="ghost" onClick={() => openAssign('none')}>
-                    {t(canEdit ? 'branch.groupAssignOpen' : 'branch.groupAssignView')}
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <p className="flex items-center gap-2 text-sm text-success">
-                <IconCheck className="h-4 w-4" />
-                {t('branch.groupAllAssigned')}
-              </p>
-            )}
-          </li>
-        </ul>
+          {unassigned.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-field py-2.5 ps-4 pe-2">
+              <div className="min-w-32 flex-1">
+                <p className="text-[1.0625rem] font-semibold leading-snug text-warning sm:text-[0.9375rem]">{t('branch.groupNone')}</p>
+                <p className="text-[0.8125rem] leading-snug tabular-nums text-muted-foreground">
+                  {t('branch.groupMembers', { count: unassigned.length })}
+                </p>
+              </div>
+              <FacePile people={unassigned} />
+              <Button size="sm" variant="ghost" className="text-primary max-sm:-ms-3" onClick={() => openAssign('none')}>
+                {t(canEdit ? 'branch.groupAssignOpen' : 'branch.groupAssignView')}
+              </Button>
+            </div>
+          ) : (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <IconCheck className="size-4 text-success" strokeWidth={2.5} />
+              {t('branch.groupAllAssigned')}
+            </p>
+          )}
+        </>
+      )}
+
+      {staffing && (groups.length > 0 || staffing.count > 0) && (
+        <StaffingAlerts staffing={staffing} canEdit={canEdit} onLimits={() => setLimitsOpen(true)} />
       )}
 
       <ResponsibilitiesDialog
@@ -1737,15 +1875,53 @@ function BranchGroups({ branchId }) {
         title={t('branch.groupAssignTitle')}
         description={t('branch.groupAssignHint')}
         size="lg"
+        // The names are ticked anywhere in a long list; what to do with them stays in reach
+        footer={
+          canEdit && picked.size > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="-ms-2.5 text-muted-foreground"
+                onClick={() => setPicked(new Set())}
+                aria-label={t('common.clearSelection')}
+                title={t('common.clearSelection')}
+              >
+                <IconX />
+              </Button>
+              <span role="status" className="flex-1 whitespace-nowrap text-sm font-medium">
+                {t('branch.groupSelected', { count: picked.size })}
+              </span>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 max-sm:w-full sm:flex">
+                <Select
+                  className="min-w-0 sm:w-auto"
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                  aria-label={t('branch.groupMoveTo')}
+                >
+                  <option value="">{t('branch.groupNone')}</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </Select>
+                <Button loading={moving} onClick={moveSelected}>
+                  {t('branch.groupMove')}
+                </Button>
+              </div>
+            </div>
+          ) : undefined
+        }
       >
-        {/* البحث و الفلترة يلتصقان بالأعلى، و شريط النقل بالأسفل: الاسم المؤشَّر في
-            وسط قائمة طويلة لا يفرض صعودًا و لا نزولًا. */}
-        <div className="sticky -top-4 z-10 -mx-4 flex flex-wrap gap-2 bg-card px-4 pb-2 pt-1 sm:-top-5 sm:-mx-5 sm:px-5">
+        {/* The search stays at the top of a long list, whose rows run to both edges */}
+        <div className="sticky -top-4 z-10 -mx-4 flex flex-wrap gap-2 bg-card px-4 pt-1 pb-2 sm:-top-5 sm:-mx-5 sm:px-5">
           <SearchInput
             value={query}
             onChange={setQuery}
             autoFocusHotkey={false}
             placeholder={t('branch.groupSearch')}
+            className="[&_input]:bg-field [&_input]:shadow-none [&_input]:inset-ring-0"
           />
           <Select
             className="w-auto"
@@ -1766,82 +1942,33 @@ function BranchGroups({ branchId }) {
         {shown.length === 0 ? (
           <p className="py-3 text-sm text-muted-foreground">{t('common.noResults')}</p>
         ) : (
-          <ul className="divide-y divide-border">
+          <>
             {canEdit && (
-              <li>
-                <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium sm:min-h-10">
-                  <input
-                    type="checkbox"
-                    checked={allShownPicked}
-                    onChange={() => toggleAllShown(shownIds, allShownPicked)}
-                  />
-                  {t('branch.groupSelectAll', { count: shown.length })}
-                </label>
-              </li>
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium sm:min-h-10">
+                <input
+                  type="checkbox"
+                  checked={allShownPicked}
+                  onChange={() => toggleAllShown(shownIds, allShownPicked)}
+                />
+                {t('branch.groupSelectAll', { count: shown.length })}
+              </label>
             )}
-            {shown.map((m) => (
-              <li key={m.id} className="flex items-center gap-3 py-2">
-                {canEdit ? (
-                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
-                    <input
-                      type="checkbox"
-                      checked={picked.has(m.id)}
-                      onChange={() => togglePick(m.id)}
-                    />
-                    <Avatar photo={m.photo} name={avatarName(m)} className="h-8 w-8" />
-                    <span dir="auto" className="min-w-0 flex-1 truncate text-sm">
-                      {memberName(m)}
-                      {m.status !== 'active' && (
-                        <span className="ms-1.5 text-xs text-muted-foreground">
-                          ({t('member.inactive')})
-                        </span>
-                      )}
-                    </span>
-                  </label>
-                ) : (
-                  <>
-                    <Avatar photo={m.photo} name={avatarName(m)} className="h-8 w-8" />
-                    <span dir="auto" className="min-w-0 flex-1 truncate text-sm">
-                      {memberName(m)}
-                    </span>
-                  </>
-                )}
-                <Badge variant="outline" className="max-w-24 shrink">
-                  <span className="truncate">
-                    {groups.find((g) => g.id === m.group_id)?.name || t('branch.groupNone')}
-                  </span>
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {canEdit && picked.size > 0 && (
-          <div className="sticky -bottom-4 z-10 -mx-4 mt-2 flex flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-2.5 sm:-bottom-5 sm:-mx-5 sm:px-5">
-            <span className="text-sm font-medium">
-              {t('branch.groupSelected', { count: picked.size })}
-            </span>
-            <span className="hidden grow sm:block" />
-            <Select
-              className="w-auto"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              aria-label={t('branch.groupMoveTo')}
-            >
-              <option value="">{t('branch.groupNone')}</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </Select>
-            <Button size="sm" variant="brand" loading={moving} onClick={moveSelected}>
-              {t('branch.groupMove')}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>
-              {t('common.cancel')}
-            </Button>
-          </div>
+            <ul className={cn('-mx-4 sm:-mx-5', canEdit ? pickLine : faceLine)}>
+              {shown.map((m) => {
+                const at = groups.find((g) => g.id === m.group_id);
+                return (
+                  <MemberLine key={m.id} m={m} checked={picked.has(m.id)} onToggle={canEdit ? () => togglePick(m.id) : null}>
+                    {at ? (
+                      <bdi>{at.name}</bdi>
+                    ) : (
+                      <span className={m.status === 'active' ? 'font-medium text-warning' : undefined}>{t('branch.groupNone')}</span>
+                    )}
+                    {m.status !== 'active' && <><Sep />{t('member.inactive')}</>}
+                  </MemberLine>
+                );
+              })}
+            </ul>
+          </>
         )}
       </Dialog>
 
@@ -1857,7 +1984,7 @@ function BranchGroups({ branchId }) {
               <Button variant="outline" onClick={() => setByAge(null)}>
                 {t('common.cancel')}
               </Button>
-              <Button variant="brand" loading={applying} disabled={!byAge?.size} onClick={applyByAge}>
+              <Button loading={applying} disabled={!byAge?.size} onClick={applyByAge}>
                 {t('branch.groupByAgeApply', { count: byAge?.size || 0 })}
               </Button>
             </div>
@@ -1865,46 +1992,43 @@ function BranchGroups({ branchId }) {
         }
       >
         {agePlan.moves.length === 0 ? (
-          <p className="flex items-center gap-2 py-1 text-sm text-success">
-            <IconCheck className="h-4 w-4" />
+          <p className="flex items-center gap-2 py-1 text-sm">
+            <IconCheck className="size-4 text-success" strokeWidth={2.5} />
             {t('branch.groupByAgeDone')}
           </p>
         ) : (
-          <ul className="divide-y divide-border">
+          <ul className={cn('-mx-4 -mt-2 sm:-mx-5', canEdit ? pickLine : faceLine)}>
             {agePlan.moves.map(({ member: m, to }) => (
-              <li key={m.id} className="flex items-center gap-3 py-2">
-                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
-                  {canEdit && (
-                    <input type="checkbox" checked={!!byAge?.has(m.id)} onChange={() => toggleByAge(m.id)} />
-                  )}
-                  <Avatar photo={m.photo} name={avatarName(m)} className="h-8 w-8" />
-                  <span className="min-w-0 flex-1">
-                    <span dir="auto" className="block truncate text-sm">{memberName(m)}</span>
-                    {/* As in الترفيعات: the arrow is only drawn, and turns with the reading direction */}
-                    <span className="sr-only">
-                      {t('promotion.transition', { from: groupNameOf(m.group_id), to: to.name })}
-                    </span>
-                    <span aria-hidden="true" className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                      <bdi className="min-w-0 truncate">{groupNameOf(m.group_id)}</bdi>
-                      <IconArrow className="h-3 w-3 shrink-0 rtl:rotate-180" />
-                      <bdi className="min-w-0 truncate font-medium text-foreground">{to.name}</bdi>
-                    </span>
-                  </span>
-                </label>
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                  {String(m.birth_date).slice(0, 4)}
+              <MemberLine
+                key={m.id}
+                m={m}
+                checked={!!byAge?.has(m.id)}
+                onToggle={canEdit ? () => toggleByAge(m.id) : null}
+                end={String(m.birth_date).slice(0, 4)}
+              >
+                {/* As in الترفيعات: the arrow is only drawn, and turns with the reading direction */}
+                <span className="sr-only">{t('promotion.transition', { from: groupNameOf(m.group_id), to: to.name })}</span>
+                <span aria-hidden="true" className="flex flex-wrap items-center gap-x-1.5">
+                  <bdi>{groupNameOf(m.group_id)}</bdi>
+                  <IconArrow className="size-3.5 shrink-0 rtl:rotate-180" />
+                  <bdi className="font-medium text-foreground">{to.name}</bdi>
                 </span>
-              </li>
+              </MemberLine>
             ))}
           </ul>
         )}
         {/* بلا تاريخ ميلاد لا سنّ: يبقون حيث هم حتى يُكتب التاريخ في ملفّهم أو يُوزَّعوا يدويًا */}
         {agePlan.undated.length > 0 && (
-          <div className="mt-4 space-y-1.5 border-t border-border pt-3">
-            <p className="text-sm font-medium">{t('branch.groupByAgeUndated', { count: agePlan.undated.length })}</p>
-            <p className="text-xs text-muted-foreground">{t('branch.groupByAgeUndatedHint')}</p>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              {agePlan.undated.map((m) => memberName(m)).join(t('member.listSep'))}
+          <div className="mt-4 space-y-1 rounded-xl bg-field p-4">
+            <p className="text-sm font-semibold">{t('branch.groupByAgeUndated', { count: agePlan.undated.length })}</p>
+            <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">{t('branch.groupByAgeUndatedHint')}</p>
+            <p className="pt-1 text-[0.8125rem] leading-relaxed">
+              {agePlan.undated.map((m, i) => (
+                <Fragment key={m.id}>
+                  {i > 0 && t('member.listSep')}
+                  <bdi>{memberName(m)}</bdi>
+                </Fragment>
+              ))}
             </p>
           </div>
         )}
@@ -1915,8 +2039,18 @@ function BranchGroups({ branchId }) {
         onClose={() => setEditing(null)}
         title={t(editing?.id ? 'branch.groupEdit' : 'branch.groupNew')}
         size="sm"
+        footer={
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+            <Button variant="outline" onClick={() => setEditing(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" form="branch-group-form" disabled={saving}>
+              {t('common.save')}
+            </Button>
+          </div>
+        }
       >
-        <form onSubmit={saveGroup} className="space-y-4">
+        <form id="branch-group-form" onSubmit={saveGroup} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="group_name">{t('branch.groupName')}</Label>
             <Input
@@ -1958,7 +2092,7 @@ function BranchGroups({ branchId }) {
                 onChange={(e) => setEditing((g) => ({ ...g, age_to: e.target.value }))}
               />
             </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
+            <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
               {(() => {
                 if (editing?.age_from === '' && editing?.age_to === '') return t('branch.groupAgeManual');
                 const range = {
@@ -1971,15 +2105,11 @@ function BranchGroups({ branchId }) {
               })()}
             </p>
           </div>
-          {dialogError && <p className="text-sm text-destructive">{dialogError}</p>}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button type="button" variant="outline" onClick={() => setEditing(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" variant="brand" disabled={saving}>
-              {t('common.save')}
-            </Button>
-          </div>
+          {dialogError && (
+            <p role="alert" className="text-sm font-medium text-destructive">
+              {dialogError}
+            </p>
+          )}
         </form>
       </Dialog>
     </Card>
@@ -2002,21 +2132,19 @@ function BranchMatalib({ b }) {
     );
   const pct = Math.round((count / total) * 100);
   return (
-    <Card className="space-y-4 p-4 sm:p-5">
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-sm text-muted-foreground">{t('branch.matalibHint')}</p>
-          <p className="text-sm tabular-nums">
-            <span className="font-semibold">
+    <Card className="space-y-6 p-4 sm:p-5">
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h3 className="text-[1.0625rem] font-semibold">{t('branch.matalibHint')}</h3>
+          <p dir="ltr" className="text-[0.8125rem] tabular-nums text-muted-foreground">
+            <span className="text-[0.9375rem] font-semibold text-foreground">
               {count}/{total}
             </span>
-            <span className="text-muted-foreground"> · </span>
-            <span dir="ltr" className="text-muted-foreground">
-              {pct}%
-            </span>
+            <Sep />
+            {pct}%
           </p>
         </div>
-        <ProgressBar value={pct} label={t('branch.matalibProgress')} className="h-2" />
+        <ProgressBar sun value={pct} label={t('branch.matalibProgress')} />
       </div>
       <BranchRequirementGrid branchId={b.id} total={total} selected={covered} label={t('branch.matalibProgress')} />
     </Card>
@@ -2027,40 +2155,39 @@ function BranchMatalib({ b }) {
    مالية الفرقة
    ============================================================ */
 
-const moneyRowClass = 'flex w-full items-center gap-3 px-4 py-3 text-start sm:px-5';
+const moneyRowClass = 'flex min-h-15 w-full items-center gap-3 px-4 py-2.5 text-start sm:gap-4 sm:px-5';
 const moneyRowActive = 'focus-ring transition-colors hover:bg-accent/40 focus-visible:[outline-offset:-2px]!';
+const moneyLines = '[--line-start:4.5rem] sm:[--line-start:5rem]';
+// The size of the key figures (Figure, ui.jsx), here at the head of a card with its actions
+const moneyFigure = 'mt-0.5 text-[1.625rem] font-semibold leading-tight tracking-[-0.025em] tabular-nums';
 
 /**
- * One line of a فرقة's money, a مصروف or a تبرّع: its mark, what it is, its facts and
+ * One line of a فرقة's money, a مصروف or a تبرّع: its day, what it is, its facts and
  * its amount. It opens for correction (`onEdit`) when it was written for the فرقة's
  * caisse and the قائد holds it; otherwise it leads (`to`) to its نشاط or to the caisse.
  */
-function MoneyRow({ mark, title, badge, meta, amount, onEdit, editLabel, to }) {
+function MoneyRow({ date, sub, repeat, title, owed, meta, amount, onEdit, editLabel, to }) {
+  const { t } = useTranslation();
   const body = (
     <>
-      {mark}
+      <DayMark iso={date} sub={sub} repeat={repeat} />
       <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-medium">{title}</span>
-          {badge}
+        <span className="block text-[1.0625rem] font-medium leading-snug [overflow-wrap:anywhere] sm:text-[0.9375rem]">
+          <bdi>{title}</bdi>
         </span>
-        {/* Each fact stays whole: the line breaks between them, never inside a short one */}
-        <span className="block text-xs text-muted-foreground">
-          {meta.map((m, i) => (
-            <Fragment key={i}>
-              {i > 0 && ' · '}
-              <bdi className={m.length <= 24 ? 'whitespace-nowrap' : undefined}>{m}</bdi>
-            </Fragment>
-          ))}
+        <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">
+          <MetaParts
+            parts={[owed && <span className="font-semibold text-warning">{t('treasury.statusOwed')}</span>, ...meta]}
+          />
         </span>
       </span>
       {amount}
     </>
   );
   return (
-    <li>
+    <li className={ITEM_LINE}>
       {onEdit ? (
-        <button type="button" onClick={onEdit} aria-label={editLabel} className={cn(moneyRowClass, moneyRowActive)}>
+        <button type="button" onClick={onEdit} aria-label={editLabel} className={cn(moneyRowClass, moneyRowActive, 'cursor-pointer')}>
           {body}
         </button>
       ) : to ? (
@@ -2073,10 +2200,6 @@ function MoneyRow({ mark, title, badge, meta, amount, onEdit, editLabel, to }) {
     </li>
   );
 }
-
-const RowMark = ({ className, children }) => (
-  <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-full', className)}>{children}</span>
-);
 
 /**
  * A فرقة's money: what its caisse holds now; what was given to it — its أنشطة's
@@ -2097,7 +2220,7 @@ function BranchMoney({ branchId }) {
 
   if (res.loading)
     return (
-      <div className="space-y-4">
+      <div aria-busy="true" className="space-y-4">
         <Skeleton className="h-32 rounded-2xl" />
         <Skeleton className="h-56 rounded-2xl" />
       </div>
@@ -2137,23 +2260,23 @@ function BranchMoney({ branchId }) {
   );
 
   // The tab on paper: its caisse, its تبرعات and its مصاريف
-  const exportButton = <ExportPdfButton kind="branch-money" id={branchId} compact />;
+  const exportButton = <ExportPdfButton kind="branch-money" id={branchId} compact size="sm" />;
 
   // What the فرقة's own caisse holds now, for whoever sees it — the way to it, and what
   // its holder writes in it from here. Without it, the export stands alone above.
   const caisseCard = caisse ? (
-    <Card className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4 sm:px-5">
-      <div className="min-w-0 flex-1 space-y-1">
-        <p className="text-xs font-medium text-muted-foreground">{t('branch.caisse')}</p>
+    <Card className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4 sm:p-5">
+      <div className="min-w-0 flex-1">
+        <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('branch.caisse')}</p>
         {caisse.opened ? (
-          <p className={cn('text-xl font-bold tabular-nums', caisse.balance < 0 && 'text-destructive')}>
+          <p className={cn(moneyFigure, caisse.balance < 0 && 'text-destructive')}>
             <span dir="ltr">{caisse.balance < 0 ? `−${fmtAmount(-caisse.balance)}` : fmtAmount(caisse.balance)}</span>
           </p>
         ) : (
-          <p className="text-sm text-muted-foreground">{t('branch.caisseNotOpen')}</p>
+          <p className="mt-0.5 text-sm text-muted-foreground">{t('branch.caisseNotOpen')}</p>
         )}
         {caisse.owed > 0 && (
-          <p className="text-xs font-medium text-warning">
+          <p className="mt-0.5 text-[0.8125rem] font-semibold text-warning">
             {t('treasury.owedSummary', { amount: fmtAmount(caisse.owed) })}
           </p>
         )}
@@ -2175,7 +2298,7 @@ function BranchMoney({ branchId }) {
             <span className="sm:hidden">{t('treasury.addDonationShort')}</span>
             <span className="hidden sm:inline">{t('treasury.addDonation')}</span>
           </Button>
-          <Button size="sm" variant="brand" onClick={() => setDialog({ direction: 'out', entry: null })}>
+          <Button size="sm" onClick={() => setDialog({ direction: 'out', entry: null })}>
             <IconPlus />
             <span className="sm:hidden">{t('treasury.addExpenseShort')}</span>
             <span className="hidden sm:inline">{t('treasury.addExpense')}</span>
@@ -2200,6 +2323,7 @@ function BranchMoney({ branchId }) {
       </div>
     );
 
+  const thisYear = String(new Date().getFullYear());
   const given = donations.reduce((n, x) => n + x.amount, 0);
   const categories = OUT_CATEGORIES.map((k) => ({ key: k, amount: summary.by_category[k] }))
     .filter((c) => c.amount > 0)
@@ -2212,32 +2336,31 @@ function BranchMoney({ branchId }) {
       {caisseCard}
 
       {donations.length > 0 && (
-        <Card className="overflow-hidden">
-          <div className="flex items-baseline justify-between gap-3 px-4 py-3 sm:px-5">
-            <h3 className="font-semibold">{t('branch.donations')}</h3>
-            <p dir="ltr" className="text-sm font-semibold tabular-nums text-success">
+        <Card className="overflow-hidden pb-1.5">
+          <div className="flex items-baseline justify-between gap-3 px-4 pt-4 pb-1.5 sm:px-5 sm:pt-5">
+            <h3 className="text-[1.0625rem] font-semibold">{t('branch.donations')}</h3>
+            <p dir="ltr" className="text-[0.9375rem] font-semibold tabular-nums text-success">
               +{fmtAmount(given)}
             </p>
           </div>
-          <ul className="divide-y divide-border border-t border-border">
-            {donations.map((x) => {
+          <ul className={moneyLines}>
+            {donations.map((x, i) => {
               // A note says what the don was for; without one, the line is simply «Don»
               const title = x.label || t('treasury.donation');
               return (
                 <MoneyRow
                   key={x.key}
-                  mark={
-                    <RowMark className="bg-success-soft text-success">
-                      <IconHandHeart />
-                    </RowMark>
-                  }
+                  date={x.date}
+                  sub="month"
+                  repeat={i > 0 && donations[i - 1].date === x.date}
                   title={title}
                   meta={[
-                    fmtDate(x.date),
+                    // The day at the head of the line does not say its year
+                    x.date.slice(0, 4) !== thisYear && x.date.slice(0, 4),
                     x.session_title && t('treasury.forSession', { title: x.session_title }),
-                  ].filter(Boolean)}
+                  ]}
                   amount={
-                    <span dir="ltr" className="shrink-0 font-semibold tabular-nums text-success">
+                    <span dir="ltr" className="shrink-0 text-[0.9375rem] font-semibold tabular-nums text-success">
                       +{fmtAmount(x.amount)}
                     </span>
                   }
@@ -2252,19 +2375,23 @@ function BranchMoney({ branchId }) {
       )}
 
       {expenses.length > 0 && (
-        <>
-          <Card className="grid grid-cols-1 gap-px overflow-hidden bg-border sm:grid-cols-2">
-            <Stat label={t('branch.expensesTotal')} className="sm:p-5">
-              <p className="text-3xl font-bold tracking-tight tabular-nums">{fmtAmount(summary.total)}</p>
-              <p className="text-xs text-muted-foreground">{t('branch.expensesCount', { count: expenses.length })}</p>
+        <Card className="overflow-hidden pb-1.5">
+          <div className="grid gap-x-10 gap-y-4 p-4 pb-0 sm:grid-cols-2 sm:p-5 sm:pb-0">
+            <div>
+              <h3 className="text-[0.8125rem] leading-snug text-muted-foreground">{t('branch.expensesTotal')}</h3>
+              <p className={moneyFigure}>{fmtAmount(summary.total)}</p>
+              <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+                {t('branch.expensesCount', { count: expenses.length })}
+              </p>
               {summary.owed > 0 && (
-                <p className="text-xs font-medium text-warning">
+                <p className="mt-0.5 text-[0.8125rem] font-semibold leading-snug text-warning">
                   {t('branch.expensesOwed', { amount: fmtAmount(summary.owed) })}
                 </p>
               )}
-            </Stat>
-            <Stat label={t('branch.expensesByCategory')} className="sm:p-5">
-              <dl className="space-y-1 text-sm">
+            </div>
+            <div className="max-sm:rounded-xl max-sm:bg-field max-sm:p-4">
+              <h4 className="text-sm font-semibold sm:text-[0.8125rem]">{t('branch.expensesByCategory')}</h4>
+              <dl className="mt-1.5 space-y-1 text-[0.8125rem]">
                 {categories.map((c) => (
                   <div key={c.key} className="flex items-baseline justify-between gap-3">
                     <dt className="min-w-0 text-muted-foreground">{t(`treasury.cat_${c.key}`)}</dt>
@@ -2272,53 +2399,41 @@ function BranchMoney({ branchId }) {
                   </div>
                 ))}
               </dl>
-            </Stat>
-          </Card>
+            </div>
+          </div>
 
-          <Card className="divide-y divide-border overflow-hidden">
-            {months.map((m) => (
-              <section key={m.key} aria-label={fmtMonth(m.key, lng)}>
-                <div className="flex items-baseline justify-between gap-3 border-b border-border bg-muted/30 px-4 py-2 sm:px-5">
-                  <h3 className="text-sm font-semibold">{fmtMonth(m.key, lng)}</h3>
-                  <p dir="ltr" className="text-xs font-medium tabular-nums text-muted-foreground">
-                    −{fmtAmount(m.out)}
-                  </p>
-                </div>
-                <ul className="divide-y divide-border">
-                  {m.rows.map((x) => {
-                    const owed = !x.paid_on;
-                    return (
-                      <MoneyRow
-                        key={x.key}
-                        mark={
-                          <RowMark className={owed ? 'bg-warning-soft text-warning' : 'bg-muted text-muted-foreground'}>
-                            <IconReceipt />
-                          </RowMark>
-                        }
-                        title={x.label}
-                        badge={owed && <Badge variant="warning">{t('treasury.statusOwed')}</Badge>}
-                        meta={[
-                          fmtDate(x.spent_on),
-                          t(`treasury.cat_${x.category}`),
-                          x.session_title && t('treasury.forSession', { title: x.session_title }),
-                          x.owed_to && t(owed ? 'treasury.owedRowTo' : 'treasury.paidRowTo', { name: x.owed_to }),
-                        ].filter(Boolean)}
-                        amount={
-                          <span dir="ltr" className="shrink-0 font-semibold tabular-nums">
-                            {fmtAmount(x.amount)}
-                          </span>
-                        }
-                        onEdit={editOf(x)}
-                        editLabel={`${t('common.edit')} — ${x.label} ${fmtAmount(x.amount)}`}
-                        to={linkOf(x)}
-                      />
-                    );
-                  })}
-                </ul>
-              </section>
-            ))}
-          </Card>
-        </>
+          {months.map((m) => (
+            <section key={m.key} aria-label={fmtMonth(m.key, lng)}>
+              <MonthHeading monthKey={m.key}>
+                <span dir="ltr">−{fmtAmount(m.out)}</span>
+              </MonthHeading>
+              <ul className={moneyLines}>
+                {m.rows.map((x, i) => (
+                  <MoneyRow
+                    key={x.key}
+                    date={x.spent_on}
+                    repeat={i > 0 && m.rows[i - 1].spent_on === x.spent_on}
+                    title={x.label}
+                    owed={!x.paid_on}
+                    meta={[
+                      t(`treasury.cat_${x.category}`),
+                      x.session_title && t('treasury.forSession', { title: x.session_title }),
+                      x.owed_to && t(x.paid_on ? 'treasury.paidRowTo' : 'treasury.owedRowTo', { name: x.owed_to }),
+                    ]}
+                    amount={
+                      <span dir="ltr" className="shrink-0 text-[0.9375rem] font-semibold tabular-nums">
+                        {fmtAmount(x.amount)}
+                      </span>
+                    }
+                    onEdit={editOf(x)}
+                    editLabel={`${t('common.edit')} — ${x.label} ${fmtAmount(x.amount)}`}
+                    to={linkOf(x)}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))}
+        </Card>
       )}
       {entryDialog}
     </div>
@@ -2329,191 +2444,267 @@ function BranchMoney({ branchId }) {
    Page
    ============================================================ */
 
-/** Plan status mark on a فرقة tile: approved, or still a draft. */
-function PlanMark({ plan }) {
+/** Plan status beside a فرقة's name: approved, or still a draft. On the chosen chip it takes its ink. */
+function PlanMark({ plan, onInk }) {
   const { t } = useTranslation();
   if (!plan?.total) return null;
   const ok = !!plan.validation;
   const label = `${t('branch.planTitle')}: ${t(ok ? 'branch.planValidatedShort' : 'branch.planDraftShort')}`;
   return (
-    <span
-      title={label}
-      className={cn(
-        'flex h-5 w-5 shrink-0 items-center justify-center rounded-full',
-        ok ? 'bg-success-soft text-success' : 'bg-warning-soft text-warning'
-      )}
-    >
-      {ok ? <IconCheck className="h-3 w-3" /> : <IconClock className="h-3 w-3" />}
+    <span title={label} className={cn('shrink-0', !onInk && (ok ? 'text-success' : 'text-warning'))}>
+      {ok ? <IconCheck className="size-3.5" strokeWidth={2.75} /> : <IconClock className="size-3.5" strokeWidth={2.25} />}
       <span className="sr-only">{label}</span>
     </span>
   );
 }
 
-const tileClass = (on) =>
+const chipClass = (on) =>
   cn(
-    'focus-ring flex min-w-[9rem] flex-1 shrink-0 snap-start cursor-pointer flex-col justify-between gap-4 rounded-xl border p-3 text-start transition-[border-color,background-color,box-shadow] duration-150',
-    on
-      ? 'border-primary bg-card shadow-sm ring-1 ring-primary'
-      : 'border-border bg-card shadow-xs hover:border-primary/35 hover:bg-accent/40'
+    'focus-ring flex min-h-14 shrink-0 snap-start cursor-pointer flex-col justify-center gap-0.5 whitespace-nowrap rounded-xl px-3.5 text-start transition-[color,background-color,scale] duration-150 active:scale-[0.97]',
+    on ? 'bg-foreground text-background' : 'bg-card/70 hover:bg-card'
   );
+const chipName = 'flex items-center gap-1.5 text-[0.9375rem] font-semibold leading-snug';
+const chipFacts = (on) => cn('text-[0.8125rem] leading-snug tabular-nums', !on && 'text-muted-foreground');
 
-/** One فرقة in the switcher: it selects, and it compares at a glance. */
-function BranchTile({ b, plan, selected, onSelect }) {
+/** One فرقة in the switcher: its name and its plan, then how many they are and how present. */
+function BranchChip({ b, plan, selected, onSelect }) {
   const { t, i18n } = useTranslation();
   return (
-    <button type="button" aria-pressed={selected} onClick={onSelect} className={tileClass(selected)}>
-      <span className="flex w-full items-center justify-between gap-2">
-        <span className={cn('truncate text-sm font-semibold', selected && 'text-primary')}>
-          {branchName(b, i18n.language)}
-        </span>
-        <PlanMark plan={plan} />
+    <button type="button" aria-pressed={selected} onClick={onSelect} className={chipClass(selected)}>
+      <span className={chipName}>
+        <bdi>{branchName(b, i18n.language)}</bdi>
+        <PlanMark plan={plan} onInk={selected} />
       </span>
-      <span className="flex w-full items-end justify-between gap-3">
-        <span className="leading-none">
-          <span className="block text-2xl font-bold leading-none tabular-nums">{b.members.active}</span>
-          <span className="mt-1.5 block text-xs text-muted-foreground">{t('settings.members')}</span>
-        </span>
-        <span className="text-end leading-none">
-          <span className="block text-sm leading-none">
-            <RateValue rate={b.attendance.rate} />
-          </span>
-          <span className="mt-1.5 block text-xs text-muted-foreground">{t('member.attendance')}</span>
-        </span>
+      <span className={chipFacts(selected)}>
+        <span className="sr-only">{t('branch.members')}: </span>
+        {b.members.active}
+        {b.attendance.rate != null && (
+          <>
+            <Sep />
+            <span className="sr-only">{t('member.attendance')}: </span>
+            <RateValue rate={b.attendance.rate} className={selected ? 'text-background' : undefined} />
+          </>
+        )}
       </span>
     </button>
   );
 }
 
-/** Name, ages, last نشاط and the قادة of the selected فرقة. */
-function BranchHead({ b }) {
-  const { t, i18n } = useTranslation();
-  // Links only where the account may follow them: without the right, the قائد's
-  // file or the نشاط would answer «not found»
-  const { can } = usePerms();
-  const canLeaders = can('leaders.read');
-  const canSessions = can('sessions.read');
-  // Empty مسؤوليات are hidden here: this page answers "who leads this فرقة", not "what is missing"
-  const leaders = b.leaders.filter((l) => l.leader_id);
-  return (
-    <section aria-labelledby="branch-name" className="space-y-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="branch-name" className="text-2xl font-bold tracking-tight">
-            {branchName(b, i18n.language)}
-          </h2>
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-            <span>{agesLabel(b, t)}</span>
-            {b.last_session && (
-              <>
-                <span aria-hidden="true" className="hidden sm:inline">
-                  ·
-                </span>
-                <span className="min-w-0 basis-full [overflow-wrap:anywhere] sm:basis-auto">
-                  {t('branch.lastSession')}:{' '}
-                  {/* dir="auto" isolates an Arabic title in the French line, or bidi pulls
-                      the date that follows in front of it */}
-                  {canSessions ? (
-                    <Link
-                      to={`/sessions/${b.last_session.id}`}
-                      dir="auto"
-                      className="focus-ring rounded font-medium text-foreground hover:text-primary hover:underline"
-                    >
-                      {b.last_session.title}
-                    </Link>
-                  ) : (
-                    <bdi className="font-medium text-foreground">{b.last_session.title}</bdi>
-                  )}{' '}
-                  <span className="tabular-nums">({fmtDate(b.last_session.date)})</span>
-                </span>
-              </>
-            )}
+/**
+ * The فرق to choose from, قسم by قسم when there are several (two of them share the same
+ * names), those with nobody yet folded at the end. Slides under the thumb on a phone;
+ * wraps from tablet up, where a mouse has no swipe and would never reach the last ones.
+ */
+function BranchSwitcher({ branches, plans, planOf, value, onSelect }) {
+  const { t } = useTranslation();
+  const row = useRef(null);
+  const [unfolded, setUnfolded] = useState(false);
+  const peopled = branches.filter((x) => x.members.active > 0);
+  const empty = branches.filter((x) => !x.members.active);
+  // The chosen فرقة is never the one that is hidden: a new one opens with no عنصر at all
+  const forced = empty.some((x) => x.id === value);
+  const manySections = new Set(branches.map((x) => x.section)).size > 1;
+
+  // Sideways only, and only while the row is on screen: a فرقة opened by its link may sit
+  // past the phone's edge, and bringing it in must not drag the page.
+  useEffect(() => {
+    const el = row.current?.querySelector('[aria-pressed="true"]');
+    const box = el?.getBoundingClientRect();
+    if (box && box.top >= 0 && box.bottom <= window.innerHeight)
+      el.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [value]);
+
+  const chips = (list) =>
+    [...new Set(list.map((x) => x.section))].map((section) => (
+      <div key={section} role="group" aria-label={manySections ? t(`section.${section}`) : undefined} className="shrink-0 sm:shrink">
+        {manySections && (
+          <p aria-hidden="true" className="mb-1.5 px-0.5 text-xs text-muted-foreground">
+            {t(`section.${section}`)}
           </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <PeriodReportButton branchId={b.id} compact />
-          <ExportPdfButton kind="branches" id={b.id} compact className="shrink-0" />
+        )}
+        <div className="flex gap-2 sm:flex-wrap">
+          {list
+            .filter((x) => x.section === section)
+            .map((x) => (
+              <BranchChip key={x.id} b={x} plan={planOf(x.id)} selected={x.id === value} onSelect={() => onSelect(x.id)} />
+            ))}
         </div>
       </div>
+    ));
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="me-1 text-xs font-medium text-muted-foreground">
-          {t('branch.leaders')}
-          {b.year && <span className="tabular-nums"> · {b.year}</span>}
+  return (
+    // The scroll padding keeps the snap off the gutter: snapped to the bare edge, the
+    // first chip sat flush against the screen.
+    <div
+      ref={row}
+      role="group"
+      aria-label={t('branch.pageTitle')}
+      className="no-scrollbar relative -mx-(--gutter) flex snap-x scroll-px-(--gutter) items-end gap-x-4 gap-y-3 overflow-x-auto px-(--gutter) py-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
+    >
+      <button type="button" aria-pressed={value === 'all'} onClick={() => onSelect('all')} className={chipClass(value === 'all')}>
+        <span className={chipName}>
+          <IconCalendar className="size-4 shrink-0" />
+          {t('branch.planAll')}
         </span>
-        {leaders.length === 0 ? (
-          <span className="text-sm text-muted-foreground">{t('branch.noLeaders')}</span>
-        ) : (
-          leaders.map((l) => {
-            const chip = (
-              <>
-                <Avatar photo={l.photo} name={avatarName(l)} className="h-7 w-7 text-[0.6875rem]" />
-                <span className="text-sm font-medium">{memberName(l)}</span>
-                {l.title && <span className="text-xs text-muted-foreground">{l.title}</span>}
-              </>
-            );
-            return canLeaders ? (
-              <Link
-                key={l.id}
-                to={`/leaders/${l.leader_id}`}
-                className="focus-ring flex min-h-11 items-center gap-2 rounded-full border border-border bg-card py-1 pe-3 ps-1 shadow-xs transition-colors hover:border-primary/35 hover:bg-accent sm:min-h-9"
-              >
-                {chip}
-              </Link>
-            ) : (
-              <span
-                key={l.id}
-                className="flex min-h-9 items-center gap-2 rounded-full border border-border bg-card py-1 pe-3 ps-1 shadow-xs"
-              >
-                {chip}
-              </span>
-            );
-          })
-        )}
+        <span className={chipFacts(value === 'all')}>
+          {plans
+            ? t('branch.plansValidated', { done: plans.filter((p) => p.validation).length, total: plans.length })
+            : '—'}
+        </span>
+      </button>
+      {chips(peopled)}
+      {empty.length > 0 && !forced && (
+        <button type="button" aria-expanded={unfolded} onClick={() => setUnfolded((v) => !v)} className={cn(chipClass(false), 'text-muted-foreground')}>
+          <span className="text-[0.9375rem] font-medium leading-snug">{t('branch.withoutMembers')}</span>
+          <span className="flex items-center gap-1 text-[0.8125rem] leading-snug tabular-nums">
+            {empty.length}
+            <IconChevronDown className={cn('size-3.5 transition-transform duration-200', unfolded && 'rotate-180')} />
+          </span>
+        </button>
+      )}
+      {(unfolded || forced) && chips(empty)}
+    </div>
+  );
+}
+
+/** Name, ages and last نشاط of the selected فرقة, with what can be printed of it. */
+function BranchHead({ b }) {
+  const { t, i18n } = useTranslation();
+  // A link only where the account may follow it: without the right, the نشاط would
+  // answer «not found»
+  const { can } = usePerms();
+  const canSessions = can('sessions.read');
+  return (
+    <section aria-labelledby="branch-name" className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h2
+          id="branch-name"
+          className="text-2xl font-semibold leading-tight tracking-[-0.022em] [overflow-wrap:anywhere] sm:text-[1.875rem]"
+        >
+          <bdi>{branchName(b, i18n.language)}</bdi>
+        </h2>
+        <p className="mt-1.5 text-[0.9375rem] leading-snug text-muted-foreground sm:text-sm">
+          <span className="whitespace-nowrap">{agesLabel(b, t)}</span>
+          {b.last_session && (
+            <span className="[overflow-wrap:anywhere]">
+              <Sep />
+              {t('branch.lastSession')}:{' '}
+              {/* dir="auto" isolates an Arabic title in the French line, or bidi pulls
+                  the date that follows in front of it */}
+              {canSessions ? (
+                <Link
+                  to={`/sessions/${b.last_session.id}`}
+                  dir="auto"
+                  className="focus-ring rounded font-medium text-foreground hover:text-primary hover:underline"
+                >
+                  {b.last_session.title}
+                </Link>
+              ) : (
+                <bdi className="font-medium text-foreground">{b.last_session.title}</bdi>
+              )}{' '}
+              <span className="whitespace-nowrap tabular-nums">({fmtDate(b.last_session.date)})</span>
+            </span>
+          )}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <PeriodReportButton branchId={b.id} compact />
+        <ExportPdfButton kind="branches" id={b.id} size="sm" compact />
       </div>
     </section>
   );
 }
 
-/** The four numbers a قائد checks first — the عنصر profile's figures strip, for a فرقة. */
+/** The قادة of the فرقة, faces first, in one row. */
+function BranchTeam({ b }) {
+  const { t } = useTranslation();
+  // Without the right, the قائد's file would answer «not found»
+  const { can } = usePerms();
+  const canLeaders = can('leaders.read');
+  // Empty مسؤوليات are hidden here: this page answers "who leads this فرقة", not "what is missing"
+  const leaders = b.leaders.filter((l) => l.leader_id);
+  return (
+    <section aria-labelledby="branch-team" className="sm:rounded-2xl sm:bg-card sm:px-5 sm:py-4 sm:shadow-sm">
+      <h3 id="branch-team" className="text-[0.8125rem] leading-snug text-muted-foreground">
+        {t('branch.leaders')}
+        {b.year && <><Sep /><bdi dir="ltr" className="tabular-nums">{b.year}</bdi></>}
+      </h3>
+      {leaders.length === 0 ? (
+        <p className="mt-1 text-sm">{t('branch.noLeaders')}</p>
+      ) : (
+        <ul className="no-scrollbar relative -mx-(--gutter) mt-1.5 flex overflow-x-auto px-[calc(var(--gutter)-0.375rem)] sm:-mx-1.5 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(7.75rem,1fr))] sm:overflow-visible sm:px-0">
+          {leaders.map((l) => {
+            const face = (
+              <>
+                <Avatar photo={l.photo} name={avatarName(l)} className="size-14 text-base" />
+                <span className="block w-full">
+                  <bdi className="block text-sm font-medium leading-snug">{memberName(l)}</bdi>
+                  {l.title && <bdi className="mt-0.5 block text-xs leading-snug text-muted-foreground">{l.title}</bdi>}
+                </span>
+              </>
+            );
+            const faceClass = 'flex h-full flex-col items-center gap-2 rounded-xl px-1.5 py-1.5 text-center';
+            return (
+              <li key={l.id} className="w-26 shrink-0 sm:w-auto">
+                {canLeaders ? (
+                  <Link to={`/leaders/${l.leader_id}`} className={cn(faceClass, 'focus-ring transition-colors hover:bg-accent/60')}>
+                    {face}
+                  </Link>
+                ) : (
+                  <span className={faceClass}>{face}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** The four numbers a قائد checks first, as on a عنصر's file. */
 function BranchFigures({ b, period, onPeriod }) {
   const { t } = useTranslation();
   const { covered_count: covered, total } = b.matalib;
   return (
-    <div className="space-y-2">
-    {/* The période of the أنشطة and présence figures (bug 13) */}
-    <div className="flex justify-end">
-      <Select value={period} onChange={(e) => onPeriod(e.target.value)} aria-label={t('statsPeriod.label')} className="w-auto">
+    <div>
+      {/* The période of the أنشطة and présence figures (bug 13): it reads as their title */}
+      <Select
+        value={period}
+        onChange={(e) => onPeriod(e.target.value)}
+        aria-label={t('statsPeriod.label')}
+        className="-ms-2.5 w-auto gap-1 border-transparent bg-transparent px-2.5 font-semibold hover:border-transparent hover:bg-accent/60 sm:h-9"
+      >
         <option value="">{t('statsPeriod.thisYear')}</option>
         <option value="all">{t('statsPeriod.allTime')}</option>
       </Select>
-    </div>
-    <Card className="grid grid-cols-2 gap-px overflow-hidden bg-border sm:grid-cols-4">
-      <Stat label={t('branch.members')}>
-        <p className="text-2xl font-bold tabular-nums">{b.members.active}</p>
-        <p className="text-xs text-muted-foreground">
-          {t('branch.sexSplit', { male: b.members.male, female: b.members.female })}
-        </p>
-      </Stat>
-      <Stat label={t('branch.activities')}>
-        <p className="text-2xl font-bold tabular-nums">{b.sessions_count}</p>
-        <p className="text-xs text-muted-foreground">{t('branch.thisMonth', { count: b.sessions_month })}</p>
-      </Stat>
-      <Stat label={t('branch.attendanceRate')}>
-        <p>
-          <RateValue rate={b.attendance.rate} className="text-2xl font-bold" />
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {t('branch.presentAbsent', { present: b.attendance.present, absent: b.attendance.absent })}
-        </p>
-      </Stat>
-      <Stat label={t('branch.matalib')}>
-        <p className="text-2xl font-bold tabular-nums">
-          {covered}
-          {total > 0 && <span className="text-base font-medium text-muted-foreground"> / {total}</span>}
-        </p>
-        {total > 0 && <ShareBar value={(covered / total) * 100} className="mt-1" />}
-      </Stat>
-    </Card>
+      <Figures className="sm:mt-1.5">
+        <Figure
+          label={t('branch.members')}
+          value={b.members.active}
+          context={t('branch.sexSplit', { male: b.members.male, female: b.members.female })}
+        />
+        <Figure
+          label={t('branch.activities')}
+          value={b.sessions_count}
+          context={t('branch.thisMonth', { count: b.sessions_month })}
+        />
+        <Figure
+          label={t('branch.attendanceRate')}
+          value={<RateValue rate={b.attendance.rate} />}
+          context={
+            <MetaParts
+              parts={[
+                t('member.presentN', { count: b.attendance.present }),
+                t('member.absentN', { count: b.attendance.absent }),
+              ]}
+            />
+          }
+        />
+        <Figure label={t('branch.matalib')} value={covered} unit={total > 0 && `/ ${total}`}>
+          {total > 0 && <ProgressBar value={(covered / total) * 100} label={t('branch.matalibProgress')} />}
+        </Figure>
+      </Figures>
     </div>
   );
 }
@@ -2563,14 +2754,15 @@ function BranchPanels({ b, tab, onTab, onPlanChange, onPlanDirty, canMoney, canF
 
 function BranchesSkeleton() {
   return (
-    <div className="space-y-6" aria-busy="true" aria-live="polite">
+    <div className="space-y-5" aria-busy="true" aria-live="polite">
       <Skeleton className="h-9 w-40" />
       <div className="flex gap-2 overflow-hidden">
-        {Array.from({ length: 5 }, (_, i) => (
-          <Skeleton key={i} className="h-[5.75rem] min-w-[8.75rem] flex-1 rounded-xl" />
+        {Array.from({ length: 6 }, (_, i) => (
+          <Skeleton key={i} className="h-14 w-26 shrink-0 rounded-xl" />
         ))}
       </div>
-      <Skeleton className="h-8 w-56" />
+      <Skeleton className="h-9 w-48" />
+      <Skeleton className="h-28 rounded-2xl" />
       <Skeleton className="h-24 rounded-2xl" />
       <Skeleton className="h-72 rounded-2xl" />
     </div>
@@ -2607,21 +2799,53 @@ export default function Branches() {
     planDirty.current = v;
   }, []);
 
+  // The address names the فرقة on screen (?b=): the sidebar opens one by its link, and a
+  // reload lands on the same one. A new address is followed; a tile rewrites it.
+  const [sp, setSp] = useSearchParams();
+  const asked = sp.get('b');
+  const { key: visit, state } = useLocation();
+  // An address the page wrote itself asks for nothing: it says what was on screen then, and
+  // the router shows it a moment later, when the page may already be on another فرقة
+  const written = useNavigationType() === 'REPLACE' && !!state?.written;
+  const followed = useRef(null);
+  const selectRef = useRef(null);
+  const writeAddress = useCallback(
+    (id) =>
+      setSp(
+        (prev) => {
+          const n = new URLSearchParams(prev);
+          n.set('b', String(id));
+          return n;
+        },
+        { replace: true, state: { written: true } }
+      ),
+    [setSp]
+  );
+  useEffect(() => {
+    if (!res.data?.length) return;
+    const shown = String(selectedId === 'all' ? 'all' : (res.data.find((x) => x.id === selectedId) || res.data[0]).id);
+    const isNew = visit !== followed.current;
+    followed.current = visit;
+    if (asked === shown) return;
+    // One that is not in the list (another قسم's, a deleted one) is not followed: it would
+    // open the first فرقة in place of the one just chosen
+    const known = asked === 'all' || res.data.some((x) => String(x.id) === asked);
+    if (isNew && !written && known) selectRef.current?.(asked === 'all' ? 'all' : Number(asked));
+    else writeAddress(shown);
+  }, [asked, visit, written, res.data, selectedId, writeAddress]);
+
   if (res.loading && !res.data) return <BranchesSkeleton />;
   if (res.error)
     return <ErrorState message={t('error.loadFailed')} onRetry={res.reload} retryLabel={t('error.retry')} />;
 
   const newBranchButton = isAdmin && (
-    <Button variant="brand" onClick={() => setCreating(true)}>
-      <IconPlus />
-      {t('settings.newBranch')}
-    </Button>
+    <HeaderAction icon={<IconPlus strokeWidth={2.25} />} label={t('settings.newBranch')} onClick={() => setCreating(true)} />
   );
   const newBranchDialog = isAdmin && (
     <NewBranchDialog
       open={creating}
       onClose={() => setCreating(false)}
-      onCreated={(created) => {
+      onCreated={async (created) => {
         setCreating(false);
         // Made for the other قسم than the one on screen: follow it there. Switching
         // remounts this page, so the pick goes straight to storage for the new one.
@@ -2634,10 +2858,11 @@ export default function Branches() {
           setView(created.section);
           return;
         }
-        // Opens on the new فرقة: it is the one about to be set up
-        setSelectedId(created.id);
-        res.reload({ quiet: true });
+        // Opens on the new فرقة, the one about to be set up — once the list holds it: before
+        // that the page would fall back on its first one
         plans.reload({ quiet: true });
+        await res.reload({ quiet: true });
+        setSelectedId(created.id);
       }}
     />
   );
@@ -2645,8 +2870,8 @@ export default function Branches() {
   const branches = res.data || [];
   if (branches.length === 0)
     return (
-      <div className="space-y-6">
-        <PageHeader title={t('branch.pageTitle')} description={t('branch.pageSubtitle')}>
+      <div className="space-y-5">
+        <PageHeader title={t('branch.pageTitle')} description={t('branch.pageSubtitle')} beside>
           {newBranchButton}
         </PageHeader>
         <Card>
@@ -2661,7 +2886,6 @@ export default function Branches() {
   const showAll = selectedId === 'all';
   const b = branches.find((x) => x.id === selectedId) || branches[0];
   const planOf = (id) => plans.data?.branches.find((p) => p.id === id);
-  const validatedCount = plans.data?.branches.filter((p) => p.validation).length;
 
   async function select(id) {
     if (id === (showAll ? 'all' : b.id)) return;
@@ -2672,73 +2896,60 @@ export default function Branches() {
         message: t('branch.planLeaveConfirm'),
         confirmLabel: t('branch.planLeave'),
       }))
-    )
+    ) {
+      writeAddress(showAll ? 'all' : b.id);
       return;
+    }
     planDirty.current = false;
     setSelectedId(id);
   }
+  selectRef.current = select;
 
   return (
-    <div className="space-y-6">
-      <PageHeader title={t('branch.pageTitle')} description={t('branch.pageSubtitle')}>
+    <div className="space-y-5">
+      <PageHeader
+        title={t('branch.pageTitle')}
+        description={[
+          t('branch.count', { count: branches.length }),
+          t('member.rosterCount', { count: branches.reduce((n, x) => n + x.members.active, 0) }),
+        ].join(t('member.listSep'))}
+        beside
+      >
         {newBranchButton}
       </PageHeader>
 
-      {/* Swiped sideways on a phone; a grid from tablet up, where a mouse has no swipe
-          and a hidden scrollbar would leave the last فرق out of reach. The scroll
-          padding keeps the snap off the gutter: snapped to the bare edge, the first
-          tile (and its selection ring) sat flush against the screen. */}
-      <div
-        role="group"
-        aria-label={t('branch.pageTitle')}
-        className="no-scrollbar relative -mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:grid sm:scroll-px-0 sm:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] sm:overflow-visible sm:p-0"
-      >
-        {branches.map((x) => (
-          <BranchTile
-            key={x.id}
-            b={x}
-            plan={planOf(x.id)}
-            selected={!showAll && x.id === b.id}
-            onSelect={() => select(x.id)}
-          />
-        ))}
-        <button type="button" aria-pressed={showAll} onClick={() => select('all')} className={tileClass(showAll)}>
-          <span className={cn('flex items-center gap-1.5 text-sm font-semibold', showAll && 'text-primary')}>
-            <IconCalendar className="h-4 w-4 shrink-0" />
-            <span className="truncate">{t('branch.planAll')}</span>
-          </span>
-          <span className="leading-none">
-            <span className="block text-2xl font-bold leading-none tabular-nums">
-              {plans.data ? `${validatedCount}/${plans.data.branches.length}` : '—'}
-            </span>
-            <span className="mt-1.5 block text-xs text-muted-foreground">{t('branch.planValidatedShort')}</span>
-          </span>
-        </button>
-      </div>
+      <BranchSwitcher
+        branches={branches}
+        plans={plans.data?.branches}
+        planOf={planOf}
+        value={showAll ? 'all' : b.id}
+        onSelect={select}
+      />
 
       {showAll ? (
-        <div className="pt-2">
-          <PlansOverview
-            onOpenBranch={(id) => {
-              setTab('plan');
-              select(id);
-            }}
-          />
-        </div>
+        <PlansOverview
+          onOpenBranch={(id) => {
+            setTab('plan');
+            select(id);
+          }}
+        />
       ) : (
-        <div key={b.id} className="space-y-6 pt-2">
+        <Fragment key={b.id}>
           <BranchHead b={b} />
-          <BranchFigures b={b} period={statsPeriod} onPeriod={setStatsPeriod} />
-          <BranchPanels
-            b={b}
-            tab={tab}
-            onTab={setTab}
-            onPlanChange={() => plans.reload({ quiet: true })}
-            onPlanDirty={onPlanDirty}
-            canMoney={canMoney}
-            canFollowup={canFollowup}
-          />
-        </div>
+          <DetailSheet>
+            <BranchTeam b={b} />
+            <BranchFigures b={b} period={statsPeriod} onPeriod={setStatsPeriod} />
+            <BranchPanels
+              b={b}
+              tab={tab}
+              onTab={setTab}
+              onPlanChange={() => plans.reload({ quiet: true })}
+              onPlanDirty={onPlanDirty}
+              canMoney={canMoney}
+              canFollowup={canFollowup}
+            />
+          </DetailSheet>
+        </Fragment>
       )}
 
       {newBranchDialog}

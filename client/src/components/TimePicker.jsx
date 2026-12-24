@@ -45,8 +45,13 @@ export default function TimePicker({
   const setMinute = (nm) => emit(`${h || '00'}:${nm}`);
 
   const column = (items, selectedValue, onPick, label) => (
-    // relative: the cells' offsetTop is measured from here when the panel opens
-    <div className="relative flex max-h-56 flex-col gap-1 overflow-y-auto overscroll-contain p-1" role="group" aria-label={label}>
+    // relative: the cells' offsetTop is measured from here when the panel opens. The height
+    // cuts a cell in two, which says that the list goes on.
+    <div
+      className="no-scrollbar relative flex h-60.5 flex-col overflow-y-auto overscroll-contain sm:h-50"
+      role="group"
+      aria-label={label}
+    >
       {items.map((v, index) => (
         <button
           key={v}
@@ -63,10 +68,8 @@ export default function TimePicker({
           onClick={() => onPick(v)}
           className={cn(
             // 44px under a thumb, the compact 36px where a pointer aims
-            'focus-ring flex h-11 w-14 shrink-0 items-center justify-center rounded-md text-sm tabular-nums transition-colors sm:h-9',
-            v === selectedValue
-              ? 'bg-primary text-primary-foreground'
-              : 'hover:bg-accent hover:text-accent-foreground'
+            'focus-ring flex h-11 w-18 shrink-0 cursor-pointer items-center justify-center rounded-lg text-base font-medium tabular-nums transition-colors focus-visible:[outline-offset:-2px]! sm:h-9 sm:w-16 sm:text-[0.9375rem]',
+            v === selectedValue ? 'bg-foreground font-semibold text-background' : 'hover:bg-accent'
           )}
         >
           {v}
@@ -102,7 +105,6 @@ export default function TimePicker({
         </PopoverTrigger>
         <PopoverContent
           aria-label={t('common.pickTime')}
-          className="w-auto p-0"
           // Both columns open on the time already set: an evening hour used to mean
           // scrolling down from 00 every time. Scrolled inside each column only,
           // so the page and the panel stay where they are.
@@ -116,12 +118,18 @@ export default function TimePicker({
             });
           }}
         >
-          <div className="flex divide-x divide-border rtl:divide-x-reverse">
+          <div className="grid grid-cols-2 gap-x-1.5">
+            <span aria-hidden="true" className="pb-1 text-center text-xs text-muted-foreground">
+              {t('common.hour')}
+            </span>
+            <span aria-hidden="true" className="pb-1 text-center text-xs text-muted-foreground">
+              {t('common.minute')}
+            </span>
             {column(hours, h, setHour, t('common.hour'))}
             {column(minutes, m, setMinute, t('common.minute'))}
           </div>
-          <div className="flex justify-end border-t border-border p-2">
-            <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+          <div className="pt-1.5">
+            <Button variant="secondary" size="sm" className="w-full" onClick={() => setOpen(false)}>
               {t('common.done')}
             </Button>
           </div>

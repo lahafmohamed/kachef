@@ -211,7 +211,7 @@ function IdleGuard() {
       <p role="alert" className="text-sm text-muted-foreground">
         {t('auth.idleBody')}
       </p>
-      <p aria-hidden="true" className="mt-4 text-center text-3xl font-bold tabular-nums">
+      <p aria-hidden="true" className="mt-4 text-center text-3xl font-semibold tabular-nums">
         {secondsLeft}
       </p>
       {/* Staying comes first in the DOM so the dialog's initial focus lands on

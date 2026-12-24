@@ -1,5 +1,5 @@
 import { displayError } from '../lib/errors';
-import { Fragment, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ReadinessBadge, readinessFacts } from '../components/CampSafety';
@@ -9,19 +9,22 @@ import { useFetch } from '../hooks';
 import { api } from '../api';
 import { useAuth, usePerms } from '../auth';
 import { LeaderDuesCard } from '../components/LeaderDues';
+import { AccountButton } from '../components/Layout';
+import { NotificationsBell, PushPrompt } from '../components/Notifications';
 import PeriodReportButton from '../components/PeriodReport';
+import { PresenceButton } from '../components/Presence';
+import Scene from '../components/Scene';
+import { NAV_ITEMS } from '../lib/nav';
+import { useSection } from '../section';
 import { branchName, fmtAmount, fmtDate, memberName } from '../utils';
 import {
   cn,
   Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   ErrorState,
+  IconTile,
   PageHeader,
+  Sep,
   Skeleton,
   Table,
   Td,
@@ -46,6 +49,7 @@ import {
   IconX,
   IconSettings,
   Dialog,
+  useTheme,
   useToast,
 } from '../components/ui';
 import { staffingLines } from '../components/GroupResponsibilities';
@@ -57,6 +61,13 @@ import { FollowupList } from '../components/Followup';
 
 /** A فرقة worth a line on the dashboard: it has عناصر, or it held activities this season. */
 const isLive = (b) => (b.member_count ?? 0) > 0 || (b.season?.activities ?? 0) > 0;
+
+/** The قسم of a فرقة whose name another one of `among` bears too («Kachafa», boys and girls); else null. */
+const sectionOf = (b, among, lng, t) => {
+  const section = among.find((x) => x.id === b.id)?.section;
+  const twin = among.some((x) => x.id !== b.id && branchName(x, lng) === branchName(b, lng));
+  return section && twin ? t(`section.${section}`) : null;
+};
 
 /** Whole days from one YYYY-MM-DD to another. */
 const daysBetween = (from, to) =>
@@ -87,7 +98,7 @@ function Facts({ text }) {
   if (typeof text !== 'string') return text;
   return text.split(' · ').map((part, i) => (
     <Fragment key={i}>
-      {i > 0 && '\u00a0· '}
+      {i > 0 && <Sep />}
       {part.replace(/[\u2066-\u2069]/g, '').length <= 24 ? <span className="whitespace-nowrap">{part}</span> : part}
     </Fragment>
   ));
@@ -112,6 +123,10 @@ function useFmt() {
     return {
       date: (iso) => fmtDate(iso),
       day,
+      // «samedi» · «السبت»
+      weekday: (iso) => clean(intl(locale, { weekday: 'long' }).format(noon(iso))),
+      dayOfMonth: (iso) => clean(intl(locale, { day: 'numeric' }).format(noon(iso))),
+      monthShort: (iso) => clean(intl(locale, { month: ar ? 'long' : 'short' }).format(noon(iso))),
       dayCap: (iso) => {
         const s = day(iso);
         return ar ? s : s.charAt(0).toUpperCase() + s.slice(1);
@@ -161,6 +176,7 @@ function buildTodos(d, t, f, lng, decided = {}) {
   const todos = [];
   const live = d.branches.filter(isLive);
   const bname = (b) => branchName(b, lng);
+  const section = (b) => sectionOf(b, live, lng, t);
   const birthdayItem = (b) => ({
     key: `${b.kind || 'member'}-${b.id}`,
     label: memberName(b),
@@ -258,6 +274,7 @@ function buildTodos(d, t, f, lng, decided = {}) {
       items: notPlanned.map((b) => ({
         key: b.id,
         label: oneDay ? bname(b) : `${bidi(bname(b))} · ${f.day(dayOf(b))}`,
+        section: section(b),
         meta: b.plan.next
           ? t('dashboard.todo.nextPlanned', { date: f.date(b.plan.next.date) })
           : t('dashboard.todo.planEmpty'),
@@ -283,7 +300,10 @@ function buildTodos(d, t, f, lng, decided = {}) {
       items: noPrep.map((b) => ({
         key: b.id,
         label: b.plan.next.title,
-        meta: t('dashboard.todo.noPrepMeta', { branch: bidi(bname(b)), date: f.date(b.plan.next.date) }),
+        meta: t('dashboard.todo.noPrepMeta', {
+          branch: [bidi(bname(b)), section(b)].filter(Boolean).join(' · '),
+          date: f.date(b.plan.next.date),
+        }),
         to: `/prep-cards?${new URLSearchParams({ new: '1', branch: String(b.id), date: b.plan.next.date, title: b.plan.next.title })}`,
       })),
     });
@@ -325,6 +345,7 @@ function buildTodos(d, t, f, lng, decided = {}) {
       items: d.dues_arrears.branches.map((b) => ({
         key: b.id,
         label: bname(b),
+        section: section(b),
         meta: t('arrears.groupLine', { count: b.members, amount: fmtAmount(b.amount) }),
         to: `/members?branch=${b.id}&dues=late`,
       })),
@@ -464,6 +485,7 @@ function buildTodos(d, t, f, lng, decided = {}) {
       items: idle.map((b) => ({
         key: b.id,
         label: bname(b),
+        section: section(b),
         meta: b.last_activity
           ? t('dashboard.todo.idleSince', { date: f.date(b.last_activity.date) })
           : t('dashboard.todo.idleNever'),
@@ -482,6 +504,7 @@ function buildTodos(d, t, f, lng, decided = {}) {
       items: d.staffing.map((b) => ({
         key: b.id,
         label: bname(b),
+        section: section(b),
         meta: staffingLines(t, b).join(' · '),
         to: '/branches',
         pref: [
@@ -525,11 +548,32 @@ const todoSig = (todo) => {
   return [todo.count ?? '', ...(list ? list.map((i) => i.key ?? i.id) : [todo.meta ?? ''])].join('|');
 };
 
-// A dot on the icon's tile for what is due: red now, amber this week. What can wait
-// gets none, so the rail stays quiet. The words carry the meaning; the dot only repeats it.
+// A dot on the icon's tile for what is due: red now, amber this week. What can wait has
+// none. The words carry the meaning; the dot only repeats it.
 const LEVEL_DOTS = {
   now: 'bg-destructive',
-  week: 'bg-warning',
+  week: 'bg-sun',
+};
+
+// One tint per subject, so a list of ten reads by its colours before its words
+const TODO_TINTS = {
+  'birthday-today': 1,
+  'birthday-tomorrow': 1,
+  unmarked: 6,
+  'my-decisions': 2,
+  plan: 4,
+  prep: 3,
+  unpaid: 1,
+  'dues-arrears': 1,
+  evaluate: 5,
+  'evaluate-events': 5,
+  'prepare-events': 2,
+  followup: 3,
+  'late-decisions': 5,
+  promotions: 4,
+  'missing-birth-date': 5,
+  idle: 6,
+  staffing: 2,
 };
 
 /**
@@ -582,69 +626,55 @@ function DecisionList({ decisions, today, canFollow, busy, onToggle }) {
 /**
  * One to-do. A single destination makes the whole row a link; several make it a
  * disclosure whose sub-list opens under it (the follow-up to-do opens the people,
- * «Mes تكاليف» its decisions, each with its tick).
+ * «Mes تكاليف» its decisions, each with its tick). The row ends on one mark: the chevron
+ * of a disclosure, which keeps «Masquer» as the last line of what it opens; or a link's
+ * arrow, whose place the × takes on hover and on focus, and for good on a touch screen.
  */
-function TodoRow({ todo, onDismiss, decisionProps }) {
+function TodoRow({ todo, onDismiss, decisionProps, className }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const regionId = useId();
   const single = !todo.followup && !todo.decisions && todo.items?.length === 1 ? todo.items[0] : null;
   const target = todo.to ? todo : single;
-  const meta = single ? [bidi(single.label), single.meta].filter(Boolean).join(' · ') : todo.meta;
+  const meta = single ? [bidi(single.label), single.section, single.meta].filter(Boolean).join(' · ') : todo.meta;
   // A sub-list says how many it holds before it is opened
   const count = todo.count ?? (!target && todo.items?.length > 1 ? todo.items.length : null);
   const { Icon } = todo;
 
   // Rows run edge to edge inside a clipped card: the focus ring is drawn inside them.
-  // Their inset follows the card header's (p-4, sm:p-5) so icon and title line up.
-  // The end inset leaves room for the «Masquer» button laid over the row.
+  // Their insets follow the card header's (p-4, sm:p-5) so icon, title and end mark line up.
   const rowCls =
-    'focus-ring flex w-full items-start gap-3 ps-4 pe-12 py-2.5 text-start transition-colors hover:bg-accent/50 focus-visible:[outline-offset:-2px]! sm:ps-5 sm:pe-13';
-  // Outside the link or disclosure (a button can't sit inside either). Shown on
-  // hover or focus where there is a mouse; always there on touch screens.
-  const dismiss = (
-    <button
-      type="button"
-      onClick={() => onDismiss(todo)}
-      aria-label={t('dashboard.todo.dismissOne', { title: todo.title })}
-      title={t('dashboard.todo.dismiss')}
-      className={cn(
-        'focus-ring absolute end-2 top-3 flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground sm:end-3',
-        'opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/todo:opacity-100 pointer-coarse:opacity-100',
-        'before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-11 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[""]'
-      )}
-    >
-      <IconX className="h-4 w-4" />
-    </button>
-  );
+    'focus-ring flex min-h-16 w-full items-center gap-3.5 px-4 py-2.5 text-start transition-colors hover:bg-accent/50 focus-visible:[outline-offset:-2px]! sm:px-5';
+  const dismissProps = {
+    type: 'button',
+    onClick: () => onDismiss(todo),
+    'aria-label': t('dashboard.todo.dismissOne', { title: todo.title }),
+  };
   const body = (
     <>
-      <span
-        aria-hidden="true"
-        className="relative flex size-9 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground"
-      >
-        <Icon className="size-4.5" />
+      <IconTile tint={TODO_TINTS[todo.key]} className="relative">
+        <Icon />
         {LEVEL_DOTS[todo.level] && (
-          <span className={cn('absolute end-1 top-1 size-2 rounded-full', LEVEL_DOTS[todo.level])} />
+          <span className={cn('absolute -end-0.5 -top-0.5 size-2.5 rounded-full ring-2 ring-card', LEVEL_DOTS[todo.level])} />
         )}
-      </span>
+      </IconTile>
       <span className="min-w-0 flex-1 py-px">
-        <span className="block font-medium [overflow-wrap:anywhere]">{todo.title}</span>
+        <span className="block font-semibold leading-snug [overflow-wrap:anywhere]">{todo.title}</span>
         {meta && (
-          <span className="mt-0.5 block text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          <span className="mt-0.5 block text-[0.8125rem] text-muted-foreground [overflow-wrap:anywhere]">
             <Facts text={meta} />
           </span>
         )}
       </span>
       {/* Counts sit in their own column, level with the icon, so a long title
           wraps on its own instead of pushing the number onto a line alone */}
-      {count != null && <span className="mt-2 shrink-0 text-sm tabular-nums text-muted-foreground">{count}</span>}
+      {count != null && <span className="shrink-0 text-[0.9375rem] font-semibold tabular-nums">{count}</span>}
       {target ? (
-        <IconArrow className="mt-2.5 text-muted-foreground rtl:rotate-180" />
+        <IconArrow className="text-muted-foreground/80 transition-opacity group-hover/todo:opacity-0 group-has-[button:focus-visible]/todo:opacity-0 pointer-coarse:opacity-0 rtl:rotate-180" />
       ) : (
         <IconChevronDown
           className={cn(
-            'mt-2.5 text-muted-foreground transition-transform duration-200 ease-(--ease-out-soft)',
+            'text-muted-foreground/80 transition-transform duration-200 ease-(--ease-out-soft)',
             open && 'rotate-180'
           )}
         />
@@ -652,18 +682,34 @@ function TodoRow({ todo, onDismiss, decisionProps }) {
     </>
   );
 
+  // The hairline starts under the title, not under the icon
+  const lineCls =
+    'group/todo relative before:absolute before:inset-e-4 before:top-0 before:inset-s-18 before:h-px before:bg-border first:before:hidden sm:before:inset-e-5 sm:before:inset-s-19';
+
   if (target)
     return (
-      <li className="group/todo relative">
+      <li className={cn(lineCls, className)}>
         <PrefLink to={target.to} pref={target.pref} className={rowCls}>
           {body}
         </PrefLink>
-        {dismiss}
+        {/* Beside the link, not in it: a button can't sit inside one */}
+        <button
+          {...dismissProps}
+          title={t('dashboard.todo.dismiss')}
+          className={cn(
+            'focus-ring absolute end-2 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground/80 sm:end-3',
+            'pointer-events-none opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100',
+            'group-hover/todo:pointer-events-auto group-hover/todo:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100',
+            'before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-11 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[""]'
+          )}
+        >
+          <IconX className="h-4 w-4" />
+        </button>
       </li>
     );
 
   return (
-    <li className="group/todo relative">
+    <li className={cn(lineCls, 'scroll-mt-20', className)}>
       <button
         type="button"
         aria-expanded={open}
@@ -673,10 +719,9 @@ function TodoRow({ todo, onDismiss, decisionProps }) {
       >
         {body}
       </button>
-      {dismiss}
-      <div id={regionId} hidden={!open} className="border-t border-border bg-muted/40">
+      <div id={regionId} hidden={!open} className="mx-3 mb-2.5 overflow-hidden rounded-xl bg-field">
         {todo.followup ? (
-          <div className="px-4 py-1 sm:px-5">
+          <div className="px-3.5 py-1">
             <FollowupList items={todo.followup} initial={5} />
           </div>
         ) : todo.decisions ? (
@@ -688,12 +733,18 @@ function TodoRow({ todo, onDismiss, decisionProps }) {
                 <PrefLink
                   to={item.to}
                   pref={item.pref}
-                  className="focus-ring flex items-center gap-3 px-4 py-2.5 text-sm transition-colors hover:bg-accent/60 focus-visible:[outline-offset:-2px]! sm:px-5"
+                  className="focus-ring flex min-h-12 items-center gap-3 px-3.5 py-2.5 text-sm transition-colors hover:bg-secondary focus-visible:[outline-offset:-2px]!"
                 >
-                  {/* The tile's width: the text starts under the title above */}
-                  <span aria-hidden="true" className="w-9 shrink-0" />
                   <span className="min-w-0 flex-1">
-                    <span className="block font-medium [overflow-wrap:anywhere]">{item.label}</span>
+                    <span className="block font-medium [overflow-wrap:anywhere]">
+                      <bdi>{item.label}</bdi>
+                      {item.section && (
+                        <span className="font-normal text-muted-foreground">
+                          <Sep />
+                          {item.section}
+                        </span>
+                      )}
+                    </span>
                     {item.meta && (
                       <span className="block text-muted-foreground">
                         <Facts text={item.meta} />
@@ -706,6 +757,21 @@ function TodoRow({ todo, onDismiss, decisionProps }) {
             ))}
           </ul>
         )}
+        <div className="border-t border-border px-3.5">
+          <button
+            {...dismissProps}
+            onClick={(e) => {
+              // The list closes up where the row began, not at the end of what it had opened
+              const row = e.currentTarget.closest('li');
+              if (row.getBoundingClientRect().top < 0) row.scrollIntoView({ block: 'start', behavior: 'instant' });
+              onDismiss(todo);
+            }}
+            className="focus-ring flex min-h-11 items-center gap-1.5 rounded text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <IconX />
+            {t('dashboard.todo.dismiss')}
+          </button>
+        </div>
       </div>
     </li>
   );
@@ -731,11 +797,12 @@ const AGENDA_ROWS = 6;
  * announced by the last one, and each فرقة's next نشاط on the plan with the state of its
  * بطاقة التحضير. A day's several أنشطة fold into one row that opens on them.
  */
-function buildAgenda(d, lng) {
+function buildAgenda(d, t, lng) {
   const horizon = d.agenda?.days ?? 30;
   const rows = [];
   const plans = new Map();
-  for (const b of d.branches.filter(isLive)) {
+  const live = d.branches.filter(isLive);
+  for (const b of live) {
     const n = b.plan?.next;
     if (!n || daysBetween(d.today, n.date) > horizon) continue;
     // The بطاقة's state only for who reads them (upcoming_prep is null otherwise)
@@ -745,6 +812,7 @@ function buildAgenda(d, lng) {
     plans.get(n.date).push({
       key: b.id,
       branch: branchName(b, lng),
+      section: sectionOf(b, live, lng, t),
       title: n.title,
       state,
       // The séance once there is one, else its بطاقة, else the فرقة's plan
@@ -784,19 +852,16 @@ function PlanState({ state }) {
   return null;
 }
 
-// Same frame as a to-do row, so both lists read alike: icon column, title, a meta line
-// that may carry a badge, the arrow or chevron at the end
 const agendaRowCls =
-  'focus-ring flex w-full items-start gap-3 px-4 py-2.5 text-start transition-colors hover:bg-accent/50 focus-visible:[outline-offset:-2px]! sm:px-5';
+  'focus-ring flex min-h-14 w-full items-center gap-3 rounded-lg px-2 py-2 text-start transition-colors hover:bg-accent/50';
 
-function AgendaLine({ Icon, title, meta, badge, end }) {
+function AgendaLine({ title, meta, badge, end }) {
   return (
     <>
-      <Icon aria-hidden="true" className="mt-0.5 size-4.5 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1">
-        <span className="block font-medium [overflow-wrap:anywhere]">{title}</span>
+        <span className="block font-semibold leading-snug [overflow-wrap:anywhere]">{title}</span>
         {(meta || badge) && (
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-muted-foreground">
             {meta && (
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 <Facts text={meta} />
@@ -811,7 +876,7 @@ function AgendaLine({ Icon, title, meta, badge, end }) {
   );
 }
 
-const arrowEnd = <IconArrow className="mt-0.5 shrink-0 text-muted-foreground rtl:rotate-180" />;
+const arrowEnd = <IconArrow className="shrink-0 text-muted-foreground/80 rtl:rotate-180" />;
 
 function AgendaRow({ r }) {
   const { t } = useTranslation();
@@ -836,7 +901,6 @@ function AgendaRow({ r }) {
         {/* A camp not ready to leave opens on its safety tab, as in «À traiter» */}
         <Link to={`/events/${e.event_id}${ready && !ready.ready ? '?tab=safety' : ''}`} className={agendaRowCls}>
           <AgendaLine
-            Icon={IconTent}
             title={<bdi>{userText(e.title)}</bdi>}
             meta={meta}
             badge={<ReadinessBadge r={e} />}
@@ -857,7 +921,6 @@ function AgendaRow({ r }) {
       <li>
         <Link to={`/meetings/${m.meeting_id}`} className={agendaRowCls}>
           <AgendaLine
-            Icon={IconMessages}
             title={m.announced ? t(`meeting.kind_${m.kind}`) : <bdi>{userText(m.title)}</bdi>}
             meta={meta}
             end={arrowEnd}
@@ -875,9 +938,8 @@ function AgendaRow({ r }) {
       <li>
         <PrefLink to={x.to} pref={x.pref} className={agendaRowCls}>
           <AgendaLine
-            Icon={IconCalendar}
             title={<bdi>{userText(x.title)}</bdi>}
-            meta={bidi(x.branch)}
+            meta={[bidi(x.branch), x.section].filter(Boolean).join(' · ')}
             badge={<PlanState state={x.state} />}
             end={arrowEnd}
           />
@@ -896,36 +958,37 @@ function AgendaRow({ r }) {
         className={cn(agendaRowCls, 'cursor-pointer')}
       >
         <AgendaLine
-          Icon={IconCalendar}
           title={t('dashboard.agenda.activities', { count: items.length })}
-          meta={items.map((x) => bidi(x.branch)).join(' · ')}
+          meta={items.map((x) => bidi(x.branch) + (x.section ? ` (${x.section})` : '')).join(' · ')}
           badge={noPrep > 0 && <Badge variant="warning">{t('dashboard.agenda.noPrepCount', { count: noPrep })}</Badge>}
           end={
             <IconChevronDown
               className={cn(
-                'mt-0.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-(--ease-out-soft)',
+                'shrink-0 text-muted-foreground/80 transition-transform duration-200 ease-(--ease-out-soft)',
                 open && 'rotate-180'
               )}
             />
           }
         />
       </button>
-      <ul id={regionId} hidden={!open} className="divide-y divide-border border-y border-border bg-muted/40">
+      <ul id={regionId} hidden={!open} className="mb-1.5 divide-y divide-border overflow-hidden rounded-xl bg-field">
         {items.map((x) => (
           <li key={x.key}>
             <PrefLink
               to={x.to}
               pref={x.pref}
-              className="focus-ring flex items-start gap-3 px-4 py-2.5 text-sm transition-colors hover:bg-accent/60 focus-visible:[outline-offset:-2px]! sm:px-5"
+              className="focus-ring flex min-h-12 items-center gap-3 px-3.5 py-2.5 text-sm transition-colors hover:bg-secondary focus-visible:[outline-offset:-2px]!"
             >
-              {/* The icon's width: the text starts under the title above */}
-              <span aria-hidden="true" className="w-4.5 shrink-0" />
               <span className="min-w-0 flex-1">
                 <span className="block font-medium [overflow-wrap:anywhere]">
                   <bdi>{userText(x.title)}</bdi>
                 </span>
                 <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-                  <span>{x.branch}</span>
+                  <span>
+                    <bdi>{x.branch}</bdi>
+                    {x.section && <Sep />}
+                    {x.section}
+                  </span>
                   <PlanState state={x.state} />
                 </span>
               </span>
@@ -963,49 +1026,51 @@ function AgendaCard({ days, today }) {
   const dayLabel = (day) => {
     if (day === 'ongoing') return t('event.phase_ongoing');
     const n = daysBetween(today, day);
-    if (n === 0) return `${t('common.today')} · ${f.day(day)}`;
-    if (n === 1) return `${t('dashboard.agenda.tomorrow')} · ${f.day(day)}`;
-    return `${f.dayCap(day)} · ${t('dashboard.agenda.inDays', { count: n })}`;
+    if (n === 0) return t('common.today');
+    if (n === 1) return t('dashboard.agenda.tomorrow');
+    return t('dashboard.agenda.inDays', { count: n });
   };
 
   return (
-    <section aria-labelledby="dashboard-agenda">
-      <Card className="overflow-hidden">
-        <CardHeader>
-          <CardTitle id="dashboard-agenda">{t('dashboard.agenda.title')}</CardTitle>
-          <CardDescription>{t('dashboard.agenda.hint')}</CardDescription>
-        </CardHeader>
-        {days.length ? (
-          <ol className="divide-y divide-border border-t border-border">
-            {shown.map((day) => (
-              <li key={day.day}>
-                <h3 className="px-4 pt-3 pb-0.5 text-xs font-medium text-muted-foreground sm:px-5">
-                  <Facts text={dayLabel(day.day)} />
+    <Block id="dashboard-agenda" title={t('dashboard.agenda.title')} hint={days.length > 0 && t('dashboard.agenda.hint')}>
+      {days.length ? (
+        <ol className="px-2 pb-2 sm:px-3">
+          {shown.map((day) => (
+            <li key={day.day} className="flex gap-1.5 border-t border-border py-1.5 first:border-t-0">
+              <div className="w-14 shrink-0 pt-2.5 text-center">
+                {day.day === 'ongoing' ? (
+                  <IconTent className="mx-auto mt-1.5 size-5 text-primary" />
+                ) : (
+                  <>
+                    <span className="block text-xl font-semibold leading-none tracking-tight">{f.dayOfMonth(day.day)}</span>
+                    <span className="mt-1 block text-xs leading-tight text-muted-foreground">{f.monthShort(day.day)}</span>
+                  </>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="px-2 pt-2 text-xs font-medium text-muted-foreground">
+                  {day.day === 'ongoing' ? dayLabel(day.day) : `${f.weekday(day.day)} · ${dayLabel(day.day)}`}
                 </h3>
                 <ul>
                   {day.rows.map((r) => (
                     <AgendaRow key={r.key} r={r} />
                   ))}
                 </ul>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <CardContent className="text-sm text-muted-foreground">{t('dashboard.agenda.empty')}</CardContent>
-        )}
-        {(hidden > 0 || all) && (
-          <div className="border-t border-border px-4 py-2.5 sm:px-5">
-            <button
-              type="button"
-              onClick={() => setAll((v) => !v)}
-              className='focus-ring relative rounded text-sm font-medium text-primary before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[""] hover:underline'
-            >
-              {all ? t('dashboard.followup.showLess') : t('dashboard.agenda.showMore', { count: hidden })}
-            </button>
-          </div>
-        )}
-      </Card>
-    </section>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="px-4 pb-4 text-sm text-muted-foreground sm:px-5">{t('dashboard.agenda.empty')}</p>
+      )}
+      {(hidden > 0 || all) && (
+        <div className="border-t border-border px-4 py-1 sm:px-5">
+          <button type="button" onClick={() => setAll((v) => !v)} className="focus-ring min-h-11 rounded text-sm font-semibold text-primary hover:underline">
+            {all ? t('dashboard.followup.showLess') : t('dashboard.agenda.showMore', { count: hidden })}
+          </button>
+        </div>
+      )}
+    </Block>
   );
 }
 
@@ -1013,18 +1078,24 @@ function AgendaCard({ days, today }) {
    Présence charts
    ============================================================ */
 
-// De-emphasis gray for the earlier bars: the latest day carries the accent.
-// 75% keeps the gray above 3:1 against the card in both themes.
-const deemph = { '--dash-deemph': 'color-mix(in oklab, var(--muted-foreground) 75%, var(--card))' };
+/** A smooth line through the points, flat at each one: it never overshoots a figure. */
+const curve = (pts) =>
+  pts.reduce((d, [x, y], i) => {
+    if (!i) return `M${x} ${y}`;
+    const [px, py] = pts[i - 1];
+    const m = (px + x) / 2;
+    return `${d}C${m} ${py} ${m} ${y} ${x} ${y}`;
+  }, '');
 
 /**
- * Présence per activity day, one column each, the latest emphasised. Each column
- * is focusable (one tab stop, arrow keys move) and names its own value, so the
- * list itself is the table view; hover and focus show the same tooltip.
+ * Présence per activity day, one soft line, the latest day under the sun. Each day is a
+ * column of its own over the drawing: focusable (one tab stop, arrow keys move), naming
+ * its value, so the list itself is the table view; hover and focus show the same tooltip.
  */
-function TrendChart({ points, height = 176 }) {
+function TrendChart({ points, height = 190 }) {
   const { t } = useTranslation();
   const f = useFmt();
+  const fill = useId().replace(/[^\w-]/g, '');
   const last = points.length - 1;
   const [active, setActive] = useState(last);
   const [shown, setShown] = useState(null);
@@ -1046,109 +1117,115 @@ function TrendChart({ points, height = 176 }) {
     refs.current[next]?.focus();
   }
 
+  // The scale fits the figures, in round tens, and says so on its lines
+  const rates = points.map((p) => p.rate ?? 0);
+  const top = Math.min(100, Math.ceil((Math.max(...rates) + 6) / 10) * 10);
+  const low = Math.max(0, Math.min(top - 20, Math.floor((Math.min(...rates) - 6) / 10) * 10));
+  const y = (r) => 100 - ((r - low) / (top - low)) * 100;
+  const step = top - low > 50 ? 25 : top - low > 30 ? 20 : 10;
+  const lines = [];
+  for (let v = Math.ceil(low / step) * step; v <= top; v += step) if (v > low) lines.push(v);
+  const line = curve(points.map((p, i) => [((i + 0.5) / points.length) * 100, y(rates[i])]));
+  const x0 = 50 / points.length;
   // A «05/10» needs ~37px a column; seven or more days on a phone leave ~28px,
   // so a narrow chart labels every other day, counting back from the latest
   const thin = points.length > 6;
 
   return (
-    <div className="@container" style={deemph}>
-      <div className="relative" style={{ height }}>
-        {/* Hairline grid at 50 and 100 — the baseline is the list's own bottom border */}
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-          {[100, 50].map((v) => (
-            <div key={v} className="absolute inset-x-0 border-t border-border" style={{ bottom: `${v}%` }}>
-              <span className="absolute -top-2 end-0 bg-card ps-1.5 text-[0.6875rem] leading-4 tabular-nums text-muted-foreground">
-                {v}%
-              </span>
-            </div>
-          ))}
-        </div>
-        <ul
-          aria-label={t('dashboard.trend.title')}
-          onKeyDown={onKeyDown}
-          className="relative flex h-full items-end gap-2 border-b border-border pe-10"
-        >
-          {points.map((p, i) => {
-            const latest = i === last;
-            const open = shown === i;
-            const edge = i === 0 ? 'start-0' : latest ? 'end-0' : 'left-1/2 -translate-x-1/2';
-            return (
-              <li
-                key={p.date}
-                ref={(el) => (refs.current[i] = el)}
-                tabIndex={i === active ? 0 : -1}
-                aria-label={t('dashboard.trend.bar', {
-                  date: f.date(p.date),
-                  rate: p.rate,
-                  present: p.present,
-                  marked: p.marked,
-                })}
-                onPointerEnter={() => setShown(i)}
-                onPointerLeave={() => setShown((s) => (s === i ? null : s))}
-                onFocus={() => {
-                  setActive(i);
-                  setShown(i);
-                }}
-                onBlur={() => setShown((s) => (s === i ? null : s))}
-                className="focus-ring group relative flex h-full min-w-0 flex-1 items-end justify-center rounded-sm"
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'animate-grow-y w-full max-w-6 origin-bottom rounded-t-[4px] transition-colors duration-150',
-                    latest
-                      ? 'bg-primary group-hover:bg-primary-hover group-focus-visible:bg-primary-hover'
-                      : 'bg-[var(--dash-deemph)] group-hover:bg-muted-foreground group-focus-visible:bg-muted-foreground'
-                  )}
-                  style={{ height: `${Math.max(p.rate, 1.5)}%`, animationDelay: `${i * 40}ms` }}
-                />
-                {latest && !open && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute text-xs font-semibold tabular-nums text-foreground"
-                    style={{ bottom: `calc(${p.rate}% + 0.25rem)` }}
-                  >
-                    {p.rate}%
-                  </span>
-                )}
-                {open && (
-                  // Short lines that never wrap: at 1× zoom, max-content rounding
-                  // used to drop the «10» of «الحضور: 9 من 10» onto a line alone
+    <div className="@container">
+      <div className="relative pt-6" style={{ height: height + 24 }}>
+        <div className="relative h-full">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-b border-border">
+            {lines.map((v) => (
+              <div key={v} className="absolute inset-x-0 border-t border-border" style={{ top: `${y(v)}%` }}>
+                <span className="absolute -top-2 end-0 bg-card ps-2 text-xs leading-4 tabular-nums text-muted-foreground">{v} %</span>
+              </div>
+            ))}
+          </div>
+          {/* Drawn left to right; Arabic reads the weeks from the right, so it is mirrored */}
+          <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-y-0 start-0 h-full w-[calc(100%-2.75rem)] overflow-visible rtl:-scale-x-100">
+            <defs>
+              <linearGradient id={fill} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stopColor="var(--primary)" stopOpacity="0.2" />
+                <stop offset="1" stopColor="var(--primary)" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <path d={`${line}L${100 - x0} 100L${x0} 100Z`} fill={`url(#${fill})`} />
+            <path d={line} fill="none" stroke="var(--primary)" strokeWidth="2.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          </svg>
+          <ul aria-label={t('dashboard.trend.title')} onKeyDown={onKeyDown} className="absolute inset-y-0 start-0 flex w-[calc(100%-2.75rem)]">
+            {points.map((p, i) => {
+              const latest = i === last;
+              const open = shown === i;
+              const edge = i === 0 ? 'start-0' : latest ? 'end-0' : 'left-1/2 -translate-x-1/2';
+              return (
+                <li
+                  key={p.date}
+                  ref={(el) => (refs.current[i] = el)}
+                  tabIndex={i === active ? 0 : -1}
+                  aria-label={t('dashboard.trend.bar', { date: f.date(p.date), rate: p.rate, present: p.present, marked: p.marked })}
+                  onPointerEnter={() => setShown(i)}
+                  onPointerLeave={() => setShown((s) => (s === i ? null : s))}
+                  onFocus={() => {
+                    setActive(i);
+                    setShown(i);
+                  }}
+                  onBlur={() => setShown((s) => (s === i ? null : s))}
+                  className="focus-ring relative h-full min-w-0 flex-1 rounded-md"
+                >
                   <span
                     aria-hidden="true"
                     className={cn(
-                      'pointer-events-none absolute z-10 w-max rounded-lg border border-border bg-popover px-2.5 py-1.5 text-xs whitespace-nowrap text-popover-foreground shadow-md',
-                      edge
+                      'absolute left-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-card transition-opacity duration-150',
+                      latest ? 'size-3.5 bg-sun shadow-[0_0_0_7px_color-mix(in_oklab,var(--sun)_24%,transparent)]' : 'bg-primary',
+                      !latest && !open && 'opacity-0'
                     )}
-                    style={{ bottom: `calc(${p.rate}% + 0.5rem)` }}
-                  >
-                    <span className="block text-sm font-semibold tabular-nums">{p.rate}%</span>
-                    <span className="block text-muted-foreground">
-                      {p.week ? t('dashboard.trend.week', { date: f.date(p.week) }) : f.dayCap(p.date)}
+                    style={{ top: `${y(rates[i])}%` }}
+                  />
+                  {latest && !open && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-1/2 -translate-x-1/2 text-sm font-semibold whitespace-nowrap tabular-nums"
+                      style={{ bottom: `calc(${100 - y(rates[i])}% + 0.875rem)` }}
+                    >
+                      {p.rate} %
                     </span>
-                    <span className="block text-muted-foreground">
-                      {t('dashboard.trend.tip', { present: p.present, marked: p.marked })}
-                    </span>
-                    {p.sessions > 1 && (
+                  )}
+                  {open && (
+                    // Short lines that never wrap: at 1× zoom, max-content rounding
+                    // used to drop the «10» of «الحضور: 9 من 10» onto a line alone
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'pointer-events-none absolute z-10 w-max rounded-xl bg-popover px-3 py-2 text-xs whitespace-nowrap text-popover-foreground shadow-lg ring-1 ring-border',
+                        edge
+                      )}
+                      style={y(rates[i]) > 45 ? { bottom: `calc(${100 - y(rates[i])}% + 0.875rem)` } : { top: `calc(${y(rates[i])}% + 0.875rem)` }}
+                    >
+                      <span className="block text-sm font-semibold tabular-nums">{p.rate} %</span>
                       <span className="block text-muted-foreground">
-                        {t('dashboard.trend.sessions', { count: p.sessions })}
+                        {p.week ? t('dashboard.trend.week', { date: f.date(p.week) }) : f.dayCap(p.date)}
                       </span>
-                    )}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                      <span className="block text-muted-foreground">{t('dashboard.trend.tip', { present: p.present, marked: p.marked })}</span>
+                      {p.sessions > 1 && (
+                        <span className="block text-muted-foreground">{t('dashboard.trend.sessions', { count: p.sessions })}</span>
+                      )}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       </div>
-      <div aria-hidden="true" className="mt-1.5 flex gap-2 pe-10">
-        {/* Centred and never cut: a label a hair wider than its bar spills
-            evenly into the gaps either side instead of ending in «05/…» */}
+      <div aria-hidden="true" className="mt-2 flex w-[calc(100%-2.75rem)]">
+        {/* Centred and never cut: a label a hair wider than its column spills
+            evenly either side instead of ending in «05/…» */}
         {points.map((p, i) => (
           <span
             key={p.date}
             className={cn(
-              'flex min-w-0 flex-1 justify-center whitespace-nowrap text-[0.6875rem] tabular-nums text-muted-foreground',
+              'flex min-w-0 flex-1 justify-center whitespace-nowrap text-xs tabular-nums text-muted-foreground',
               thin && (last - i) % 2 === 1 && '@max-[20.5rem]:invisible'
             )}
           >
@@ -1164,7 +1241,7 @@ function TrendChart({ points, height = 176 }) {
 function Meter({ value, className }) {
   const pct = Math.max(0, Math.min(100, value || 0));
   return (
-    <span aria-hidden="true" className={cn('block h-2 overflow-hidden rounded-full bg-muted', className)}>
+    <span aria-hidden="true" className={cn('block h-2 overflow-hidden rounded-full bg-foreground/10', className)}>
       <span className="animate-grow-x block h-full origin-left rounded-full bg-primary rtl:origin-right" style={{ width: `${pct}%` }} />
     </span>
   );
@@ -1228,73 +1305,248 @@ function RecentList({ items }) {
   );
 }
 
-function Kpi({ label, value, context, to }) {
-  // A long figure («127 000 F») shrinks to its tile on a phone instead of running
-  // past the padding — it cannot wrap, its spaces are no-break. Short ones, and
-  // every figure in a wider tile, stay at the full 1.875rem.
-  const chars = Math.max(1, String(value).replace(/[\u2066-\u2069]/g, '').length);
-  const body = (
-    <Card interactive={!!to} className="@container flex h-full flex-col gap-1 p-4 sm:p-5">
-      {/* Two lines kept on phones: a label that wraps beside one that doesn't
-          would drop its number below its neighbour's */}
-      <span className="text-sm text-muted-foreground max-sm:min-h-[2lh]">{label}</span>
-      <span
-        className="text-3xl font-medium leading-tight tabular-nums"
-        style={{ fontSize: `min(1.875rem, ${(180 / chars).toFixed(1)}cqi)` }}
-      >
-        {value}
-      </span>
-      {context && <span className="text-xs text-muted-foreground">{context}</span>}
-    </Card>
-  );
-  return to ? (
-    <Link to={to} className="focus-ring block rounded-2xl">
-      {body}
-    </Link>
-  ) : (
-    body
+/**
+ * One part of the page: a stretch of the white sheet on a phone, a card of its own from
+ * 1024px. `action` sits at the end of its title; so does `hint`, or under it for want of room.
+ */
+function Block({ id, title, hint, action, className, children }) {
+  return (
+    <section
+      aria-labelledby={id}
+      className={cn('border-t border-border pt-4 pb-3 first:border-t-0 lg:overflow-hidden lg:rounded-2xl lg:border-t-0 lg:bg-card lg:pt-0.5 lg:pb-0 lg:shadow-sm', className)}
+    >
+      <header className={cn('flex min-h-12 items-center gap-x-3 px-4 sm:px-5', hint && 'lg:flex-wrap lg:justify-between lg:py-3')}>
+        <h2 id={id} className="min-w-0 text-xl font-semibold leading-snug tracking-[-0.018em] lg:text-[1.0625rem] lg:tracking-[-0.012em]">
+          {title}
+        </h2>
+        {hint && <p className="hidden text-[0.8125rem] text-muted-foreground lg:block">{hint}</p>}
+        {action && <div className={cn('flex shrink-0 items-center gap-2.5', !hint && 'ms-auto')}>{action}</div>}
+      </header>
+      {children}
+    </section>
   );
 }
 
-/**
- * Loading placeholder in the page's own shape — the figures two by two on a
- * phone, four abreast from xl, then the rail and the main column — so nothing
- * jumps when the numbers land.
- */
-function DashboardSkeleton() {
+/** One key figure. In a strip on a wide screen, two by two on a phone. */
+function Kpi({ label, value, context, to }) {
+  const body = (
+    <>
+      <span className="block self-end text-[0.8125rem] text-muted-foreground sm:text-sm">{label}</span>
+      <span className="mt-0.5 block text-[1.625rem] font-semibold leading-tight tracking-[-0.025em] whitespace-nowrap">{value}</span>
+      {context && <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">{context}</span>}
+    </>
+  );
+  // Three rows shared across the strip: where a label takes two lines, every figure waits for it
+  const cls =
+    'grid h-full content-start rounded-xl bg-field px-4 py-3.5 lg:row-span-3 lg:grid-rows-subgrid lg:rounded-2xl lg:bg-transparent lg:px-5 lg:py-4';
+  return to ? (
+    <Link to={to} className={cn(cls, 'focus-ring transition-colors hover:bg-secondary lg:hover:bg-accent/60')}>
+      {body}
+    </Link>
+  ) : (
+    <div className={cls}>{body}</div>
+  );
+}
+
+/** One label and its value on a line, in a فرقة's card. */
+function Line({ label, children }) {
   return (
-    <div className="space-y-6" aria-busy="true" aria-live="polite">
-      <div className="space-y-2">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-4 w-64 max-w-full" />
+    <div className="flex items-baseline justify-between gap-2">
+      <dt className="truncate text-muted-foreground">{label}</dt>
+      <dd className="shrink-0 font-semibold tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+/** A فرقة's last weeks as small bars, the latest in the lagoon teal — read out in words. */
+function MiniTrend({ b }) {
+  const points = (b.trend || []).slice(-8);
+  if (points.length < 2) return <div className="mt-3 h-9" />;
+  const top = Math.max(50, ...points.map((p) => p.rate ?? 0));
+  return (
+    <div role="img" aria-label={points.map((p) => rateText(p.rate)).join(', ')} className="mt-3 flex h-9 items-end gap-1">
+      {points.map((p, i) => (
+        <span
+          key={p.date ?? i}
+          className={cn('flex-1 rounded-[3px]', i === points.length - 1 ? 'bg-primary' : 'bg-primary/22')}
+          style={{ height: `${Math.max(8, ((p.rate ?? 0) / top) * 100)}%` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** One dot a فرقة: full when its next day is ready. The words beside them say the same. */
+function ReadyDots({ states, className }) {
+  return (
+    <span aria-hidden="true" className={cn('flex gap-1.5', className)}>
+      {states.map((x) => (
+        <span key={x.b.id} className={cn('size-2.25 rounded-full', x.state === 'ready' ? 'bg-primary' : 'ring-[1.75px] ring-inset ring-input')} />
+      ))}
+    </span>
+  );
+}
+
+/** What a فرقة still owes its next نشاط, with the way to it — for who may do it. Amber once the day has come. */
+function DayState({ x, lng, f }) {
+  const { t } = useTranslation();
+  const { can } = usePerms();
+  if (x.state === 'ready')
+    return (
+      <span className="flex items-center justify-end gap-1.5 text-sm font-semibold text-accent-foreground">
+        <IconCheck strokeWidth={2.25} />
+        {t('dashboard.day.ready')}
+      </span>
+    );
+  const late = x.late && 'text-warning';
+  const cls = cn(
+    'focus-ring inline-flex h-9 items-center whitespace-nowrap rounded-lg bg-field px-3.5 text-[0.8125rem] font-semibold transition-colors hover:bg-secondary',
+    late
+  );
+  const name = [branchName(x.b, lng), x.section].filter(Boolean).join(' · ');
+  if (x.state === 'noPrep')
+    return can('prep.manage') ? (
+      <Link
+        to={`/prep-cards?${new URLSearchParams({ new: '1', branch: String(x.b.id), date: x.b.plan.next.date, title: x.b.plan.next.title })}`}
+        aria-label={`${t('dashboard.day.writePrep')} — ${name}, ${f.day(x.b.plan.next.date)}`}
+        className={cls}
+      >
+        {t('dashboard.day.writePrep')}
+      </Link>
+    ) : (
+      <span className={cn('text-[0.8125rem] font-semibold text-muted-foreground', late)}>{t('dashboard.agenda.noPrep')}</span>
+    );
+  // For who may not choose it, the row has said it: «Rien au plan»
+  return can('branches.plan') ? (
+    <PrefLink
+      to={`/branches?b=${x.b.id}`}
+      pref={['branches.tab', 'plan']}
+      aria-label={`${t('dashboard.day.choose')} — ${name}`}
+      className={cls}
+    >
+      {t('dashboard.day.choose')}
+    </PrefLink>
+  ) : null;
+}
+
+/**
+ * The landscape at the top of the home, with what a phone keeps there: the emblem, the bell
+ * and the account. `children`: the day it announces.
+ */
+function Landscape({ report, children }) {
+  const { t } = useTranslation();
+  const { section } = useSection();
+  return (
+    // A phone held sideways has 360px of height: the picture leaves room for the list
+    <header className="relative h-[calc(26rem+env(safe-area-inset-top,0px))] overflow-hidden max-lg:[@media(max-height:480px)]:h-[calc(14.5rem+env(safe-area-inset-top,0px))] lg:h-86 lg:rounded-[1.625rem]">
+      {/* Cropped from its right: the title stays on the sky, clear of the sun and of the peak */}
+      <Scene className="absolute inset-0 size-full sm:object-[30%_100%] sm:rtl:-scale-x-100 lg:object-[0%_62%]" />
+      <div className="relative flex h-full flex-col px-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] sm:px-5 lg:px-8 lg:pt-5">
+        <div className="flex h-11 items-center gap-2 lg:justify-end">
+          <img src="/logo-mark.png" alt="" width={36} height={36} className="size-9 lg:hidden" />
+          <span className="min-w-0 flex-1 lg:hidden">
+            <span className="block truncate font-semibold leading-tight">{t('app.name')}</span>
+            {section && <span className="block truncate text-xs font-medium opacity-80">{t(`section.name${section}`)}</span>}
+          </span>
+          <span className="flex items-center gap-1.5 lg:hidden">
+            <PresenceButton navItems={NAV_ITEMS} className="bg-white/55 text-foreground hover:bg-white/80 dark:bg-white/12 dark:hover:bg-white/20" />
+            <NotificationsBell variant="ghost" className="size-11 rounded-full bg-white/55 hover:bg-white/80 dark:bg-white/12 dark:hover:bg-white/20" iconClassName="size-5" />
+            <AccountButton />
+          </span>
+          <span className="hidden lg:block">
+            <PeriodReportButton month={report} />
+          </span>
+        </div>
+        {/* The page's name, for the browser tab and for who cannot see the picture */}
+        <h1 className="sr-only">{t('dashboard.title')}</h1>
+        {children}
       </div>
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+    </header>
+  );
+}
+
+/** The day being fetched: the lines it will take, light on the picture. */
+function DayWait() {
+  return (
+    <div aria-hidden="true" className="[--skeleton:rgb(255_255_255/0.45)] dark:[--skeleton:rgb(255_255_255/0.12)]">
+      <Skeleton className="mt-6 h-3.5 w-52 lg:mt-2" />
+      <Skeleton className="mt-3 h-8 w-72 max-w-full rounded-lg lg:h-10 lg:w-96" />
+      <Skeleton className="mt-3.5 h-4 w-24" />
+    </div>
+  );
+}
+
+/** What the sheet under the picture will hold: the figures of a wide screen, then the rows to do. */
+function SheetWait() {
+  const rows = (n, className) => (
+    <ul className={cn('px-4 pb-4 sm:px-5', className)}>
+      {Array.from({ length: n }, (_, i) => (
+        <li key={i} className="flex items-center gap-3.5 py-3">
+          <Skeleton className="size-11 shrink-0 rounded-xl" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3.5 w-1/2" />
+            <Skeleton className="h-3 w-3/4" />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <div aria-hidden="true">
+      <div className="relative z-10 -mt-11.5 mb-4.5 hidden rounded-2xl bg-card p-1 shadow-sm lg:grid lg:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-38 rounded-2xl sm:h-31" />
+          <div key={i} className="space-y-2.5 px-5 py-5">
+            <Skeleton className="h-3.5 w-28" />
+            <Skeleton className="h-6 w-20" />
+            <Skeleton className="h-3 w-36 max-w-full" />
+          </div>
         ))}
       </div>
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3 xl:items-start">
-        <Skeleton className="h-72 rounded-2xl xl:col-start-3 xl:row-start-1" />
-        <Skeleton className="h-72 rounded-2xl xl:col-span-2 xl:col-start-1 xl:row-start-1" />
+      <div className="xl:grid xl:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)] xl:items-start xl:gap-4.5">
+        <div className="hidden space-y-1 rounded-2xl bg-card px-5 py-5 shadow-sm xl:block">
+          <Skeleton className="mb-4 h-5 w-64" />
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="flex h-13 items-center justify-between">
+              <Skeleton className="h-4 w-48" />
+              <Skeleton className="h-8 w-28 rounded-lg" />
+            </div>
+          ))}
+        </div>
+        <div className="lg:rounded-2xl lg:bg-card lg:shadow-sm">
+          <div className="px-4 pt-6 pb-2 sm:px-5 lg:pt-5">
+            <Skeleton className="h-5 w-36" />
+          </div>
+          {rows(4)}
+        </div>
       </div>
     </div>
   );
 }
 
+// The sheet under the picture, the same element before and after the figures land
+const SHEET =
+  'relative -mt-11 -mb-[calc(var(--bottomnav-h)+1.5rem)] rounded-t-3xl bg-card pt-2 pb-[calc(var(--bottomnav-h)+2rem)] lg:mx-7 lg:mt-0 lg:mb-0 lg:rounded-none lg:bg-transparent lg:p-0';
+
 /**
- * Tableau de bord — organised by figure and by فرقة. The key numbers lead;
- * présence, a فرقة-by-فرقة comparison and the latest activities fill the main
- * column, and what asks for an action rides alone in a side rail. On a phone
- * the rail comes up right under the figures, before the charts: it is the part
- * that asks for something.
- * Each block is only there when the account may open the page it summarises —
- * the server leaves the rest out.
+ * Accueil. The emblem's landscape carries the next day of نشاط; the sheet under it says
+ * what that day still needs, then what asks for an action, then the figures. On a phone it
+ * is one white sheet to read down; on a wide screen the same parts are cards, in two
+ * columns once there is room.
+ * Each part is only there when the account may open the page it summarises — the server
+ * leaves the rest out.
  */
 export default function Dashboard() {
   const { t, i18n } = useTranslation();
   const f = useFmt();
   const { user } = useAuth();
   const { can } = usePerms();
+  const { section } = useSection();
+  // The phone's status bar continues the picture's sky
+  const { setChromeTint } = useTheme();
+  useEffect(() => {
+    setChromeTint('--scene-top');
+    return () => setChromeTint(null);
+  }, [setChromeTint]);
   const res = useFetch('/dashboard');
   const d = res.data;
   const [sp] = useSearchParams();
@@ -1306,7 +1558,7 @@ export default function Dashboard() {
     () => (d ? buildTodos(d, t, f, i18n.language, decided) : []),
     [d, t, f, i18n.language, decided]
   );
-  const agenda = useMemo(() => (d ? buildAgenda(d, i18n.language) : []), [d, i18n.language]);
+  const agenda = useMemo(() => (d ? buildAgenda(d, t, i18n.language) : []), [d, t, i18n.language]);
   // Kept on the server, so they follow the account to every device: kinds turned
   // off for good, and to-dos masked until they change (key → what they held)
   const todoPrefs = useFetch('/me/settings/dashboard.todo');
@@ -1362,11 +1614,26 @@ export default function Dashboard() {
     onToggle: toggleDecision,
   };
 
-  // Settings too: otherwise masked to-dos flash in, then vanish
-  if (res.loading || todoPrefs.loading) return <DashboardSkeleton />;
+  // I1 : le rappel du 1er du mois ouvre ici, sur le mois écoulé (?report=YYYY-MM). Le bouton
+  // est à deux places selon l'écran ; un seul des deux ouvre, sinon deux fenêtres se bloquent
+  const report = /^\d{4}-\d{2}$/.test(reportMonth || '') ? reportMonth : null;
+
+  // Settings too: otherwise masked to-dos flash in, then vanish. The same picture stays in
+  // place when they land (same element, same spot): only the words come in.
+  if (res.loading || todoPrefs.loading)
+    return (
+      <div className="-mx-(--gutter) lg:mx-0" aria-busy="true" aria-live="polite">
+        <Landscape report={report}>
+          <DayWait />
+        </Landscape>
+        <div data-page-sheet="" className={SHEET}>
+          <SheetWait />
+        </div>
+      </div>
+    );
   if (res.error)
     return (
-      <div className="space-y-6">
+      <div className="space-y-6 max-lg:pt-6">
         {/* The title stays: the home screen still says where it is */}
         <PageHeader title={t('dashboard.title')} />
         <ErrorState message={t('error.loadFailed')} onRetry={res.reload} retryLabel={t('error.retry')} />
@@ -1393,13 +1660,13 @@ export default function Dashboard() {
       label: t('dashboard.members'),
       value: d.members,
       // Les inscriptions du mois d'abord : c'est ce qu'on vient voir ici
-      context:
-        [
-          d.new_members != null && t('dashboard.newMembers', { count: d.new_members, month }),
-          d.leaders != null && t('dashboard.leadersExtra', { count: d.leaders }),
-        ]
-          .filter(Boolean)
-          .join(' · ') || null,
+      context: (d.new_members != null || d.leaders != null) && (
+        <>
+          {d.new_members != null && t('dashboard.newMembers', { count: d.new_members, month })}
+          {d.new_members != null && d.leaders != null && <Sep />}
+          {d.leaders != null && unbroken(t('dashboard.leadersExtra', { count: d.leaders }))}
+        </>
+      ),
       to: '/members',
     },
     // Early in a month nothing is marked yet: lead with the month just closed
@@ -1500,278 +1767,415 @@ export default function Dashboard() {
     ) : (
       <span className="tabular-nums">{b.member_count ?? '—'}</span>
     );
+  const namesake = (b) => sectionOf(b, live, lng, t);
   const hasSessions = !!d.month;
-  const hasPlan = live.some((b) => b.plan);
+  const planned = live.filter((b) => b.plan);
+  const hasPlan = planned.length > 0;
   const hasFollowup = d.followup != null;
   // Shown as soon as the account reads one of what it gathers, even with nothing ahead:
   // «Rien de prévu» is an answer too
   const hasAgenda = !!(d.agenda?.events || d.agenda?.meetings || hasPlan);
 
+  // The next day of نشاط, and what each فرقة has ready for it: a subject on the plan, then
+  // its بطاقة — left out of account for who may not read the بطاقات (upcoming_prep null)
+  const dayOf = (b) => b.next_day || d.next_day;
+  const states = planned.map((b) => {
+    const n = b.plan.next;
+    const state =
+      !n || n.date > dayOf(b)
+        ? 'noPlan'
+        : n.done || !b.upcoming_prep || b.upcoming_prep.some((p) => p.date === n.date)
+          ? 'ready'
+          : 'noPrep';
+    return { b, state, subject: state === 'noPlan' ? null : n.title, section: namesake(b), late: dayOf(b) <= d.today };
+  });
+  const ready = states.filter((x) => x.state === 'ready').length;
+  const until = d.next_day ? daysBetween(d.today, d.next_day) : null;
+  const readyLine = t('dashboard.day.readyCount', { ready, total: states.length });
+  // «Rien au plan» and «Fiche à rédiger» have their own table beside the list on a wide
+  // screen — unless both were turned off in «Personnaliser»
+  const hasTable = hasPlan && !(hiddenKinds.includes('plan') && hiddenKinds.includes('prep'));
+  const inTable = (todo) => hasTable && (todo.key === 'plan' || todo.key === 'prep');
+  const nowTodos = shownTodos.filter((x) => x.level !== 'watch');
+  const laterTodos = shownTodos.filter((x) => x.level === 'watch');
+  const todoRows = (list) => {
+    // The first one a wide screen shows has no hairline above it there
+    const first = list.find((todo) => !inTable(todo));
+    return (
+      <ul>
+        {list.map((todo) => (
+          <TodoRow
+            key={todo.key}
+            todo={todo}
+            onDismiss={dismissTodo}
+            decisionProps={decisionProps}
+            className={inTable(todo) ? 'lg:hidden' : todo === first && 'lg:before:hidden'}
+          />
+        ))}
+      </ul>
+    );
+  };
+
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t('dashboard.title')}
-        description={[t('dashboard.season', { year: d.year }), f.dayCap(d.today)].join(' · ')}
-      >
-        {/* I1 : le rappel du 1er du mois ouvre ici, sur le mois écoulé (?report=YYYY-MM) */}
-        <PeriodReportButton month={/^\d{4}-\d{2}$/.test(reportMonth || '') ? reportMonth : null} />
-      </PageHeader>
+    <div className="-mx-(--gutter) lg:mx-0">
+      {/* ---------- The landscape, and the day it announces ---------- */}
+      <Landscape report={report}>
+        <p className="mt-5 text-sm font-medium opacity-80 lg:mt-1">
+          {f.dayCap(d.today)}
+          <Sep />
+          {t('dashboard.season', { year: d.year })}
+        </p>
+        {d.next_day && (
+          <>
+            {/* Smaller on a narrow phone: one line, and what follows stays on the sky */}
+            <p className="mt-1 text-[2.125rem] font-semibold leading-[1.14] tracking-[-0.03em] text-balance max-[380px]:text-[1.875rem] max-[340px]:text-[1.625rem] lg:text-[2.75rem] rtl:tracking-normal">
+              {f.dayCap(d.next_day)}
+            </p>
+            <p className="mt-2 text-[0.9375rem] font-medium opacity-85 first-letter:uppercase lg:text-base">
+              {until === 0 ? t('common.today') : until === 1 ? t('dashboard.agenda.tomorrow') : t('dashboard.agenda.inDays', { count: until })}
+              {/* The list under the picture says it, unless it was turned off */}
+              {states.length > 1 && !hasTable && <span className="max-lg:hidden"><Sep />{readyLine}</span>}
+            </p>
+          </>
+        )}
+      </Landscape>
 
-      {/* Le قائد voit tout de suite ce qu'il a payé et ce qu'il doit encore */}
-      {user?.leader_id && <LeaderDuesCard endpoint="/me/dues" compact />}
+      {/* ---------- The sheet ---------- */}
+      <div data-page-sheet="" className={SHEET}>
+        {kpis.length > 0 && (
+          <section
+            aria-label={t('dashboard.figures')}
+            className="relative z-10 -mt-11.5 mb-4.5 hidden rounded-2xl bg-card p-1 shadow-sm lg:grid lg:auto-cols-fr lg:grid-flow-col lg:grid-rows-[auto_auto_1fr] [&>*+*]:relative [&>*+*]:before:absolute [&>*+*]:before:inset-y-5 [&>*+*]:before:start-0 [&>*+*]:before:w-px [&>*+*]:before:bg-border"
+          >
+            {kpis.map(({ key, ...k }) => (
+              <div key={key} className="row-span-3 grid grid-rows-subgrid">
+                <Kpi {...k} />
+              </div>
+            ))}
+          </section>
+        )}
 
-      {kpis.length > 0 && (
-        <section aria-label={t('dashboard.figures')} className="stagger grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-          {kpis.map(({ key, ...k }) => (
-            <Kpi key={key} {...k} />
-          ))}
-        </section>
-      )}
+        <div className="space-y-3 px-4 pt-3 empty:hidden sm:px-5 lg:mb-4.5 lg:px-0 lg:pt-0">
+          {!user?.impersonated_by && <PushPrompt />}
+          {/* Le قائد voit tout de suite ce qu'il a payé et ce qu'il doit encore */}
+          {user?.leader_id && <LeaderDuesCard endpoint="/me/dues" compact />}
+        </div>
 
-      {/* grid-cols-1, not the implicit auto column: an auto track grows to its
-          widest child's min-content (the chart's eight date labels), and the
-          whole column — «À traiter» included — then ran past a phone's edge */}
-      <div className="animate-reveal grid grid-cols-1 gap-4 [animation-delay:120ms] xl:grid-cols-3 xl:items-start">
-        {/* First in the source so a phone reaches it right after the figures;
-            placed in the end column from xl up — any narrower and a third of
-            the width leaves its titles breaking mid-word */}
-        <aside className="space-y-4 xl:col-start-3 xl:row-start-1">
-          <section aria-labelledby="dashboard-todo">
-            <Card className="overflow-hidden">
-              <CardHeader className="flex-row items-center gap-2">
-                <CardTitle id="dashboard-todo" className="me-auto">
-                  {t('dashboard.todo.title')}
-                </CardTitle>
-                {shownTodos.length > 0 && (
-                  <span className="text-sm tabular-nums text-muted-foreground">{shownTodos.length}</span>
-                )}
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="-my-1.5 -me-1.5 text-muted-foreground"
-                  onClick={() => setCustomizing(true)}
-                  aria-label={t('dashboard.todo.customize')}
-                  title={t('dashboard.todo.customize')}
+        <div
+          className={cn(
+            // Two columns from 1280px: any narrower, words break in half
+            'flex flex-col lg:gap-4.5',
+            // An account that reads neither the séances nor the plan has one column, and all of it
+            (hasTable || hasSessions || live.length > 0) && 'xl:grid xl:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)] xl:items-start'
+          )}
+        >
+          <div className="contents xl:block xl:space-y-4.5 xl:empty:hidden">
+            {hasTable && (
+              <div className="@container hidden lg:block">
+                <Block
+                  id="dashboard-day"
+                  title={t('dashboard.day.title', { day: f.weekday(d.next_day) })}
+                  action={
+                    states.length > 1 && (
+                      <>
+                        {states.length <= 12 && <ReadyDots states={states} className={states.length > 6 && '@max-[41rem]:hidden'} />}
+                        <span className="text-[0.8125rem] text-muted-foreground">{readyLine}</span>
+                      </>
+                    )
+                  }
                 >
-                  <IconSettings className="h-4 w-4" />
-                </Button>
-              </CardHeader>
+                  <table className="w-full">
+                    <thead className="sr-only">
+                      <tr>
+                        <th scope="col">{t('dashboard.branches.branch')}</th>
+                        <th scope="col">{t('dashboard.day.subject')}</th>
+                        <th scope="col">{t('dashboard.day.state')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {states.map((x) => (
+                        <tr key={x.b.id} className="border-t border-border transition-colors first:border-t-0 hover:bg-accent/40">
+                          <th scope="row" className="h-13 py-1.5 ps-5 pe-3 text-start text-base font-semibold whitespace-nowrap">
+                            <Link to={`/branches?b=${x.b.id}`} className="focus-ring rounded hover:text-primary">
+                              <bdi>{branchName(x.b, lng)}</bdi>
+                            </Link>
+                            {x.section && <span className="block text-[0.8125rem] font-normal text-muted-foreground">{x.section}</span>}
+                          </th>
+                          <td className="w-full max-w-0 px-3 py-1">
+                            {x.subject ? (
+                              <span className="block [overflow-wrap:anywhere]">
+                                <bdi>{userText(x.subject)}</bdi>
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">{t('dashboard.day.nothing')}</span>
+                            )}
+                            {(x.b.leader_name || dayOf(x.b) !== d.next_day) && (
+                              <span className="block text-[0.8125rem] text-muted-foreground">
+                                {/* It meets on another day than the one the block announces */}
+                                {dayOf(x.b) !== d.next_day && <bdi>{f.dayCap(dayOf(x.b))}</bdi>}
+                                {x.b.leader_name && dayOf(x.b) !== d.next_day && <Sep />}
+                                {x.b.leader_name && <bdi>{x.b.leader_name}</bdi>}
+                              </span>
+                            )}
+                          </td>
+                          <td className="ps-3 pe-5 text-end whitespace-nowrap">
+                            <DayState x={x} lng={lng} f={f} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </Block>
+              </div>
+            )}
+
+            {hasSessions && (
+              <div className="max-xl:order-4 max-lg:border-t max-lg:border-border">
+                <Block id="dashboard-trend" title={t('dashboard.trend.title')} hint={t('dashboard.trend.hint')}>
+                  <div className="px-4 pb-4 sm:px-5 lg:pb-5">
+                    <TrendChart points={d.trend} />
+                  </div>
+                </Block>
+              </div>
+            )}
+
+            {live.length > 0 && (
+              <div className="max-xl:order-5 max-lg:border-t max-lg:border-border">
+                <Block id="dashboard-branches" title={t('dashboard.branches.title')}>
+                  {/* From 1024px: one row a فرقة, columns to compare down */}
+                  <Table className="hidden lg:block [&_tr>:last-child]:pe-5">
+                    <thead>
+                      <tr className="border-y border-border bg-field/70 [&>th]:h-auto [&>th]:py-2.5 [&>th]:leading-4 [&>th]:whitespace-normal">
+                        <Th className="ps-5">{t('dashboard.branches.branch')}</Th>
+                        <Th className="text-end">{t('dashboard.branches.members')}</Th>
+                        {hasSessions && <Th className="text-end">{t('dashboard.branches.seasonRate')}</Th>}
+                        {hasSessions && <Th>{t('dashboard.branches.lastActivity')}</Th>}
+                        {hasFollowup && <Th className="text-end">{t('dashboard.branches.followup')}</Th>}
+                        {hasPlan && <Th>{t('dashboard.branches.plan')}</Th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {live.map((b) => (
+                        <tr key={b.id} className="transition-colors hover:bg-accent/40">
+                          <Td className="ps-5">
+                            <Link to={`/branches?b=${b.id}`} className="focus-ring rounded font-semibold hover:text-primary">
+                              <bdi>{branchName(b, lng)}</bdi>
+                            </Link>
+                            {namesake(b) && <span className="block text-xs text-muted-foreground">{namesake(b)}</span>}
+                          </Td>
+                          <Td className="text-end tabular-nums">{membersCell(b)}</Td>
+                          {hasSessions && <Td className="text-end font-semibold tabular-nums">{rateText(b.season?.rate)}</Td>}
+                          {hasSessions && <Td>{lastCell(b)}</Td>}
+                          {hasFollowup && <Td className="text-end">{followCell(b)}</Td>}
+                          {hasPlan && <Td>{b.plan ? planCell(b) : '—'}</Td>}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+
+                  {/* On a phone, one card a فرقة, side by side under the finger */}
+                  <ul className="no-scrollbar flex snap-x scroll-px-4 gap-2.5 overflow-x-auto px-4 pt-1 pb-3 sm:scroll-px-5 sm:px-5 lg:hidden">
+                    {live.map((b) => (
+                      <li key={b.id} className="w-43 shrink-0 snap-start rounded-2xl p-4 text-[0.8125rem] ring-1 ring-inset ring-border">
+                        {/* The same height on every card, so their bars stay level */}
+                        <div className={cn(live.some(namesake) && 'min-h-16')}>
+                          <Link
+                            to={`/branches?b=${b.id}`}
+                            className='focus-ring relative block truncate rounded text-lg font-semibold leading-snug before:absolute before:-inset-x-2 before:-inset-y-2.5 before:content-[""]'
+                          >
+                            <bdi>{branchName(b, lng)}</bdi>
+                          </Link>
+                          {namesake(b) && <p className="text-muted-foreground">{namesake(b)}</p>}
+                          <p className="text-muted-foreground">
+                            {t('dashboard.branches.members')} : {membersCell(b)}
+                          </p>
+                        </div>
+                        {hasSessions && <MiniTrend b={b} />}
+                        <dl className="mt-3 space-y-1.5">
+                          {hasSessions && (
+                            <Line label={t('dashboard.branches.seasonShort')}>{rateText(b.season?.rate)}</Line>
+                          )}
+                          {hasFollowup && <Line label={t('dashboard.branches.followup')}>{followCell(b)}</Line>}
+                          {b.plan?.due ? (
+                            <Line label={t('dashboard.branches.plan')}>
+                              {t('dashboard.branches.planDone', { done: b.plan.due_done, due: b.plan.due })}
+                            </Line>
+                          ) : null}
+                          {hasSessions && b.last_activity && (
+                            <Line label={t('dashboard.branches.lastShort')}>
+                              <Link to={`/sessions/${b.last_activity.id}`} className='focus-ring relative rounded before:absolute before:-inset-x-2 before:-inset-y-4 before:content-[""]'>
+                                {f.short(b.last_activity.date)}
+                              </Link>
+                            </Line>
+                          )}
+                        </dl>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {empty.length > 0 && (
+                    <p className="px-4 pb-2 text-[0.8125rem] text-muted-foreground sm:px-5 lg:border-t lg:border-border lg:py-3">
+                      {t('dashboard.branches.empty', {
+                        names: empty
+                          .map((b) => {
+                            const own = sectionOf(b, d.branches, lng, t);
+                            return bidi(branchName(b, lng)) + (own ? ` (${own})` : '');
+                          })
+                          .join(lng === 'ar' ? '، ' : ', '),
+                      })}
+                    </p>
+                  )}
+                </Block>
+              </div>
+            )}
+          </div>
+
+          <aside className="contents xl:block xl:space-y-4.5">
+            <Block
+              id="dashboard-todo"
+              className="max-xl:order-1"
+              // On a phone the list opens the sheet: it says what it leads to
+              title={
+                hasPlan && d.next_day ? (
+                  <>
+                    <span className="lg:hidden">{t('dashboard.day.before', { day: f.weekday(d.next_day) })}</span>
+                    <span className="hidden lg:inline">{t('dashboard.todo.title')}</span>
+                  </>
+                ) : (
+                  t('dashboard.todo.title')
+                )
+              }
+              action={
+                <>
+                  {states.length > 1 && (
+                    <span className="flex items-center gap-2.5 lg:hidden">
+                      {states.length <= 6 && <ReadyDots states={states} />}
+                      <span className="text-[0.8125rem] text-muted-foreground">{t('dashboard.day.readyShort', { ready, total: states.length })}</span>
+                    </span>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="-me-3.5 text-muted-foreground sm:-me-2"
+                    onClick={() => setCustomizing(true)}
+                    aria-label={t('dashboard.todo.customize')}
+                    title={t('dashboard.todo.customize')}
+                  >
+                    <IconSettings />
+                  </Button>
+                </>
+              }
+            >
               {shownTodos.length > 0 ? (
-                <ul className="divide-y divide-border border-t border-border">
-                  {shownTodos.map((todo) => (
-                    <TodoRow key={todo.key} todo={todo} onDismiss={dismissTodo} decisionProps={decisionProps} />
-                  ))}
-                </ul>
+                <>
+                  {todoRows(nowTodos)}
+                  {laterTodos.length > 0 && (
+                    <>
+                      <h3 className={cn('px-4 pt-3 pb-0.5 text-[0.8125rem] font-medium text-muted-foreground sm:px-5', !nowTodos.length && 'sr-only')}>
+                        {t('dashboard.todo.later')}
+                      </h3>
+                      {todoRows(laterTodos)}
+                    </>
+                  )}
+                  {shownTodos.every(inTable) && (
+                    <p className="hidden items-start gap-2 px-5 pb-4 text-sm lg:flex">
+                      <IconCheck className="mt-0.5 text-success" />
+                      <span>{t('dashboard.todo.nothingElse')}</span>
+                    </p>
+                  )}
+                </>
               ) : (
-                <CardContent className="flex items-start gap-2 text-sm">
+                <p className="flex items-start gap-2 px-4 pb-4 text-sm sm:px-5">
                   <IconCheck className="mt-0.5 text-success" />
                   <span>{t('dashboard.todo.allClear')}</span>
-                </CardContent>
+                </p>
               )}
               {maskedCount > 0 && (
-                <div className="border-t border-border px-4 py-2.5 text-sm text-muted-foreground sm:px-5">
+                <div className="border-t border-border px-4 py-1 text-sm text-muted-foreground sm:px-5">
                   {t('dashboard.todo.maskedCount', { count: maskedCount })}
-                  {' · '}
-                  <button
-                    type="button"
-                    onClick={() => setMasked({})}
-                    className="focus-ring rounded font-medium text-primary hover:underline"
-                  >
+                  <Sep />
+                  <button type="button" onClick={() => setMasked({})} className="focus-ring min-h-11 rounded font-semibold text-primary hover:underline">
                     {t('dashboard.todo.showMasked')}
                   </button>
                 </div>
               )}
-            </Card>
-            <Dialog
-              open={customizing}
-              onClose={() => setCustomizing(false)}
-              title={t('dashboard.todo.customize')}
-              description={t('dashboard.todo.customizeHint')}
-              size="sm"
-              autoFocus={false}
-              footer={
-                <div className="flex flex-wrap justify-end gap-2">
-                  {hiddenKinds.length > 0 && (
-                    <Button variant="ghost" onClick={() => setHiddenKinds([])} className="me-auto">
-                      {t('dashboard.todo.showAll')}
-                    </Button>
-                  )}
-                  <Button onClick={() => setCustomizing(false)}>{t('common.close')}</Button>
-                </div>
-              }
-            >
-              <ul className="divide-y divide-border">
-                {TODO_TYPES.map(([key, label]) => (
-                  <li key={key}>
-                    <label className="flex cursor-pointer items-center gap-3 py-2.5 text-sm">
-                      <input type="checkbox" checked={!hiddenKinds.includes(key)} onChange={() => toggleKind(key)} />
-                      <span className="flex-1">{t(label)}</span>
-                      {todos.some((x) => x.key === key) && (
-                        <span className="text-xs text-muted-foreground">{t('dashboard.todo.currentlyThere')}</span>
-                      )}
-                    </label>
-                  </li>
+            </Block>
+
+            {/* The figures, on a phone: after what asks for something */}
+            {kpis.length > 0 && (
+              <section aria-label={t('dashboard.figures')} className="grid grid-cols-2 gap-2 px-4 pt-1 pb-5 max-xl:order-2 sm:grid-cols-4 sm:px-5 lg:hidden">
+                {kpis.map(({ key, ...k }) => (
+                  <Kpi key={key} {...k} />
                 ))}
-              </ul>
-            </Dialog>
-          </section>
-        </aside>
+              </section>
+            )}
 
-        <div className="space-y-4 xl:col-span-2 xl:col-start-1 xl:row-start-1">
-          {/* What comes next leads the main column: on a phone it follows «À traiter»,
-              before the figures of what already happened */}
-          {hasAgenda && <AgendaCard days={agenda} today={d.today} />}
+            {hasAgenda && (
+              <div className="max-xl:order-3 max-lg:border-t max-lg:border-border">
+                <AgendaCard days={agenda} today={d.today} />
+              </div>
+            )}
 
-          {hasSessions && (
-            <section aria-labelledby="dashboard-trend">
-              <Card>
-                <CardHeader>
-                  <CardTitle id="dashboard-trend">{t('dashboard.trend.title')}</CardTitle>
-                  <CardDescription>{t('dashboard.trend.hint')}</CardDescription>
-                </CardHeader>
-                <CardContent className="pt-3">
-                  <TrendChart points={d.trend} />
-                </CardContent>
-              </Card>
-            </section>
-          )}
+            {d.recent.length > 0 && (
+              <div className="max-xl:order-6 max-lg:border-t max-lg:border-border">
+                <Block
+                  id="dashboard-recent"
+                  title={t('dashboard.recentSessions')}
+                  action={
+                    <Link
+                      to="/sessions"
+                      className='focus-ring relative rounded text-sm font-semibold text-primary before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[""] hover:underline'
+                    >
+                      {t('dashboard.seeAll')}
+                    </Link>
+                  }
+                >
+                  <div className="px-4 pb-2 sm:px-5">
+                    <RecentList items={d.recent} />
+                  </div>
+                </Block>
+              </div>
+            )}
 
-          {live.length > 0 && (
-            <section aria-labelledby="dashboard-branches">
-              <Card className="@container overflow-hidden">
-                <CardHeader>
-                  <CardTitle id="dashboard-branches">{t('dashboard.branches.title')}</CardTitle>
-                </CardHeader>
-
-                {/* One row per فرقة, columns to compare down — once the card itself
-                    is wide enough. Keyed to the card, not the viewport: beside the
-                    rail on a laptop it is narrower than the same table on a tablet.
-                    Headers may wrap; they, not the figures, set the width. */}
-                <Table className="hidden border-t border-border @min-[37rem]:block">
-                  <thead>
-                    <tr className="border-b border-border bg-muted/40 [&>th]:h-auto [&>th]:py-2.5 [&>th]:leading-4 [&>th]:whitespace-normal">
-                      <Th className="ps-5">{t('dashboard.branches.branch')}</Th>
-                      <Th className="text-end">{t('dashboard.branches.members')}</Th>
-                      {hasSessions && <Th className="text-end">{t('dashboard.branches.seasonRate')}</Th>}
-                      {hasSessions && <Th>{t('dashboard.branches.lastActivity')}</Th>}
-                      {hasFollowup && <Th className="text-end">{t('dashboard.branches.followup')}</Th>}
-                      {hasPlan && <Th className="pe-5">{t('dashboard.branches.plan')}</Th>}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {live.map((b) => (
-                      <tr key={b.id} className="transition-colors hover:bg-accent/30">
-                        <Td className="ps-5">
-                          <PrefLink
-                            to="/branches"
-                            pref={['branches.selected', b.id]}
-                            className="focus-ring rounded font-medium hover:text-primary hover:underline"
-                          >
-                            {branchName(b, lng)}
-                          </PrefLink>
-                          {/* One line: a wrapped name splits mid-name in a narrow column */}
-                          {b.leader_name && (
-                            <span
-                              dir="auto"
-                              className="block max-w-40 truncate text-xs text-muted-foreground"
-                              title={b.leader_name}
-                            >
-                              {b.leader_name}
-                            </span>
-                          )}
-                        </Td>
-                        <Td className="text-end tabular-nums">{membersCell(b)}</Td>
-                        {hasSessions && (
-                          <Td className="text-end font-medium tabular-nums">{rateText(b.season?.rate)}</Td>
-                        )}
-                        {hasSessions && <Td>{lastCell(b)}</Td>}
-                        {hasFollowup && <Td className="text-end">{followCell(b)}</Td>}
-                        {hasPlan && <Td className="pe-5">{b.plan ? planCell(b) : '—'}</Td>}
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-
-                {/* Narrow card: the same facts, one block per فرقة */}
-                <ul className="divide-y divide-border border-t border-border @min-[37rem]:hidden">
-                  {live.map((b) => (
-                    <li key={b.id} className="px-4 py-3">
-                      <PrefLink
-                        to="/branches"
-                        pref={['branches.selected', b.id]}
-                        className='focus-ring relative min-w-0 rounded font-semibold before:absolute before:-inset-x-2 before:-inset-y-2.5 before:content-[""] hover:text-primary hover:underline'
-                      >
-                        {branchName(b, lng)}
-                      </PrefLink>
-                      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
-                        <div>
-                          <dt className="text-xs text-muted-foreground">{t('dashboard.branches.members')}</dt>
-                          <dd className="font-medium">{membersCell(b)}</dd>
-                        </div>
-                        {hasSessions && (
-                          <div>
-                            <dt className="text-xs text-muted-foreground">{t('dashboard.branches.seasonRate')}</dt>
-                            <dd className="font-medium tabular-nums">{rateText(b.season?.rate)}</dd>
-                          </div>
-                        )}
-                        {hasSessions && (
-                          <div>
-                            <dt className="text-xs text-muted-foreground">{t('dashboard.branches.lastActivity')}</dt>
-                            <dd>{lastCell(b)}</dd>
-                          </div>
-                        )}
-                        {hasFollowup && (
-                          <div>
-                            <dt className="text-xs text-muted-foreground">{t('dashboard.branches.followup')}</dt>
-                            <dd>{followCell(b)}</dd>
-                          </div>
-                        )}
-                        {b.plan && (
-                          <div className="col-span-2">
-                            <dt className="text-xs text-muted-foreground">{t('dashboard.branches.plan')}</dt>
-                            <dd>{planCell(b)}</dd>
-                          </div>
-                        )}
-                      </dl>
-                    </li>
-                  ))}
-                </ul>
-
-                {empty.length > 0 && (
-                  <p className="border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-5">
-                    {t('dashboard.branches.empty', {
-                      names: empty.map((b) => bidi(branchName(b, lng))).join(lng === 'ar' ? '، ' : ', '),
-                    })}
-                  </p>
-                )}
-              </Card>
-            </section>
-          )}
-
-          {/* Context rather than a request, so it follows the figures in the main
-              column — the rail keeps only what asks for an action */}
-          {d.recent.length > 0 && (
-            <section aria-labelledby="dashboard-recent">
-              <Card>
-                <CardHeader className="flex-row items-baseline justify-between gap-3">
-                  <CardTitle id="dashboard-recent">{t('dashboard.recentSessions')}</CardTitle>
-                  {/* The pseudo-element takes the hit area to a thumb's size; the
-                      header keeps its height */}
-                  <Link
-                    to="/sessions"
-                    className='focus-ring relative rounded text-sm font-medium text-primary before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[""] hover:underline'
-                  >
-                    {t('dashboard.seeAll')}
-                  </Link>
-                </CardHeader>
-                <CardContent className="pb-2 sm:pb-3">
-                  <RecentList items={d.recent} />
-                </CardContent>
-              </Card>
-            </section>
-          )}
+            <div className="px-4 pt-2 max-xl:order-7 sm:px-5 lg:hidden">
+              <PeriodReportButton />
+            </div>
+          </aside>
         </div>
       </div>
+
+      <Dialog
+        open={customizing}
+        onClose={() => setCustomizing(false)}
+        title={t('dashboard.todo.customize')}
+        description={t('dashboard.todo.customizeHint')}
+        size="sm"
+        autoFocus={false}
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            {hiddenKinds.length > 0 && (
+              <Button variant="ghost" onClick={() => setHiddenKinds([])} className="me-auto">
+                {t('dashboard.todo.showAll')}
+              </Button>
+            )}
+            <Button onClick={() => setCustomizing(false)}>{t('common.close')}</Button>
+          </div>
+        }
+      >
+        <ul className="divide-y divide-border">
+          {TODO_TYPES.map(([key, label]) => (
+            <li key={key}>
+              <label className="flex min-h-12 cursor-pointer items-center gap-3 py-2 text-[0.9375rem]">
+                <input type="checkbox" checked={!hiddenKinds.includes(key)} onChange={() => toggleKind(key)} />
+                <span className="flex-1">{t(label)}</span>
+                {todos.some((x) => x.key === key) && (
+                  <span className="text-xs text-muted-foreground">{t('dashboard.todo.currentlyThere')}</span>
+                )}
+              </label>
+            </li>
+          ))}
+        </ul>
+      </Dialog>
     </div>
   );
 }

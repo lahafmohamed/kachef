@@ -66,9 +66,9 @@ export function ChangePasswordForm({ onDone, submitLabel }) {
 
   return (
     // data-auth-form: the current password is where a saved one gets autofilled
-    <form onSubmit={submit} data-auth-form className="space-y-4">
-      <div className="space-y-1.5">
-        <Label htmlFor="pw_current">{t('auth.currentPassword')}</Label>
+    <form onSubmit={submit} data-auth-form className="space-y-4 sm:space-y-5">
+      <div>
+        <Label htmlFor="pw_current" className="mb-1.5">{t('auth.currentPassword')}</Label>
         <Input
           id="pw_current"
           ref={fieldRefs.current}
@@ -81,10 +81,11 @@ export function ChangePasswordForm({ onDone, submitLabel }) {
           aria-describedby={describedBy(invalid('current') && 'pw_error')}
           value={current}
           onChange={(e) => setCurrent(e.target.value)}
+          className="h-12 sm:h-11"
         />
       </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="pw_new">{t('auth.newPassword')}</Label>
+      <div>
+        <Label htmlFor="pw_new" className="mb-1.5">{t('auth.newPassword')}</Label>
         <Input
           id="pw_new"
           ref={fieldRefs.next}
@@ -97,13 +98,14 @@ export function ChangePasswordForm({ onDone, submitLabel }) {
           aria-describedby={describedBy('pw_rule', invalid('next') && 'pw_error')}
           value={next}
           onChange={(e) => setNext(e.target.value)}
+          className="h-12 sm:h-11"
         />
-        <p id="pw_rule" className="text-xs text-muted-foreground">
+        <p id="pw_rule" className="mt-1.5 text-[0.8125rem] text-muted-foreground">
           {t('auth.passwordRule', { n: MIN_PASSWORD_LENGTH })}
         </p>
       </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="pw_again">{t('auth.newPasswordAgain')}</Label>
+      <div>
+        <Label htmlFor="pw_again" className="mb-1.5">{t('auth.newPasswordAgain')}</Label>
         <Input
           id="pw_again"
           ref={fieldRefs.again}
@@ -115,6 +117,7 @@ export function ChangePasswordForm({ onDone, submitLabel }) {
           aria-describedby={describedBy(invalid('again') && 'pw_error')}
           value={again}
           onChange={(e) => setAgain(e.target.value)}
+          className="h-12 sm:h-11"
         />
       </div>
       {/* Same alert as the sign-in screen this one follows */}
@@ -123,13 +126,13 @@ export function ChangePasswordForm({ onDone, submitLabel }) {
           key={error.n}
           id="pw_error"
           role="alert"
-          className="animate-fade-up flex gap-2.5 rounded-lg bg-destructive-soft px-3.5 py-3 text-sm font-medium text-destructive"
+          className="animate-fade-up flex gap-2.5 rounded-xl bg-destructive-soft px-3.5 py-3 text-sm font-medium text-destructive"
         >
           <IconAlert className="mt-0.5" />
           <p>{error.key ? t(error.key, { n: MIN_PASSWORD_LENGTH }) : error.text}</p>
         </div>
       )}
-      <Button type="submit" variant="brand" loading={busy} className="w-full">
+      <Button type="submit" size="lg" loading={busy} className="w-full">
         {submitLabel || t('common.save')}
       </Button>
     </form>
@@ -144,7 +147,8 @@ export default function ChangePasswordGate() {
   const toast = useToast();
   return (
     <AuthLayout>
-      <div className="space-y-8">
+      {/* Three fields where the sign-in has two: closer together on a phone, the button stays in view */}
+      <div className="space-y-6 sm:space-y-8">
         <AuthHeader title={t('auth.firstLoginTitle')}>
           {t('auth.firstLoginBody', { name: user.display_name || user.username })}
         </AuthHeader>

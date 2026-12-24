@@ -10,13 +10,13 @@ import DatePicker from './DatePicker';
 import SearchSelect from './SearchSelect';
 import TimePicker from './TimePicker';
 import {
-  Badge,
   Button,
   cn,
   Dialog,
   Input,
   Label,
   Select,
+  MetaParts,
   IconChevronDown,
   IconLock,
 } from './ui';
@@ -152,7 +152,7 @@ export default function SessionEditDialog({ session, branches, open, onClose, on
               {error}
             </p>
           )}
-          <div className="flex justify-end gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
             <Button variant="outline" onClick={onClose}>
               {t('common.cancel')}
             </Button>
@@ -164,21 +164,21 @@ export default function SessionEditDialog({ session, branches, open, onClose, on
         </div>
       }
     >
-      <form id="session-edit-form" onSubmit={save} className="space-y-5">
+      <form id="session-edit-form" onSubmit={save} className="space-y-4">
         {scope.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-lg bg-muted/50 px-3 py-2">
-            <IconLock className="h-3.5 w-3.5 text-muted-foreground" />
-            {scope.map((x) => (
-              <Badge key={x} variant="outline" className="bg-card">
-                {x}
-              </Badge>
-            ))}
-            <span className="text-xs text-muted-foreground">{t('session.editHint')}</span>
+          <div className="flex items-start gap-3 rounded-xl bg-field px-4 py-3 text-sm">
+            <IconLock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0">
+              <p className="font-medium">
+                <MetaParts parts={scope} />
+              </p>
+              <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{t('session.editHint')}</p>
+            </div>
           </div>
         )}
 
         {/* What */}
-        <div className={cn('grid grid-cols-1 gap-4', COLS)}>
+        <div className={cn('grid grid-cols-1 gap-x-3 gap-y-4', COLS)}>
           <div className={cn('space-y-1.5', isVisit ? 'sm:col-span-3' : 'sm:col-span-2')}>
             <Label htmlFor="se_title">{t(isGroup ? 'session.occasion' : 'session.sessionTitle')}</Label>
             <Input id="se_title" required maxLength={200} autoComplete="off" value={form.title} onChange={set('title')} />
@@ -199,7 +199,7 @@ export default function SessionEditDialog({ session, branches, open, onClose, on
         </div>
 
         {/* When and where — date and time share a row even on a phone */}
-        <div className={cn('grid grid-cols-2 gap-4', COLS)}>
+        <div className={cn('grid grid-cols-2 gap-x-3 gap-y-4', COLS)}>
           <div className="space-y-1.5">
             <Label htmlFor="se_date">{t('common.date')}</Label>
             <DatePicker id="se_date" required clearable={false} value={form.date} onChange={set('date')} />
@@ -215,7 +215,7 @@ export default function SessionEditDialog({ session, branches, open, onClose, on
         </div>
 
         {/* Who leads it, and what it costs */}
-        <div className={cn('grid grid-cols-1 gap-4', COLS)}>
+        <div className={cn('grid grid-cols-1 gap-x-3 gap-y-4', COLS)}>
           <div className={cn('space-y-1.5', showFee || isGroup ? 'sm:col-span-2' : 'sm:col-span-3')}>
             <Label htmlFor="se_leader">{leaderLabel}</Label>
             <SearchSelect
@@ -260,24 +260,15 @@ export default function SessionEditDialog({ session, branches, open, onClose, on
         {/* المطالب: the picked numbers in a line; the full grid opens in place, in the
             dialog's own scroll — never a scroll box inside the scrolling dialog */}
         {kind === 'activity' && total > 0 && (
-          <div ref={gridRef} className="space-y-3 border-t border-border pt-4">
+          <section ref={gridRef} aria-labelledby="se_matalib_title" className="mt-6 space-y-4 border-t border-border pt-6">
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 space-y-1.5">
-                <Label>{t('session.requirements')}</Label>
-                {form.matalib.length ? (
-                  <div className="flex flex-wrap gap-1">
-                    {form.matalib.map((n) => (
-                      <span
-                        key={n}
-                        className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-primary-soft px-1.5 text-xs font-semibold tabular-nums text-primary"
-                      >
-                        {n}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">{t('session.noMatalibPicked')}</p>
-                )}
+              <div className="min-w-0 space-y-1">
+                <h3 id="se_matalib_title" className="text-base font-semibold">
+                  {t('session.requirements')}
+                </h3>
+                <p className={cn('text-sm tabular-nums', !form.matalib.length && 'text-muted-foreground')}>
+                  {form.matalib.length ? form.matalib.join(t('member.listSep')) : t('session.noMatalibPicked')}
+                </p>
               </div>
               <Button
                 variant="outline"
@@ -302,7 +293,7 @@ export default function SessionEditDialog({ session, branches, open, onClose, on
                 />
               </div>
             )}
-          </div>
+          </section>
         )}
       </form>
     </Dialog>

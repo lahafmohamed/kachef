@@ -5,8 +5,8 @@
     <!-- viewport-fit=cover lets the layout use env(safe-area-inset-*) on notched phones -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="Gestion de groupe scout : membres, matalib, présences et promotions." />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f2eb" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101114" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#efe5ea" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#232641" />
     <meta name="color-scheme" content="light dark" />
     <script>
       // Before first paint: apply the scheme this device pinned, else follow the
@@ -40,7 +40,7 @@
         d.classList.toggle('dark', dark);
         if (s) document.querySelector('meta[name="color-scheme"]').content = s;
         document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
-          m.content = dark ? '#101114' : '#f4f2eb';
+          m.content = dark ? '#232641' : '#efe5ea';
         });
       })();
     </script>
@@ -56,8 +56,8 @@
       /* Paint the app background before the CSS bundle lands, so a cold start
          on mobile doesn't flash white (or flash white in dark mode). Keyed to the
          class the script above sets, so a pinned scheme wins over the system's. */
-      html { background: #f4f2eb; }
-      html.dark { background: #101114; }
+      html { background: #f4f7f7; }
+      html.dark { background: #0c1519; }
     </style>
   </head>
   <body>

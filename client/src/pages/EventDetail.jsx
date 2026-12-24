@@ -10,10 +10,8 @@ import { toDate } from '../lib/date';
 import {
   CORE_STAFF,
   EXPENSE_CATEGORIES,
-  KIND_BADGE,
   STAFF_ROLES,
   chiefLabel,
-  PAY_BADGE,
   dayNumber,
   dueOf,
   eventPhase,
@@ -33,48 +31,63 @@ import FilterSelect from '../components/FilterSelect';
 import SearchInput from '../components/SearchInput';
 import SearchSelect from '../components/SearchSelect';
 import TimePicker from '../components/TimePicker';
+import { EntriesCard, EntryLine } from '../components/Entries';
 import { UnderlineTabs, WhatsAppTile, telHref, waHref } from '../components/MemberParts';
+import { DayBar, MEMBER_STATUSES, PresenceTick } from '../components/RollCall';
 import AttachedFiles from '../components/AttachedFiles';
 import { EventEvaluation } from '../components/SessionEvaluation';
-import { EventSafetyTab, readinessFacts } from '../components/CampSafety';
+import { EventSafetyTab, FormFooter, campHealthAlerts, readinessFacts } from '../components/CampSafety';
 import ExportPdfButton from '../components/ExportPdfButton';
 import { contactPhones, familyCount, remainingOf, unpaidFamilies, unpaidOf } from '../lib/campFile';
-import { fmtScore, scoreTone } from '../lib/evaluations';
+import { fmtScore } from '../lib/evaluations';
 import { nameMatches, personMatches } from '../lib/nameSearch';
 import {
+  AddLine,
   Avatar,
-  Badge,
   Button,
   Card,
-  CardContent,
-  CardHeader,
   CardTitle,
+  ChipRow,
   cn,
+  DayMark,
+  DetailHeader,
+  DetailSheet,
   Dialog,
   EmptyState,
   ErrorState,
+  Figure,
+  Figures,
+  HeaderAction,
+  IconTile,
   Input,
+  ITEM_LINE,
   Label,
+  MetaParts,
   ProgressBar,
   SegmentedControl,
   Select,
+  Sep,
+  SheetTabs,
   SkeletonPage,
   Textarea,
   useConfirm,
   useToast,
+  IconAlert,
+  IconArrow,
   IconBack,
   IconCalendar,
-  IconCheckAll,
+  IconCalendarDays,
   IconChevronDown,
-  IconClipboard,
   IconCoins,
   IconHandHeart,
+  IconMore,
   IconPencil,
   IconPhone,
   IconPin,
   IconPlus,
+  IconReceipt,
+  IconSchool,
   IconSearch,
-  IconShield,
   IconStar,
   IconTent,
   IconTrash,
@@ -85,13 +98,6 @@ import {
 } from '../components/ui';
 
 const TABS = ['program', 'staff', 'participants', 'safety', 'money', 'eval', 'files'];
-
-// The same three marks as a نشاط; absence starts quiet, présence stands out
-const STATUSES = [
-  { value: 'present', key: 'session.present', tone: 'success', badge: 'success' },
-  { value: 'absent', key: 'session.absent', tone: 'destructive-soft', badge: 'destructive' },
-  { value: 'excused', key: 'session.excused', tone: 'warning-soft', badge: 'warning' },
-];
 
 // ar-LB: the Levantine month names (أيلول، تشرين…) the فوج uses, Latin digits
 const intlLocale = (lng) => (lng === 'ar' ? 'ar-LB-u-nu-latn' : 'fr-FR');
@@ -133,24 +139,87 @@ function nameMatcher(query) {
   return (p) => (p.guest_name ? nameMatches(query, [p.guest_name]) : personMatches(query, p));
 }
 
-function Figure({ label, children, className }) {
-  return (
-    <div className={cn('min-w-0 space-y-2 bg-card p-4', className)}>
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      {children}
+// Each kind its drawing and its tint, on the tile at the head of the page
+const KIND_TILE = {
+  camp: { tint: 4, Icon: IconTent },
+  course: { tint: 3, Icon: IconSchool },
+  trip: { tint: 2, Icon: IconPin },
+  other: { tint: 1, Icon: IconCalendarDays },
+};
+
+// «Dupliquer» — two stacked sheets, as on a séance
+const IconCopy = ({ className }) => (
+  <svg
+    className={cn('h-4 w-4 shrink-0', className)}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <rect x="8" y="8" width="14" height="14" rx="2" />
+    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+  </svg>
+);
+
+// What names a part of the quiet line; a فرقة with its طلائع may wrap inside its own part
+const ink = (text) => <span className="font-medium whitespace-normal text-foreground">{text}</span>;
+// What is still to come in or to do: in amber, under the figure it is about
+const owing = (text) => <span className="font-medium text-warning">{text}</span>;
+// «1 présent sur 7»: the word follows the count, and the قسم
+const presentOf = (t, g, count, total) => `${g('meeting.presentCount', { count })} ${t('session.ofTotal', { total })}`;
+
+/**
+ * Before anything else while the camp is not over: whose file holds a medical alert, and
+ * what is missing to leave. Names only — the alert itself is read in «Préparation».
+ */
+function BeforeLeaving({ ev, t, onOpen }) {
+  const alerts = campHealthAlerts(ev);
+  const ready = readinessFacts(t, ev.readiness);
+  const line = (tone, title, facts) => (
+    <div className={cn('flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl px-4 py-3 text-sm font-medium', tone)}>
+      <IconAlert className="h-5 w-5 shrink-0" />
+      <p className="min-w-0 flex-1 basis-48 first-letter:uppercase">
+        {title}
+        {facts && (
+          <span className="font-normal">
+            <Sep />
+            {facts}
+          </span>
+        )}
+      </p>
+      {onOpen && (
+        <button
+          type="button"
+          onClick={onOpen}
+          className="focus-ring ms-auto inline-flex min-h-11 cursor-pointer items-center rounded text-sm font-medium underline underline-offset-2 sm:min-h-0"
+        >
+          {t('safety.tab')}
+        </button>
+      )}
     </div>
   );
-}
-
-function ShareBar({ value, tone = 'primary' }) {
-  const pct = Math.max(0, Math.min(100, value || 0));
   return (
-    <span aria-hidden="true" className="block h-1.5 overflow-hidden rounded-full bg-muted">
-      <span
-        className={cn('block h-full rounded-full', tone === 'success' ? 'bg-success' : 'bg-primary')}
-        style={{ width: `${pct}%` }}
-      />
-    </span>
+    <>
+      {alerts.length > 0 &&
+        line(
+          'bg-destructive-soft text-destructive',
+          `${t('safety.healthCampTitle')} (${alerts.length})`,
+          <>
+            {alerts.slice(0, 3).map((p, i) => (
+              <Fragment key={p.id}>
+                {i > 0 && t('member.listSep')}
+                <bdi>{memberName(p)}</bdi>
+              </Fragment>
+            ))}
+            {alerts.length > 3 && <span dir="ltr"> +{alerts.length - 3}</span>}
+          </>
+        )}
+      {ready?.ready === false && line('bg-warning-soft text-warning', <MetaParts parts={ready.parts} />)}
+    </>
   );
 }
 
@@ -162,16 +231,12 @@ function EventFigures({ ev, t, onTransferGain }) {
   const s = ev.summary;
   if (!s)
     return (
-      <Card className="grid grid-cols-2 gap-px overflow-hidden bg-border">
-        <Figure label={t('event.participants')}>
-          <p className="text-2xl font-bold tabular-nums">{ev.participant_total}</p>
-        </Figure>
-        <Figure label={t('event.sessions')}>
-          <p className="text-2xl font-bold tabular-nums">{ev.sessions.length}</p>
-        </Figure>
-      </Card>
+      <Figures>
+        <Figure label={t('event.participants')} value={ev.participant_total} />
+        <Figure label={t('event.sessions')} value={ev.sessions.length} />
+      </Figures>
     );
-  const pct = s.expected ? (100 * s.collected) / s.expected : 0;
+  const pct = s.expected ? Math.round((100 * s.collected) / s.expected) : 0;
   const states = [
     s.paid && t('event.statePaidCount', { count: s.paid }),
     s.partial && t('event.statePartialCount', { count: s.partial }),
@@ -181,323 +246,333 @@ function EventFigures({ ev, t, onTransferGain }) {
   // «مجّاني» only when it is: a camp with a fee and nobody on its list yet asks nothing
   // so far, it is not free
   const free = !(ev.fee > 0);
-  // Money from the caisses gets its own figure once there is any: six figures then
-  // fill three rows on a phone, so the balance no longer takes a whole one
+  // Money from the caisses gets its own figure once there is any
   const funds = s.funding_count > 0;
   return (
-    <Card className={cn('grid grid-cols-2 gap-px overflow-hidden bg-border', funds ? 'lg:grid-cols-6' : 'lg:grid-cols-5')}>
-      <Figure label={t('event.participants')}>
-        <p className="text-2xl font-bold tabular-nums">{s.participants}</p>
-        {/* Each state stays whole: a half-cut «لم / يدفعوا» across two lines reads as nothing */}
-        {(states.length > 0 || free) && (
-          <p className="text-xs text-muted-foreground">
-            {states.length
-              ? states.map((x, i) => (
-                  // The separator stays outside the unbreakable part: the line breaks there
-                  <Fragment key={x}>
-                    {i > 0 && ' · '}
-                    <span className="whitespace-nowrap">{x}</span>
-                  </Fragment>
-                ))
-              : t('event.free')}
-          </p>
-        )}
-      </Figure>
+    // Five or six amounts in millions do not fit one strip below a wide screen: three a row.
+    // A phone keeps who comes, what came in and the balance: the others head their own card
+    // under «Finances», and the tabs come sooner
+    <Figures className={funds ? 'sm:grid sm:grid-cols-3' : 'sm:max-xl:grid sm:max-xl:grid-cols-3'}>
+      <Figure
+        label={t('event.participants')}
+        value={s.participants}
+        context={states.length > 0 ? <MetaParts parts={states} /> : free && t('event.free')}
+      />
       {/* The expected sum on its own line: «117,500 / 190,000» at this size breaks in two on a phone */}
-      <Figure label={t('event.collected')}>
-        <p className="text-2xl font-bold tabular-nums">{fmtAmount(s.collected)}</p>
-        {s.expected > 0 && <ShareBar value={pct} tone={s.outstanding === 0 ? 'success' : 'primary'} />}
-        {(s.expected > 0 || free) && (
-          <p className="text-xs text-muted-foreground">
-            {s.expected > 0 ? (
-              <>
-                <span className="whitespace-nowrap">{t('event.ofExpected', { amount: fmtAmount(s.expected) })}</span>
-                {' · '}
-                <span className={cn('whitespace-nowrap', s.outstanding > 0 && 'font-medium text-warning')}>
-                  {s.outstanding > 0
-                    ? t('event.outstandingShort', { amount: fmtAmount(s.outstanding) })
-                    : t('event.allCollected')}
-                </span>
-              </>
-            ) : (
-              t('event.free')
-            )}
-          </p>
-        )}
+      <Figure
+        label={t('event.collected')}
+        value={fmtAmount(s.collected)}
+        context={
+          s.expected > 0 ? (
+            <MetaParts
+              parts={[
+                t('event.ofExpected', { amount: fmtAmount(s.expected) }),
+                s.outstanding > 0
+                  ? owing(t('event.outstandingShort', { amount: fmtAmount(s.outstanding) }))
+                  : t('event.allCollected'),
+              ]}
+            />
+          ) : (
+            free && t('event.free')
+          )
+        }
+      >
+        {s.expected > 0 && <ProgressBar value={pct} label={t('event.collected')} className="h-1.5" />}
       </Figure>
-      {/* What came in beside what went out: on a phone the two share a row */}
-      <Figure label={t('event.donations')}>
-        <p className="text-2xl font-bold tabular-nums">{fmtAmount(s.donations)}</p>
-        <p className="text-xs text-muted-foreground">{t('event.donationCount', { count: s.donation_count })}</p>
-      </Figure>
+      <Figure
+        label={t('event.donations')}
+        value={fmtAmount(s.donations)}
+        context={t('event.donationCount', { count: s.donation_count })}
+        className="max-sm:hidden"
+      />
       {funds && (
-        <Figure label={t('event.fromCaisses')}>
-          <p className="text-2xl font-bold tabular-nums">
-            <span dir="ltr">{signed(s.funded - s.returned)}</span>
-          </p>
-          {s.returned > 0 && (
-            <p className="text-xs text-muted-foreground">
-              {t('event.fundingTakenReturned', { taken: fmtAmount(s.funded), returned: fmtAmount(s.returned) })}
-            </p>
-          )}
-        </Figure>
+        <Figure
+          label={t('event.fromCaisses')}
+          value={<span dir="ltr">{signed(s.funded - s.returned)}</span>}
+          context={
+            s.returned > 0 &&
+            t('event.fundingTakenReturned', { taken: fmtAmount(s.funded), returned: fmtAmount(s.returned) })
+          }
+          className="max-sm:hidden"
+        />
       )}
-      <Figure label={t('event.expenses')}>
-        <p className="text-2xl font-bold tabular-nums">{fmtAmount(s.expenses)}</p>
-        <p className="text-xs text-muted-foreground">{t('event.expenseCount', { count: s.expense_count })}</p>
-      </Figure>
-      {/* Last figure: the bottom line of the account — the whole width on a phone when it
-          would sit alone on its row */}
-      <Figure label={t('event.balance')} className={funds ? undefined : 'col-span-2 lg:col-span-1'}>
-        <p
-          className={cn(
-            'text-2xl font-bold tabular-nums',
-            s.balance < 0 ? 'text-destructive' : s.balance > 0 ? 'text-success' : ''
-          )}
-        >
-          <span dir="ltr">{signed(s.balance)}</span>
-        </p>
-        {/* An even account — nothing in, nothing out yet — is neither a surplus nor a deficit */}
-        {(s.outstanding > 0 || s.balance !== 0) && (
-          <p className="text-xs text-muted-foreground">
-            {s.outstanding > 0 ? (
-              <>
-                {t('event.projected')}{' '}
-                <span dir="ltr" className="whitespace-nowrap font-medium tabular-nums">
-                  {/* Today's balance plus what is still owed: rebuilt from «expected», it left
-                      out what a guest paid and what anyone paid above his share */}
-                  {signed(s.balance + s.outstanding)}
-                </span>
-              </>
-            ) : (
-              t(s.balance < 0 ? 'event.deficit' : 'event.surplus')
-            )}
-          </p>
-        )}
+      <Figure
+        label={t('event.expenses')}
+        value={fmtAmount(s.expenses)}
+        context={t('event.expenseCount', { count: s.expense_count })}
+        className="max-sm:hidden"
+      />
+      {/* Last figure: the bottom line of the account, coloured only when it is short */}
+      <Figure
+        label={t('event.balance')}
+        value={
+          <span dir="ltr" className={s.balance < 0 ? 'text-destructive' : undefined}>
+            {signed(s.balance)}
+          </span>
+        }
+        context={
+          s.outstanding > 0 ? (
+            <>
+              {t('event.projected')}{' '}
+              <span dir="ltr" className="font-medium whitespace-nowrap tabular-nums">
+                {/* Today's balance plus what is still owed: rebuilt from «expected», it left
+                    out what a guest paid and what anyone paid above his share */}
+                {signed(s.balance + s.outstanding)}
+              </span>
+            </>
+          ) : (
+            // An even account — nothing in, nothing out yet — is neither a surplus nor a deficit
+            s.balance !== 0 && t(s.balance < 0 ? 'event.deficit' : 'event.surplus')
+          )
+        }
+        wide
+        className={funds ? undefined : 'sm:max-xl:col-span-2'}
+      >
         {/* A gain with nothing left to collect goes to a caisse — the فرقة's or the فوج's */}
         {onTransferGain && s.balance > 0 && s.outstanding === 0 && (
-          <Button size="sm" variant="outline" onClick={onTransferGain} className="mt-1">
+          // White on a phone, where the figure itself is filled
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={onTransferGain}
+            className="h-auto min-h-11 whitespace-normal text-start max-sm:bg-card sm:h-auto sm:min-h-8"
+          >
             <IconWallet />
             {t('event.fundingTransferGain')}
           </Button>
         )}
       </Figure>
-    </Card>
+    </Figures>
   );
 }
 
-/** Read-only présence for an account that cannot mark it */
-function StatusBadge({ status, t }) {
-  const s = STATUSES.find((x) => x.value === status);
-  return s ? <Badge variant={s.badge}>{t(s.key)}</Badge> : <Badge variant="outline">{t('session.unmarked')}</Badge>;
-}
+/** The quiet line under a name or a title */
+const Quiet = ({ parts }) =>
+  parts.some(Boolean) && (
+    <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">
+      <MetaParts parts={parts} />
+    </span>
+  );
 
 /**
  * Who a participant is, under the name: فرقة and طليعة, قائد (قائدة in قسم الفتيات), or
- * ضيف — then `extra` (his présence). The فرقة is left out when every عنصر is from the
- * same one: twelve «الكشافة» down a list say nothing.
+ * ضيف. The فرقة is left out when every عنصر is from the same one: twelve «الكشافة» down a
+ * list say nothing — nor does «قائد» under every name of the قادة's own group.
  */
-function ParticipantLine({ p, t, lng, section, showBranch = true, showGroup = true, extra = null }) {
+function whoParts(p, { t, lng, section, showBranch = true, showGroup = true, showKind = true }) {
   const kind = participantKind(p);
-  const parts =
-    kind === 'member'
+  return [
+    ...(kind === 'member'
       ? [showBranch && branchName(p, lng), showGroup && p.group_name, p.member_role && t(`resp.role.${p.member_role}`)]
-      : [t(kind === 'leader' ? (isFeminine(section) ? 'event.kindLeaderF' : 'event.kindLeader') : 'event.kindGuest')];
-  if (p.status === 'inactive') parts.push(t('member.inactive'));
-  if (extra) parts.push(extra);
-  const facts = parts.filter(Boolean);
-  if (!facts.length) return null;
-  // Each fact whole and isolated, the line breaking between them: an Arabic طليعة beside
-  // «3/5 séances» would otherwise swap places, and «سداسي الأ…» says nothing
-  return (
-    <span className="block text-xs text-muted-foreground">
-      {facts.map((x, i) => (
-        <Fragment key={i}>
-          {i > 0 && ' · '}
-          <bdi className={x.length <= 24 ? 'whitespace-nowrap' : '[overflow-wrap:anywhere]'}>{x}</bdi>
-        </Fragment>
-      ))}
-    </span>
-  );
+      : [showKind && t(kind === 'leader' ? (isFeminine(section) ? 'event.kindLeaderF' : 'event.kindLeader') : 'event.kindGuest')]),
+    p.status === 'inactive' && t('member.inactive'),
+  ];
 }
 
 // More than one فرقة among the عناصر taking part: only then is the فرقة worth naming
 const mixedBranches = (ev) => new Set(ev.participants.filter((p) => p.member_id).map((p) => p.branch_id)).size > 1;
 
-function ParticipantAvatar({ p }) {
-  return <Avatar photo={p.photo} name={p.guest_name || avatarName(p)} className="h-9 w-9" />;
+// A list of people, its hairlines starting under the names; and the tap that covers a line
+const PEOPLE_LIST = '[--line-start:4.25rem] sm:[--line-start:4.5rem]';
+const ROW_TAP =
+  'focus-ring absolute inset-x-1 inset-y-0.5 cursor-pointer rounded-xl transition-colors active:bg-field pointer-fine:hover:bg-accent/50';
+// A search field, and a row of chips, that sit on a sheet: filled, not outlined
+const ON_SHEET = '[&_input]:h-11 [&_input]:bg-field [&_input]:shadow-none [&_input]:inset-ring-0 sm:[&_input]:h-10';
+const CHIPS_ON_SHEET = '[&>button[aria-pressed=false]]:bg-field';
+
+/** One person on a line. `tap` covers it whole, so what is drawn over it lets the finger through. */
+function PersonRow({ photo, face, name, quiet, tap, lit = true, children }) {
+  return (
+    <li className={cn(ITEM_LINE, 'flex min-h-15 items-center gap-3 px-4 py-1.5 sm:px-5')}>
+      {tap}
+      <Avatar
+        photo={photo}
+        name={face}
+        className={cn(
+          'pointer-events-none relative transition-[background-color,color,filter] duration-200',
+          !lit && (photo ? 'opacity-70 grayscale' : 'bg-field text-muted-foreground')
+        )}
+      />
+      <span className="pointer-events-none relative min-w-0 flex-1">
+        <span
+          aria-hidden={!!tap || undefined}
+          className="block text-[1.0625rem] font-medium leading-snug [overflow-wrap:anywhere] sm:text-[0.9375rem]"
+        >
+          <bdi>{name}</bdi>
+        </span>
+        <Quiet parts={quiet} />
+      </span>
+      {children}
+    </li>
+  );
 }
 
 /* ============================================================
    البرنامج: الجلسات يومًا يومًا
    ============================================================ */
 
-function ProgramTab({ ev, t, lng, canEdit, onAdd, onEdit, onOpen, onEditPlan }) {
+/** How the جلسة went: a thin bar, the excused in amber, the rest left as empty track — then in words. */
+function SessionFigures({ marks, total, t, g }) {
+  const count = (status) => marks.filter((a) => a.status === status).length;
+  const share = (status) => ({ width: `${(100 * count(status)) / total}%` });
+  return (
+    <span className="col-start-2 block min-w-0 space-y-1.5 text-[0.8125rem] leading-snug tabular-nums text-muted-foreground sm:col-start-3">
+      <span aria-hidden="true" className="flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-foreground/10">
+        <span className="rounded-e-full bg-primary" style={share('present')} />
+        {count('excused') > 0 && <span className="rounded-full bg-warning" style={share('excused')} />}
+      </span>
+      <span className="block">
+        <MetaParts
+          parts={[
+            <span className="font-medium text-foreground">{presentOf(t, g, count('present'), total)}</span>,
+            marks.length < total && t('event.unmarkedCount', { count: total - marks.length }),
+          ]}
+        />
+      </span>
+    </span>
+  );
+}
+
+/**
+ * The plan to read, then the program day after day, on the lines of the journal: the hours
+ * lead, since at camp one looks for what comes next. A tap on a line takes its présence.
+ */
+function ProgramTab({ ev, t, g, lng, canEdit, onAdd, onEdit, onOpen, onEditPlan }) {
   const today = todayISO();
   const ids = new Set(ev.participants.map((p) => p.id));
-  const marksOf = (sid) => ev.attendance.filter((a) => a.session_id === sid && ids.has(a.participant_id));
-  const days = [];
-  for (const s of ev.sessions) {
-    if (days.at(-1)?.date !== s.date) days.push({ date: s.date, sessions: [] });
-    days.at(-1).sessions.push(s);
-  }
+  const total = ev.participants.length;
+  // Beyond a week the month places a day better than its weekday
+  const sub = dayNumber(ev, ev.end_date) > 7 ? 'month' : 'weekday';
 
   return (
-    <div className="space-y-4">
+    <>
       {ev.plan ? (
         <Card>
-          <CardHeader className="flex-row items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-3 px-4 pt-4 sm:px-5">
             <CardTitle>{t('event.plan')}</CardTitle>
             {canEdit && (
-              <Button variant="ghost" size="sm" onClick={onEditPlan} className="-my-1">
+              <Button variant="ghost" size="sm" onClick={onEditPlan} className="-my-2 -me-3 text-primary">
                 <IconPencil />
                 {t('common.edit')}
               </Button>
             )}
-          </CardHeader>
-          <CardContent>
-            {/* auto: an Arabic plan keeps its own direction on the French screen, and vice versa */}
-            <p dir="auto" className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
-              {ev.plan}
-            </p>
-          </CardContent>
+          </div>
+          {/* auto: an Arabic plan keeps its own direction on the French screen, and vice versa —
+              no wider than its text, so a short one stays under its title */}
+          <p
+            dir="auto"
+            className="w-fit max-w-prose px-4 pt-1.5 pb-4 text-[0.9375rem] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] sm:px-5"
+          >
+            {ev.plan}
+          </p>
         </Card>
       ) : (
         canEdit && (
-          <button
-            type="button"
-            onClick={onEditPlan}
-            className="focus-ring flex min-h-12 w-full items-center gap-2.5 rounded-2xl border border-dashed border-border px-4 py-3 text-start text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:bg-accent/40 hover:text-foreground"
-          >
-            <IconClipboard className="h-4 w-4" />
-            <span>
-              <span className="font-medium text-foreground">{t('event.addPlan')}</span>
-              <span className="block text-xs">{t('event.planHint')}</span>
-            </span>
-          </button>
+          <Card className="overflow-hidden py-1">
+            <ul>
+              <AddLine onClick={onEditPlan} hint={t('event.planHint')}>
+                {t('event.addPlan')}
+              </AddLine>
+            </ul>
+          </Card>
         )
       )}
 
-      <Card>
-        <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle>
-              {t('event.program')}
-              <span className="ms-2 font-normal tabular-nums text-muted-foreground">{ev.sessions.length}</span>
-            </CardTitle>
-            {ev.sessions.length > 0 && ev.participants.length > 0 && (
-              <p className="mt-1 text-sm text-muted-foreground">{t('event.programHint')}</p>
-            )}
-          </div>
-          {canEdit && ev.sessions.length > 0 && (
-            <Button size="sm" variant="outline" onClick={onAdd} className="w-full sm:w-auto">
-              <IconPlus />
-              {t('event.addSession')}
-            </Button>
-          )}
-        </CardHeader>
-        <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-          {ev.sessions.length === 0 ? (
-            <EmptyState
-              icon={<IconCalendar className="h-6 w-6" />}
-              title={t('event.noSessions')}
-              action={
-                canEdit && (
-                  <Button variant="brand" onClick={onAdd}>
-                    <IconPlus />
-                    {t('event.addSession')}
-                  </Button>
-                )
-              }
-            >
-              {t('event.noSessionsHint')}
-            </EmptyState>
-          ) : (
-            days.map((day) => (
-              <section key={day.date} aria-label={fmtDay(day.date, lng)}>
-                <div className="flex flex-wrap items-baseline gap-x-2 border-y border-border bg-muted/30 px-4 py-2 sm:px-5">
-                  <span className="text-sm font-semibold">{t('event.dayN', { n: dayNumber(ev, day.date) })}</span>
-                  <span className="text-xs text-muted-foreground">{fmtDay(day.date, lng)}</span>
-                </div>
-                <ul className="divide-y divide-border">
-                  {day.sessions.map((s) => {
-                    const marks = marksOf(s.id);
-                    const present = marks.filter((a) => a.status === 'present').length;
-                    const total = ev.participants.length;
-                    return (
-                      <li key={s.id} className="flex items-start gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onOpen(s)}
-                          className="focus-ring group grid min-w-0 flex-1 grid-cols-[3.75rem_minmax(0,1fr)] gap-x-3 px-4 py-3 text-start transition-colors hover:bg-accent/40 focus-visible:[outline-offset:-2px]! sm:px-5"
-                        >
-                          <span className="pt-0.5 text-sm tabular-nums">
-                            {s.start_time ? (
-                              <>
-                                <span className="block font-medium">{fmtTime(s.start_time)}</span>
-                                {s.end_time && (
-                                  <span className="block text-xs text-muted-foreground">{fmtTime(s.end_time)}</span>
-                                )}
-                              </>
-                            ) : (
-                              <span className="text-muted-foreground">—</span>
-                            )}
-                          </span>
-                          <span className="min-w-0 space-y-1">
-                            <span className="block font-medium group-hover:text-primary">{s.title}</span>
-                            {s.responsible && (
-                              <span className="block text-sm text-muted-foreground">{s.responsible}</span>
-                            )}
-                            {s.notes && (
-                              <span
-                                dir="auto"
-                                className="line-clamp-2 block whitespace-pre-line text-sm text-muted-foreground [overflow-wrap:anywhere]"
-                              >
-                                {s.notes}
-                              </span>
-                            )}
-                            {total > 0 &&
-                              (marks.length > 0 ? (
-                                <span className="flex flex-wrap gap-1.5 pt-0.5">
-                                  <Badge variant="success">
-                                    {t('event.presentOf', { present, total })}
-                                  </Badge>
-                                  {marks.length < total && (
-                                    <Badge variant="outline">
-                                      {t('event.unmarkedCount', { count: total - marks.length })}
-                                    </Badge>
-                                  )}
-                                </span>
-                              ) : (
-                                s.date <= today && (
-                                  <span className="flex pt-0.5">
-                                    <Badge variant="warning">{t('session.notMarked')}</Badge>
-                                  </span>
-                                )
-                              ))}
-                          </span>
-                        </button>
-                        {canEdit && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => onEdit(s)}
-                            className="me-2 mt-2 shrink-0 text-muted-foreground sm:me-3"
-                            aria-label={`${t('common.edit')} — ${s.title}`}
+      <Card className="overflow-hidden pb-2">
+        {ev.sessions.length === 0 ? (
+          <EmptyState
+            icon={<IconCalendar className="h-6 w-6" />}
+            title={t('event.noSessions')}
+            action={
+              canEdit && (
+                <Button onClick={onAdd}>
+                  <IconPlus />
+                  {t('event.addSession')}
+                </Button>
+              )
+            }
+          >
+            {t('event.noSessionsHint')}
+          </EmptyState>
+        ) : (
+          <>
+            <div className="px-4 pt-4 pb-1.5 sm:px-5">
+              <CardTitle>{t('event.program')}</CardTitle>
+              {total > 0 && (
+                <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">{t('event.programHint')}</p>
+              )}
+            </div>
+            <ul className="[--line-start:4.5rem] sm:[--line-start:5rem]">
+              {ev.sessions.map((s, i) => {
+                const repeat = i > 0 && ev.sessions[i - 1].date === s.date;
+                const marks = ev.attendance.filter((a) => a.session_id === s.id && ids.has(a.participant_id));
+                const time = timeRange(s);
+                return (
+                  <li key={s.id} className={cn(ITEM_LINE, 'flex items-start gap-1 px-4 py-3 sm:items-center sm:px-5')}>
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      aria-label={[s.title, fmtDay(s.date, lng), time].filter(Boolean).join(', ')}
+                      onClick={() => onOpen(s)}
+                      className={ROW_TAP}
+                    />
+                    <span
+                      className={cn(
+                        'pointer-events-none relative grid min-w-0 flex-1 grid-cols-[2.75rem_minmax(0,1fr)] gap-x-3 gap-y-2 sm:items-center sm:gap-x-4',
+                        marks.length > 0 && 'sm:grid-cols-[2.75rem_minmax(0,1fr)_14rem]'
+                      )}
+                    >
+                      <span className="relative self-start pt-0.5">
+                        <DayMark iso={s.date} sub={sub} repeat={repeat} />
+                        {s.date === today && !repeat && <span aria-hidden="true" className="absolute end-0.5 top-0 size-1.5 rounded-full bg-sun" />}
+                      </span>
+                      <span className="min-w-0">
+                        <span aria-hidden="true" className="block text-[1.0625rem] font-medium leading-snug [overflow-wrap:anywhere] sm:text-[0.9375rem]">
+                          <bdi>{s.title}</bdi>
+                        </span>
+                        <Quiet
+                          parts={[
+                            // In the page's direction, so the first hour leads on both
+                            time && ink(<span dir={lng === 'ar' ? 'rtl' : 'ltr'}>{time}</span>),
+                            !repeat && (s.date === today ? ink(t('common.today')) : t('event.dayN', { n: dayNumber(ev, s.date) })),
+                            s.responsible,
+                          ]}
+                        />
+                        {s.notes && (
+                          <span
+                            dir="auto"
+                            className="mt-1 block w-fit max-w-prose text-[0.8125rem] leading-relaxed whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]"
                           >
-                            <IconPencil />
-                          </Button>
+                            {s.notes}
+                          </span>
                         )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))
-          )}
-        </CardContent>
+                        {total > 0 && marks.length === 0 && s.date <= today && (
+                          <span className="mt-1 block text-[0.8125rem] font-semibold leading-snug text-warning">{t('session.notMarked')}</span>
+                        )}
+                      </span>
+                      {marks.length > 0 && <SessionFigures marks={marks} total={total} t={t} g={g} />}
+                    </span>
+                    {canEdit && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => onEdit(s)}
+                        className="relative -my-1 -me-2.5 shrink-0 text-muted-foreground"
+                        aria-label={`${t('common.edit')} — ${s.title}`}
+                        title={t('common.edit')}
+                      >
+                        <IconPencil />
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+              {canEdit && <AddLine onClick={onAdd}>{t('event.addSession')}</AddLine>}
+            </ul>
+          </>
+        )}
       </Card>
-    </div>
+    </>
   );
 }
 
@@ -580,24 +655,13 @@ function SessionDialog({ ev, session, open, onClose, onSaved, leaders, t, lng })
       onClose={onClose}
       title={t(session ? 'event.editSession' : 'event.addSession')}
       footer={
-        <div className="flex items-center justify-between gap-2">
-          {session ? (
-            <Button variant="destructive-ghost" onClick={remove}>
-              <IconTrash />
-              {t('common.delete')}
-            </Button>
-          ) : (
-            <span />
-          )}
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" form="event-session-form" loading={saving}>
-              {t('common.save')}
-            </Button>
-          </div>
-        </div>
+        <FormFooter
+          form="event-session-form"
+          error={error}
+          saving={saving}
+          onCancel={onClose}
+          start={session && <RemoveAction label={t('common.delete')} onClick={remove} />}
+        />
       }
     >
       <form id="event-session-form" onSubmit={save} className="space-y-4">
@@ -627,7 +691,7 @@ function SessionDialog({ ev, session, open, onClose, onSaved, leaders, t, lng })
             <DatePicker id="es_date" required clearable={false} value={form.date} onChange={set('date')} />
           )}
         </div>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="es_start">{t('event.startTime')}</Label>
             <TimePicker id="es_start" value={form.start_time} onChange={set('start_time')} />
@@ -653,48 +717,8 @@ function SessionDialog({ ev, session, open, onClose, onSaved, leaders, t, lng })
           <Label htmlFor="es_notes">{t('event.sessionNotes')}</Label>
           <Textarea id="es_notes" rows={4} maxLength={4000} value={form.notes} onChange={set('notes')} />
         </div>
-        {error && (
-          <p role="alert" className="text-sm font-medium text-destructive">
-            {error}
-          </p>
-        )}
       </form>
     </Dialog>
-  );
-}
-
-/** One filter of the attendance list, as the Members page draws its طليعة chips */
-function FilterChip({ on, onClick, label, count }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={onClick}
-      className={cn(
-        'focus-ring inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-sm font-medium transition-colors sm:h-8 sm:px-3 sm:text-xs',
-        on
-          ? 'border-primary/30 bg-accent text-accent-foreground'
-          : 'border-border bg-card text-muted-foreground hover:bg-accent/60 hover:text-foreground'
-      )}
-    >
-      {label}
-      <span className={cn('tabular-nums', !on && 'opacity-70')}>{count}</span>
-    </button>
-  );
-}
-
-/** A row of chips: one line that scrolls sideways on a phone, wrapping on a wider screen */
-function ChipRow({ label, chips, value, onChange }) {
-  return (
-    <div
-      role="group"
-      aria-label={label}
-      className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
-    >
-      {chips.map((c) => (
-        <FilterChip key={c.value || 'all'} on={c.value === value} onClick={() => onChange(c.value)} label={c.label} count={c.count} />
-      ))}
-    </div>
   );
 }
 
@@ -712,18 +736,21 @@ const groupMatch = (group) => (p) =>
   !group || (participantKind(p) === 'member' && (group === 'none' ? !p.group_id : String(p.group_id) === group));
 
 /**
- * حضور جلسة: the participants of the event, marked present / absent / excused. Tap
- * by tap, the screen goes first and the server follows (a refusal rolls it back).
+ * حضور جلسة: the call of a جلسة, taken like a نشاط's. A tap anywhere on the line says
+ * «here», a second one «absent»; «excused» waits behind the line's own button. The screen
+ * goes first and the server follows (a refusal rolls it back).
  * The list narrows to a فرقة, its طلائع, the قادة or the ضيوف; the bulk buttons then
  * mark only what is shown.
  */
-function AttendanceDialog({ ev, session, open, onClose, onMark, canMark, onAddPeople, t, lng }) {
+function AttendanceDialog({ ev, session, open, onClose, onMark, canMark, onAddPeople, t, g, lng }) {
   const confirm = useConfirm();
   const [query, setQuery] = useState('');
   // Kept from one جلسة to the next: a قائد marks his own فرقة, session after session
   const [who, setWho] = useState('');
   const [group, setGroup] = useState('');
   const [busy, setBusy] = useState(false);
+  // The one whose three states are open
+  const [picked, setPicked] = useState(null);
   useEffect(() => {
     if (open) setQuery('');
   }, [open, session?.id]);
@@ -736,12 +763,13 @@ function AttendanceDialog({ ev, session, open, onClose, onMark, canMark, onAddPe
   const members = people.filter((p) => participantKind(p) === 'member');
   const count = (st) => people.filter((p) => statusOf.get(p.id) === st).length;
   const marked = people.filter((p) => statusOf.has(p.id)).length;
+  const [absent, excused] = [count('absent'), count('excused')];
 
   // Who: each فرقة in the server's order, then the قادة and the ضيوف — only what is there
   const branchRows = [...new Map(members.map((p) => [p.branch_id, p])).values()];
   const whoOptions = [
     ...branchRows.map((p) => ({ value: `b:${p.branch_id}`, label: branchName(p, lng) })),
-    { value: 'leaders', label: t(isFeminine(ev.section) ? 'event.group_leaderF' : 'event.group_leader') },
+    { value: 'leaders', label: g('event.group_leader') },
     { value: 'guests', label: t('event.group_guest') },
   ]
     .map((o) => ({ ...o, count: people.filter(whoMatch(o.value)).length }))
@@ -771,6 +799,9 @@ function AttendanceDialog({ ev, session, open, onClose, onMark, canMark, onAddPe
   const filtered = !!(whoNow || groupNow || query.trim());
   const showBranch = mixedBranches(ev) && !branchId;
   const hasToolbar = people.length > 8 || whoChips || groupChips;
+  const wordOf = (status) => t(MEMBER_STATUSES.find((s) => s.value === status)?.key || 'session.unmarked');
+  const restLabel = (status) => t(status === 'present' ? 'session.markRestPresent' : 'session.markRestAbsent', { count: untouched.length });
+  const person = picked && people.find((p) => p.id === picked);
 
   function pickWho(v) {
     setWho(v);
@@ -784,9 +815,7 @@ function AttendanceDialog({ ev, session, open, onClose, onMark, canMark, onAddPe
 
   async function markRest(status) {
     // The count, not «الجميع»: with a فرقة picked, «everyone» would read as the whole camp
-    const label = t(status === 'present' ? 'session.markRestPresent' : 'session.markRestAbsent', {
-      count: untouched.length,
-    });
+    const label = restLabel(status);
     const ok = await confirm({
       title: label,
       message: t(status === 'present' ? 'event.markShownPresentConfirm' : 'event.markShownAbsentConfirm'),
@@ -812,14 +841,49 @@ function AttendanceDialog({ ev, session, open, onClose, onMark, canMark, onAddPe
 
   return (
     // No focus on the search box at opening: on a phone it would cover the list with the keyboard
-    <Dialog open={open} onClose={onClose} title={session.title} description={description} size="lg" autoFocus={false}>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={session.title}
+      description={description}
+      size="lg"
+      autoFocus={false}
+      footer={
+        canMark &&
+        people.length > 0 && (
+          // Always there, so the list does not jump under the finger with the last name marked.
+          // The buttons say how many they touch: what the filters show, nothing hidden
+          <div className="flex items-center gap-3">
+            <p className="me-auto min-w-0 text-sm leading-snug tabular-nums">
+              {untouched.length ? t('event.markRest', { count: untouched.length }) : t('session.marked', { marked, total: people.length })}
+            </p>
+            <div className="flex gap-2">
+              {untouched.length ? (
+                <>
+                  <Button variant="outline" loading={busy} aria-label={restLabel('present')} onClick={() => markRest('present')}>
+                    {t('event.restPresent', { count: untouched.length })}
+                  </Button>
+                  <Button variant="outline" loading={busy} aria-label={restLabel('absent')} onClick={() => markRest('absent')}>
+                    {t('event.restAbsent', { count: untouched.length })}
+                  </Button>
+                </>
+              ) : (
+                <Button variant="outline" onClick={onClose}>
+                  {t('common.close')}
+                </Button>
+              )}
+            </div>
+          </div>
+        )
+      }
+    >
       {people.length === 0 ? (
         <EmptyState
           icon={<IconUsers className="h-6 w-6" />}
           title={t('event.noParticipants')}
           action={
             onAddPeople && (
-              <Button variant="brand" onClick={onAddPeople}>
+              <Button onClick={onAddPeople}>
                 <IconPlus />
                 {t('event.addParticipants')}
               </Button>
@@ -830,57 +894,42 @@ function AttendanceDialog({ ev, session, open, onClose, onMark, canMark, onAddPe
         </EmptyState>
       ) : (
         <>
-          {/* Each block above the list closes with its own full-width line, so the stuck
-              toolbar meets the header with one line and the rows with another */}
-          <div className="-mx-4 space-y-3 border-b border-border px-4 pb-4 sm:-mx-5 sm:px-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-medium tabular-nums">
-                {t('session.marked', { marked, total: people.length })}
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                <Badge variant="success">
-                  {t('session.tallyPresent')} <span className="tabular-nums">{count('present')}</span>
-                </Badge>
-                <Badge variant="destructive">
-                  {t('session.tallyAbsent')} <span className="tabular-nums">{count('absent')}</span>
-                </Badge>
-                <Badge variant="warning">
-                  {t('session.tallyExcused')} <span className="tabular-nums">{count('excused')}</span>
-                </Badge>
-              </div>
-            </div>
-            <ProgressBar value={(100 * marked) / people.length} label={t('session.attendance')} />
-          </div>
+          <p className="text-[1.625rem] font-semibold tracking-[-0.025em] tabular-nums" aria-live="polite">
+            {presentOf(t, g, count('present'), people.length)}
+          </p>
+          <DayBar value={(100 * marked) / people.length} label={t('session.attendance')} className="mt-3" />
+          <p className="mt-3 mb-2 min-h-5 text-[0.8125rem] leading-snug text-muted-foreground">
+            <MetaParts
+              parts={[
+                absent > 0 && g('meeting.absentCount', { count: absent }),
+                excused > 0 && g('session.excusedCount', { count: excused }),
+                marked < people.length && t('event.unmarkedCount', { count: people.length - marked }),
+              ]}
+            />
+          </p>
 
           {/* Search and filters stay in sight while the list scrolls under them: with
-              forty names, going back up to switch فرقة would cost the whole list */}
+              forty names, going back up to switch فرقة would cost the whole list.
+              --gutter: the chips slide to the edges of the sheet, as they do on a page.
+              One pixel over the top edge: flush with it, a sliver of the names showed above */}
           {hasToolbar && (
-            <div className="sticky -top-4 z-10 -mx-4 space-y-2.5 border-b border-border bg-card px-4 py-3 sm:-top-5 sm:-mx-5 sm:px-5">
+            <div className="sticky -top-[1.0625rem] z-10 -mx-4 space-y-2 bg-card px-4 py-2 [--gutter:1rem] sm:-top-[1.3125rem] sm:-mx-5 sm:px-5 sm:[--gutter:0px]">
               {people.length > 8 && (
-                <SearchInput
-                  value={query}
-                  onChange={setQuery}
-                  autoFocusHotkey={false}
-                  placeholder={t('event.searchParticipant')}
-                />
+                <div className={ON_SHEET}>
+                  <SearchInput
+                    value={query}
+                    onChange={setQuery}
+                    autoFocusHotkey={false}
+                    placeholder={t('event.searchParticipant')}
+                  />
+                </div>
               )}
-              {whoChips && <ChipRow label={t('event.filterPeople')} chips={whoChips} value={whoNow} onChange={pickWho} />}
+              {whoChips && (
+                <ChipRow label={t('event.filterPeople')} options={whoChips} value={whoNow} onChange={pickWho} className={CHIPS_ON_SHEET} />
+              )}
               {groupChips && (
-                <ChipRow label={t('session.filterByGroup')} chips={groupChips} value={groupNow} onChange={setGroup} />
+                <ChipRow label={t('session.filterByGroup')} options={groupChips} value={groupNow} onChange={setGroup} className={CHIPS_ON_SHEET} />
               )}
-            </div>
-          )}
-
-          {/* The bulk buttons say how many they touch: what the filters show, nothing hidden */}
-          {canMark && untouched.length > 0 && (
-            <div className="-mx-4 flex flex-wrap gap-2 border-b border-border px-4 py-3 sm:-mx-5 sm:px-5">
-              <Button variant="outline" size="sm" loading={busy} onClick={() => markRest('present')}>
-                <IconCheckAll />
-                {t('session.markRestPresent', { count: untouched.length })}
-              </Button>
-              <Button variant="outline" size="sm" loading={busy} onClick={() => markRest('absent')}>
-                {t('session.markRestAbsent', { count: untouched.length })}
-              </Button>
             </div>
           )}
 
@@ -893,55 +942,96 @@ function AttendanceDialog({ ev, session, open, onClose, onMark, canMark, onAddPe
                 title={t('common.noResults')}
                 action={
                   filtered && (
-                    <Button variant="outline" onClick={clearFilters}>
+                    <Button variant="secondary" onClick={clearFilters}>
                       {t('common.clearFilters')}
                     </Button>
                   )
                 }
               />
             ) : (
-              <ul className="-mx-4 divide-y divide-border sm:-mx-5">
+              <ul className={cn(PEOPLE_LIST, '-mx-4 sm:-mx-5')}>
                 {shown.map((p) => {
                   const status = statusOf.get(p.id) ?? null;
+                  const here = status === 'present';
+                  const name = participantName(p);
                   return (
-                    <li
+                    <PersonRow
                       key={p.id}
-                      className={cn(
-                        'flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 transition-colors sm:px-5',
-                        !status && 'bg-warning/5'
-                      )}
-                    >
-                      <ParticipantAvatar p={p} />
-                      <div className="min-w-32 flex-1">
-                        <span className="block truncate font-medium">{participantName(p)}</span>
-                        <ParticipantLine
-                          p={p}
-                          t={t}
-                          lng={lng}
-                          section={ev.section}
-                          showBranch={showBranch}
-                          showGroup={!groupNow || groupNow === 'none'}
-                        />
-                      </div>
-                      <div className="w-full sm:w-auto sm:shrink-0">
-                        {canMark ? (
-                          <SegmentedControl
-                            className="w-full sm:w-auto sm:[&>button]:whitespace-nowrap"
-                            label={participantName(p)}
-                            value={status}
-                            onChange={(v) => onMark(session.id, [{ participant_id: p.id, status: v }])}
-                            options={STATUSES.map((s) => ({ ...s, label: t(s.key) }))}
+                      photo={p.photo}
+                      face={p.guest_name || avatarName(p)}
+                      name={name}
+                      quiet={whoParts(p, { t, lng, section: ev.section, showBranch, showGroup: !groupNow || groupNow === 'none' })}
+                      // The face lights up once its owner is here
+                      lit={here}
+                      tap={
+                        canMark && (
+                          <button
+                            type="button"
+                            aria-pressed={here}
+                            aria-label={`${name}, ${wordOf(status)}`}
+                            onClick={() => onMark(session.id, [{ participant_id: p.id, status: here ? 'absent' : 'present' }])}
+                            className={ROW_TAP}
                           />
-                        ) : (
-                          <StatusBadge status={status} t={t} />
-                        )}
-                      </div>
-                    </li>
+                        )
+                      }
+                    >
+                      {canMark && (
+                        <button
+                          type="button"
+                          onClick={() => setPicked(p.id)}
+                          aria-haspopup="dialog"
+                          aria-label={`${t('session.attendance')} — ${name}`}
+                          className="focus-ring relative -mx-1 flex h-11 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                        >
+                          <IconMore className="size-5" />
+                        </button>
+                      )}
+                      {/* «Absent» in words: an empty ring is someone not called yet */}
+                      {status === 'absent' || status === 'excused' ? (
+                        <span
+                          aria-hidden={canMark || undefined}
+                          className={cn(
+                            'pointer-events-none relative shrink-0 rounded-full px-3 py-1.5 text-[0.8125rem] font-semibold leading-tight',
+                            status === 'excused' ? 'bg-warning-soft text-warning' : 'bg-field text-muted-foreground'
+                          )}
+                        >
+                          {t(status === 'excused' ? 'session.excusedShort' : 'session.absent')}
+                        </span>
+                      ) : canMark || here ? (
+                        <PresenceTick on={here} className="pointer-events-none" />
+                      ) : (
+                        <span className="shrink-0 text-[0.8125rem] text-muted-foreground">{wordOf(status)}</span>
+                      )}
+                      {!canMark && here && <span className="sr-only">{wordOf(status)}</span>}
+                    </PersonRow>
                   );
                 })}
               </ul>
             )}
           </div>
+
+          <Dialog
+            open={!!person}
+            onClose={() => setPicked(null)}
+            title={person ? <bdi>{participantName(person)}</bdi> : ''}
+            description={session.title}
+            size="sm"
+            autoFocus={false}
+            guard={false}
+          >
+            {person && (
+              <SegmentedControl
+                className="flex w-full"
+                label={participantName(person)}
+                value={statusOf.get(person.id) ?? null}
+                onChange={(status) => {
+                  onMark(session.id, [{ participant_id: person.id, status }]);
+                  setPicked(null);
+                }}
+                options={MEMBER_STATUSES.map((s) => ({ ...s, label: t(s.key) }))}
+              />
+            )}
+          </Dialog>
         </>
       )}
     </Dialog>
@@ -954,8 +1044,8 @@ function AttendanceDialog({ ev, session, open, onClose, onMark, canMark, onAddPe
 
 /**
  * Who holds what in the camp: قائد المخيم first, then each post. The usual posts stand
- * as empty slots until someone holds them, so the قائد sees at a glance what is left
- * to fill; the others appear once added.
+ * as empty places until someone holds them, so the قائد sees at a glance what is left
+ * to fill; the others appear once added. A name leads to its file, where its phone is.
  */
 function StaffTab({ ev, t, canEdit, canLeaders, onAssign, onEdit, onEditChief }) {
   const rows = [
@@ -978,67 +1068,63 @@ function StaffTab({ ev, t, canEdit, canLeaders, onAssign, onEdit, onEditChief })
     if (!held.length && CORE_STAFF.includes(role))
       rows.push({ key: role, label: staffRoleLabel(t, role, null, ev.section), person: null, edit: () => onAssign(role) });
   }
+  // A post still empty is something to do until the camp is over, not after
+  const over = eventPhase(ev, todayISO()) === 'past';
 
   return (
-    <Card>
-      <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle>{t('event.tabStaff')}</CardTitle>
-        {canEdit && (
-          <Button size="sm" variant="outline" onClick={() => onAssign(null)} className="w-full sm:w-auto">
-            <IconPlus />
-            {t('event.addStaff')}
-          </Button>
-        )}
-      </CardHeader>
-      <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-        <ul className="divide-y divide-border border-t border-border">
-          {rows.map((r) => (
-            // The post on its own column from sm up, so the names line up and read as a roster
-            <li
-              key={r.key}
-              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto] sm:px-5"
-            >
-              <span className="col-span-2 text-sm text-muted-foreground sm:col-span-1">{r.label}</span>
-              {r.person ? (
-                <span className="flex min-w-0 items-center gap-3">
-                  <Avatar photo={r.person.photo} name={r.person.name} className="h-8 w-8" />
-                  <span className="min-w-0">
-                    {r.person.leader_id && canLeaders ? (
-                      <Link
-                        to={`/leaders/${r.person.leader_id}`}
-                        className="focus-ring block truncate rounded font-medium hover:text-primary hover:underline"
-                      >
-                        {r.person.name}
-                      </Link>
-                    ) : (
-                      <span className="block truncate font-medium">{r.person.name}</span>
-                    )}
-                    {r.person.outside && <span className="block text-xs text-muted-foreground">{t('event.outside')}</span>}
+    <Card className="overflow-hidden py-2">
+      <ul aria-label={t('event.tabStaff')} className={PEOPLE_LIST}>
+        {rows.map(({ key, label, person, edit }) => {
+          if (!person)
+            return (
+              <li key={key} className={cn(ITEM_LINE, 'flex min-h-15 items-center gap-3 px-4 py-1.5 sm:px-5')}>
+                {canEdit && <button type="button" aria-haspopup="dialog" aria-label={t('event.assignRole', { role: label })} onClick={edit} className={ROW_TAP} />}
+                <span aria-hidden="true" className="pointer-events-none relative grid size-10 shrink-0 place-items-center rounded-full bg-field text-muted-foreground">
+                  {canEdit ? <IconPlus /> : '—'}
+                </span>
+                <span className="pointer-events-none relative min-w-0 flex-1">
+                  <span className="block text-[1.0625rem] font-medium leading-snug [overflow-wrap:anywhere] sm:text-[0.9375rem]">{label}</span>
+                  <span
+                    className={cn('mt-0.5 block text-[0.8125rem] leading-snug', over ? 'text-muted-foreground' : 'font-semibold text-warning')}
+                  >
+                    {t('event.unassigned')}
                   </span>
                 </span>
-              ) : (
-                <span className="text-sm text-muted-foreground">{t('event.unassigned')}</span>
-              )}
-              {canEdit &&
-                (r.person ? (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={r.edit}
-                    aria-label={`${t('common.edit')} — ${r.label}`}
-                    className="text-muted-foreground"
-                  >
-                    <IconPencil />
-                  </Button>
-                ) : (
-                  <Button variant="outline" size="sm" onClick={r.edit}>
+                {canEdit && (
+                  <span aria-hidden="true" className="pointer-events-none relative shrink-0 text-sm font-semibold text-primary">
                     {t('event.assign')}
-                  </Button>
-                ))}
-            </li>
-          ))}
-        </ul>
-      </CardContent>
+                  </span>
+                )}
+              </li>
+            );
+          const to = person.leader_id && canLeaders ? `/leaders/${person.leader_id}` : null;
+          return (
+            <PersonRow
+              key={key}
+              photo={person.photo}
+              face={person.name}
+              name={person.name}
+              quiet={[label, person.outside && t('event.outside')]}
+              tap={to && <Link to={to} aria-label={person.name} className={ROW_TAP} />}
+            >
+              {canEdit && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={edit}
+                  aria-haspopup="dialog"
+                  aria-label={`${t('common.edit')} — ${label}`}
+                  title={t('common.edit')}
+                  className="relative -me-2.5 shrink-0 text-muted-foreground"
+                >
+                  <IconPencil />
+                </Button>
+              )}
+            </PersonRow>
+          );
+        })}
+        {canEdit && <AddLine onClick={() => onAssign(null)}>{t('event.addStaff')}</AddLine>}
+      </ul>
     </Card>
   );
 }
@@ -1129,24 +1215,13 @@ function StaffDialog({ ev, staff, presetRole, open, onClose, onSaved, leaders, t
             : t('event.assignRole', { role: staffRoleLabel(t, form.role, null, ev.section) })
       }
       footer={
-        <div className="flex items-center justify-between gap-2">
-          {staff ? (
-            <Button variant="destructive-ghost" onClick={remove}>
-              <IconTrash />
-              {t('event.removeStaff')}
-            </Button>
-          ) : (
-            <span />
-          )}
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" form="event-staff-form" loading={saving}>
-              {t('common.save')}
-            </Button>
-          </div>
-        </div>
+        <FormFooter
+          form="event-staff-form"
+          error={error}
+          saving={saving}
+          onCancel={onClose}
+          start={staff && <RemoveAction label={t('event.removeStaff')} onClick={remove} />}
+        />
       }
     >
       <form id="event-staff-form" onSubmit={save} className="space-y-4">
@@ -1205,11 +1280,6 @@ function StaffDialog({ ev, staff, presetRole, open, onClose, onSaved, leaders, t
             <p className="text-xs text-muted-foreground">{t('event.staffOutsideHint')}</p>
           </div>
         )}
-        {error && (
-          <p role="alert" className="text-sm font-medium text-destructive">
-            {error}
-          </p>
-        )}
       </form>
     </Dialog>
   );
@@ -1219,212 +1289,180 @@ function StaffDialog({ ev, staff, presetRole, open, onClose, onSaved, leaders, t
    المشاركون و الدفع
    ============================================================ */
 
-/** What a participant paid, as a chip: tapping it opens the payment when allowed. */
-function PayChip({ p, ev, t, onOpen }) {
+// A free event has no payment on every line, unless some money was recorded anyway
+const asksMoney = (ev) => ev.fee > 0 || ev.participants.some((p) => p.paid !== null || p.amount_due !== null);
+// A guest is never charged: nothing to show or to record for him, unless he gave something
+const neverCharged = (p, ev) => !!p.guest_name && payState(p, ev) === 'free';
+// The file of who takes part, for an account that may open it; a guest has none
+const fileOf = (p, links) =>
+  p.member_id && links.members ? `/members/${p.member_id}` : p.leader_id && links.leaders ? `/leaders/${p.leader_id}` : null;
+
+const PAY_WORD = { unpaid: 'event.notPaid', exempt: 'event.exempt', free: 'event.free' };
+
+/** His payment in words, for the line's own label and for the account that only reads it */
+function payWords(p, ev, t, g) {
   const state = payState(p, ev);
-  // A guest is never charged: nothing to show or to record for him
-  if (state === 'free' && (!onOpen || p.guest_name)) return null;
-  const due = dueOf(p, ev);
-  const label = {
-    paid: fmtAmount(p.paid),
-    partial: `${fmtAmount(p.paid, { unit: false })} / ${fmtAmount(due)}`,
-    unpaid: t('session.notPaid'),
-    exempt: t('event.exempt'),
-    free: t('event.free'),
-  }[state];
-  const name = participantName(p);
-  if (!onOpen)
-    return (
-      <Badge variant={PAY_BADGE[state]}>
-        {state === 'paid' || state === 'partial' ? <IconCoins className="h-3 w-3" /> : null}
-        <span className="tabular-nums">{label}</span>
-      </Badge>
-    );
+  if (PAY_WORD[state]) return g(PAY_WORD[state]);
+  const paid = t('event.paidAmount', { amount: fmtAmount(p.paid) });
+  return state === 'partial'
+    ? `${paid} · ${t('event.outstandingShort', { amount: fmtAmount(remainingOf(p, ev)) })}`
+    : paid;
+}
+
+/**
+ * What he paid, at the end of his line, and the roll call's tick, lit once he owes nothing.
+ * Nothing paid stays quiet: on a camp's first day it is nearly everyone.
+ */
+function PayEnd({ p, ev, t, g, ring, hidden }) {
+  const state = payState(p, ev);
+  const owes = state === 'unpaid' || state === 'partial';
   return (
-    <Button
-      variant={state === 'unpaid' || state === 'free' ? 'outline' : 'secondary'}
-      size="sm"
-      onClick={onOpen}
-      aria-label={t('event.paymentOf', { name })}
-      className={cn(
-        'gap-1.5 tabular-nums',
-        state === 'paid' && 'text-success',
-        state === 'partial' && 'text-warning',
-        state === 'exempt' && 'text-info',
-        (state === 'unpaid' || state === 'free') && 'text-muted-foreground'
+    <span aria-hidden={hidden || undefined} className="pointer-events-none relative flex shrink-0 items-center gap-3 text-end">
+      {PAY_WORD[state] ? (
+        <span className="text-[0.8125rem] text-muted-foreground">{g(PAY_WORD[state])}</span>
+      ) : (
+        <span className="text-[0.9375rem] font-medium leading-snug tabular-nums">
+          {fmtAmount(p.paid)}
+          {owes && (
+            <span className="block text-[0.8125rem] text-warning">
+              {t('event.outstandingShort', { amount: fmtAmount(remainingOf(p, ev)) })}
+            </span>
+          )}
+        </span>
       )}
-    >
-      {/* The amount says it is money: on a phone the coin's room goes to the name */}
-      <IconCoins className="hidden h-3.5 w-3.5 sm:block" />
-      {label}
-    </Button>
+      {(state === 'paid' || (ring && owes)) && <PresenceTick on={state === 'paid'} />}
+    </span>
   );
 }
 
-const PAY_FILTERS = ['paid', 'partial', 'unpaid', 'exempt'];
+const PAY_FILTERS = ['unpaid', 'partial', 'paid', 'exempt'];
 
-function ParticipantsTab({ ev, t, lng, canEdit, canPay, canFees, links, onAdd, onPay, onRemove, onRestore, onRemind }) {
+/**
+ * The list, taken like a roll call: one line a person, his payment at its end, and a tap
+ * anywhere on it opens what this account can do for him. Where it can do nothing, the line
+ * leads to his file; where it has not even that, it is only read.
+ */
+function ParticipantsTab({ ev, t, g, lng, canEdit, canPay, canFees, showPay, links, onAdd, onOpen, onRestore, onRemind }) {
   const [query, setQuery] = useState('');
   const [payFilter, setPayFilter] = useState('');
   const people = ev.participants;
-  const ids = new Set(people.map((p) => p.id));
-  // Attended out of the جلسات already marked for him — a جلسة nobody marked yet says nothing
-  const attended = (p) => ev.attendance.filter((a) => a.participant_id === p.id && a.status === 'present').length;
-  const markedFor = (p) => ev.attendance.filter((a) => a.participant_id === p.id).length;
-  const anyMarks = ev.attendance.some((a) => ids.has(a.participant_id));
   const match = nameMatcher(query);
   const filtered = people.filter((p) => match(p) && (!payFilter || payState(p, ev) === payFilter));
-  const payOptions = PAY_FILTERS.map((s) => ({
+  const payTabs = PAY_FILTERS.map((s) => ({
     value: s,
-    label: `${t(`event.state_${s}`)} · ${people.filter((p) => payState(p, ev) === s).length}`,
-  })).filter((o, i) => people.some((p) => payState(p, ev) === PAY_FILTERS[i]) || o.value === payFilter);
+    label: t(`event.state_${s}`),
+    count: people.filter((p) => payState(p, ev) === s).length,
+  })).filter((o) => o.count > 0 || o.value === payFilter);
   const groups = ['member', 'leader', 'guest']
     .map((kind) => ({ kind, rows: filtered.filter((p) => participantKind(p) === kind) }))
-    .filter((g) => g.rows.length > 0);
+    .filter((x) => x.rows.length > 0);
   const hidden = ev.participant_total - people.length;
   const showBranch = mixedBranches(ev);
-  // A free event asks nothing: no payment chip on every row, unless money was recorded anyway
-  const showPay = canFees && (ev.fee > 0 || people.some((p) => p.paid !== null || p.amount_due !== null));
   // E2 : qui doit encore, et la feuille de relance avec les téléphones des parents
   const unpaid = showPay ? unpaidOf(ev) : [];
   const unpaidTotal = unpaid.reduce((n, p) => n + remainingOf(p, ev), 0);
 
+  // Said even over an empty list: the camp may have people, only not of these فرق
+  const others = hidden > 0 && (
+    <p className="px-4 pt-3 text-[0.8125rem] leading-snug text-muted-foreground sm:px-5">{t('event.ownBranchesOnly', { count: hidden })}</p>
+  );
+
   return (
-    <Card>
-      <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle>
-          {t('event.participants')}
-          <span className="ms-2 font-normal tabular-nums text-muted-foreground">{people.length}</span>
-        </CardTitle>
-        {canEdit && people.length > 0 && (
-          <Button size="sm" variant="outline" onClick={onAdd} className="w-full sm:w-auto">
-            <IconPlus />
-            {t('event.addParticipants')}
-          </Button>
-        )}
-      </CardHeader>
-      {people.length > 0 && (
-        <div className="flex flex-col gap-2 px-4 pb-3 sm:flex-row sm:items-center sm:px-5">
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            autoFocusHotkey={false}
-            placeholder={t('event.searchParticipant')}
-            className="sm:max-w-xs"
-          />
-          {showPay && payOptions.length > 0 && (
-            <FilterSelect
+    <Card className="pb-2">
+      {people.length === 0 && others}
+      {people.length === 0 ? (
+        <EmptyState
+          icon={<IconUsers className="h-6 w-6" />}
+          title={t('event.noParticipants')}
+          action={
+            canEdit && (
+              <Button onClick={onAdd}>
+                <IconPlus />
+                {t('event.addParticipants')}
+              </Button>
+            )
+          }
+        >
+          {t('event.noParticipantsHint')}
+        </EmptyState>
+      ) : (
+        <>
+          <div className="flex items-center gap-2 px-4 pt-4 sm:justify-between sm:px-5">
+            <SearchInput
+              value={query}
+              onChange={setQuery}
+              autoFocusHotkey={false}
+              placeholder={t('event.searchParticipant')}
+              className={cn('min-w-0 sm:max-w-xs', ON_SHEET)}
+            />
+            {canEdit && (
+              <HeaderAction variant="secondary" icon={<IconPlus />} label={t('event.addParticipants')} onClick={onAdd} className="max-sm:size-12" />
+            )}
+          </div>
+          {showPay && payTabs.length > 0 && (
+            <SheetTabs
+              label={t('event.payment')}
               value={payFilter}
               onChange={setPayFilter}
-              allLabel={t('event.allPayments')}
-              ariaLabel={t('event.payment')}
-              className="sm:w-auto sm:min-w-44"
-              options={payOptions}
+              options={[{ value: '', label: t('member.tabAll'), count: people.length }, ...payTabs]}
             />
           )}
-        </div>
-      )}
-      {unpaid.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3 sm:px-5">
-          <p className="text-sm font-medium tabular-nums text-warning">
-            {t('campFile.unpaidLine', { amount: fmtAmount(unpaidTotal), count: familyCount(unpaid) })}
-          </p>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={onRemind}>
-              <IconPhone />
-              {t('campFile.remind')}
-            </Button>
-            <ExportPdfButton kind="event-unpaid" id={ev.id} />
-          </div>
-        </div>
-      )}
-      {hidden > 0 && (
-        <p className="px-4 pb-3 text-xs text-muted-foreground sm:px-5">{t('event.ownBranchesOnly', { count: hidden })}</p>
-      )}
-      <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-        {people.length === 0 ? (
-          <EmptyState
-            icon={<IconUsers className="h-6 w-6" />}
-            title={t('event.noParticipants')}
-            action={
-              canEdit && (
-                <Button variant="brand" onClick={onAdd}>
-                  <IconPlus />
-                  {t('event.addParticipants')}
-                </Button>
-              )
-            }
-          >
-            {t('event.noParticipantsHint')}
-          </EmptyState>
-        ) : groups.length === 0 ? (
-          <EmptyState icon={<IconSearch className="h-6 w-6" />} title={t('common.noResults')} />
-        ) : (
-          groups.map(({ kind, rows }) => (
+          {unpaid.length > 0 && (
+            <div className="mx-4 mt-2 flex flex-wrap items-center gap-1 rounded-xl bg-field py-2 ps-4 pe-2 sm:mx-5">
+              <p className="min-w-0 flex-1 text-[0.9375rem] font-semibold tabular-nums text-warning max-sm:basis-full max-sm:pt-1">
+                {t('campFile.unpaidLine', { amount: fmtAmount(unpaidTotal), count: familyCount(unpaid) })}
+              </p>
+              <Button size="sm" variant="ghost" onClick={onRemind} className="max-sm:-ms-3.5">
+                <IconPhone />
+                {t('campFile.remind')}
+              </Button>
+              <ExportPdfButton kind="event-unpaid" id={ev.id} variant="ghost" />
+            </div>
+          )}
+          {others}
+          {groups.length === 0 && <EmptyState icon={<IconSearch className="h-6 w-6" />} title={t('common.noResults')} />}
+          {groups.map(({ kind, rows }) => (
             <section key={kind}>
-              <div className="flex items-center gap-2 border-y border-border bg-muted/30 px-4 py-2 sm:px-5">
-                <span className="text-sm font-semibold">
-                  {t(kind === 'leader' && isFeminine(ev.section) ? 'event.group_leaderF' : `event.group_${kind}`)}
-                </span>
-                <span className="text-xs tabular-nums text-muted-foreground">{rows.length}</span>
-              </div>
-              <ul className="divide-y divide-border">
+              <h3 className="px-4 pt-5 pb-1 text-sm font-semibold sm:px-5">
+                {kind === 'leader' ? g('event.group_leader') : t(`event.group_${kind}`)}
+                <span className="ms-1.5 text-[0.8125rem] font-medium tabular-nums text-muted-foreground">{rows.length}</span>
+              </h3>
+              <ul className={PEOPLE_LIST}>
                 {rows.map((p) => {
-                  const name = participantName(p);
-                  const to =
-                    kind === 'member' && links.members
-                      ? `/members/${p.member_id}`
-                      : kind === 'leader' && links.leaders
-                        ? `/leaders/${p.leader_id}`
-                        : null;
-                  // One line on a phone too: name and who he is on the inline-start, his
-                  // payment and the way out of the list on the inline-end. The name wraps
-                  // rather than ending in «أحمد عب…» beside the payment.
+                  const charged = showPay && !neverCharged(p, ev);
+                  const records = charged && canPay;
+                  const to = fileOf(p, links);
+                  const label = [participantName(p), charged && payWords(p, ev, t, g)].filter(Boolean).join(', ');
+                  // Attended out of the جلسات marked for him — one nobody marked yet says nothing
+                  const marks = ev.attendance.filter((a) => a.participant_id === p.id);
                   return (
-                    <li key={p.id} className="flex items-center gap-3 px-4 py-2.5 sm:px-5">
-                      <ParticipantAvatar p={p} />
-                      <div className="min-w-0 flex-1">
-                        {to ? (
-                          <Link
-                            to={to}
-                            className="focus-ring block rounded font-medium [overflow-wrap:anywhere] hover:text-primary hover:underline"
-                          >
-                            {name}
-                          </Link>
+                    <PersonRow
+                      key={p.id}
+                      photo={p.photo}
+                      face={p.guest_name || avatarName(p)}
+                      name={participantName(p)}
+                      quiet={[
+                        ...whoParts(p, { t, lng, section: ev.section, showBranch, showKind: false }),
+                        marks.length > 0 &&
+                          g('event.attended', { present: marks.filter((a) => a.status === 'present').length, total: marks.length }),
+                      ]}
+                      tap={
+                        records || canEdit ? (
+                          <button type="button" aria-haspopup="dialog" aria-label={label} onClick={() => onOpen(p)} className={ROW_TAP} />
                         ) : (
-                          <span className="block font-medium [overflow-wrap:anywhere]">{name}</span>
-                        )}
-                        <ParticipantLine
-                          p={p}
-                          t={t}
-                          lng={lng}
-                          section={ev.section}
-                          showBranch={showBranch}
-                          extra={anyMarks && t('event.attended', { present: attended(p), total: markedFor(p) })}
-                        />
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {showPay && <PayChip p={p} ev={ev} t={t} onOpen={canPay ? () => onPay(p) : null} />}
-                        {canEdit && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="text-muted-foreground hover:text-destructive"
-                            onClick={() => onRemove(p)}
-                            aria-label={`${t('event.removeParticipant')} — ${name}`}
-                          >
-                            <IconX />
-                          </Button>
-                        )}
-                      </div>
-                    </li>
+                          to && <Link to={to} aria-label={label} className={ROW_TAP} />
+                        )
+                      }
+                    >
+                      {charged && <PayEnd p={p} ev={ev} t={t} g={g} ring={records} hidden={records || canEdit || !!to} />}
+                    </PersonRow>
                   );
                 })}
               </ul>
             </section>
-          ))
-        )}
-      </CardContent>
+          ))}
+        </>
+      )}
       <WithdrawnParticipants
         ev={ev}
         t={t}
@@ -1447,59 +1485,44 @@ function WithdrawnParticipants({ ev, t, lng, canEdit, canFees, links, showBranch
   const rows = ev.withdrawn || [];
   if (rows.length === 0) return null;
   return (
-    <details className="group border-t border-border">
-      <summary className="focus-ring flex cursor-pointer select-none list-none items-center gap-2 px-4 py-3 hover:bg-accent/40 focus-visible:[outline-offset:-2px]! sm:px-5 [&::-webkit-details-marker]:hidden">
-        <span className="text-sm font-semibold">{t('event.withdrawn')}</span>
-        <span className="text-xs tabular-nums text-muted-foreground">{rows.length}</span>
-        <IconChevronDown className="ms-auto h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
+    <details className="group mt-3">
+      <summary className="focus-ring flex min-h-13 cursor-pointer select-none list-none items-center gap-1.5 border-t border-border px-4 py-2.5 text-sm font-semibold transition-colors hover:bg-accent/40 focus-visible:[outline-offset:-2px]! sm:px-5 [&::-webkit-details-marker]:hidden">
+        {t('event.withdrawn')}
+        <span className="text-[0.8125rem] font-medium tabular-nums text-muted-foreground">{rows.length}</span>
+        <IconChevronDown className="ms-auto text-muted-foreground transition-transform group-open:rotate-180" />
       </summary>
-      <p className="px-4 pb-3 text-xs text-muted-foreground sm:px-5">{t('event.withdrawnHint')}</p>
-      <ul className="divide-y divide-border border-t border-border">
+      <p className="px-4 pt-1 pb-2 text-[0.8125rem] leading-snug text-muted-foreground sm:px-5">{t('event.withdrawnHint')}</p>
+      <ul className={PEOPLE_LIST}>
         {rows.map((p) => {
           const name = participantName(p);
-          const kind = participantKind(p);
-          const to =
-            kind === 'member' && links.members
-              ? `/members/${p.member_id}`
-              : kind === 'leader' && links.leaders
-                ? `/leaders/${p.leader_id}`
-                : null;
-          // Who took him off and when — and the payment that no longer counts, until he is back
-          const trail = [
-            p.withdrawn_by && t('event.withdrawnBy', { name: p.withdrawn_by, date: fmtDate(p.withdrawn_at) }),
-            canFees && p.paid > 0 && t('event.withdrawnPaid', { amount: fmtAmount(p.paid) }),
-          ]
-            .filter(Boolean)
-            .join(' · ');
+          const to = fileOf(p, links);
           return (
-            <li key={p.id} className="flex items-center gap-3 px-4 py-2.5 sm:px-5">
-              <ParticipantAvatar p={p} />
-              <div className="min-w-0 flex-1">
-                {to ? (
-                  <Link
-                    to={to}
-                    className="focus-ring block rounded font-medium [overflow-wrap:anywhere] hover:text-primary hover:underline"
-                  >
-                    {name}
-                  </Link>
-                ) : (
-                  <span className="block font-medium [overflow-wrap:anywhere]">{name}</span>
-                )}
-                <ParticipantLine p={p} t={t} lng={lng} section={ev.section} showBranch={showBranch} />
-                {trail && <span className="block text-xs text-muted-foreground">{trail}</span>}
-              </div>
+            <PersonRow
+              key={p.id}
+              photo={p.photo}
+              face={avatarName(p)}
+              lit={false}
+              name={name}
+              quiet={[
+                ...whoParts(p, { t, lng, section: ev.section, showBranch }),
+                // Who took him off and when — and the payment that no longer counts, until he is back
+                p.withdrawn_by && t('event.withdrawnBy', { name: p.withdrawn_by, date: fmtDate(p.withdrawn_at) }),
+                canFees && p.paid > 0 && t('event.withdrawnPaid', { amount: fmtAmount(p.paid) }),
+              ]}
+              tap={to && <Link to={to} aria-label={name} className={ROW_TAP} />}
+            >
               {canEdit && (
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
-                  className="shrink-0"
+                  className="relative shrink-0"
                   onClick={() => onRestore(p)}
                   aria-label={t('event.restoreParticipant', { name })}
                 >
                   {t('event.restore')}
                 </Button>
               )}
-            </li>
+            </PersonRow>
           );
         })}
       </ul>
@@ -1580,42 +1603,47 @@ function AddParticipantsDialog({ ev, open, onClose, onAdded, t, lng }) {
 
   const picker = (rows, picked, setter, line, empty) => {
     const allPicked = rows.length > 0 && rows.every((r) => picked.includes(r.id));
+    if (rows.length === 0)
+      return (
+        <p className="rounded-xl bg-field px-4 py-3 text-sm text-muted-foreground">
+          {query ? t('common.noResults') : empty}
+        </p>
+      );
     return (
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-sm text-muted-foreground tabular-nums">
+          <span className="text-[0.8125rem] text-muted-foreground tabular-nums">
             {t('session.selectedCount', { count: picked.length })}
           </span>
-          {rows.length > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="-my-1 px-2 text-primary"
-              aria-pressed={allPicked}
-              onClick={() => toggleAll(rows, picked, setter)}
-            >
-              {t(allPicked ? 'common.clearSelection' : 'common.selectAll')}
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-my-1 -me-2 px-2 text-primary"
+            aria-pressed={allPicked}
+            onClick={() => toggleAll(rows, picked, setter)}
+          >
+            {t(allPicked ? 'common.clearSelection' : 'common.selectAll')}
+          </Button>
         </div>
-        {rows.length === 0 ? (
-          <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-            {query ? t('common.noResults') : empty}
-          </p>
-        ) : (
-          <div className="max-h-[45dvh] overflow-y-auto rounded-lg border border-border p-1.5">
-            {rows.map((r) => (
-              <label
-                key={r.id}
-                className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-accent/60 sm:min-h-9"
-              >
-                <input type="checkbox" checked={picked.includes(r.id)} onChange={() => toggle(setter)(r.id)} />
-                <span dir="auto" className="min-w-0 flex-1 truncate">{memberName(r)}</span>
-                {line && <span className="shrink-0 truncate text-xs text-muted-foreground">{line(r)}</span>}
-              </label>
-            ))}
-          </div>
-        )}
+        <div className="max-h-[45dvh] overflow-y-auto rounded-xl bg-field p-1.5">
+          {rows.map((r) => (
+            <label
+              key={r.id}
+              className={cn(
+                'flex min-h-12 cursor-pointer items-center gap-3 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-card',
+                picked.includes(r.id) && 'bg-card'
+              )}
+            >
+              <input type="checkbox" checked={picked.includes(r.id)} onChange={() => toggle(setter)(r.id)} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[0.9375rem] font-medium leading-snug [overflow-wrap:anywhere]">
+                  <bdi>{memberName(r)}</bdi>
+                </span>
+                {line && <Quiet parts={line(r)} />}
+              </span>
+            </label>
+          ))}
+        </div>
       </div>
     );
   };
@@ -1633,11 +1661,11 @@ function AddParticipantsDialog({ ev, open, onClose, onAdded, t, lng }) {
               {error}
             </p>
           )}
-          <div className="flex justify-end gap-2">
+          <div className="flex gap-2 sm:justify-end">
             <Button variant="outline" onClick={onClose}>
               {t('common.cancel')}
             </Button>
-            <Button onClick={save} loading={saving} disabled={total === 0}>
+            <Button onClick={save} loading={saving} disabled={total === 0} className="max-sm:flex-1">
               {total > 0 ? t('event.addCount', { count: total }) : t('event.addParticipants')}
             </Button>
           </div>
@@ -1672,6 +1700,7 @@ function AddParticipantsDialog({ ev, open, onClose, onAdded, t, lng }) {
                 onChange={setQuery}
                 autoFocusHotkey={false}
                 placeholder={t(mode === 'member' ? 'session.searchMember' : 'session.searchLeader')}
+                className={ON_SHEET}
               />
               {mode === 'member' && poolBranches.length > 1 && (
                 <FilterSelect
@@ -1687,22 +1716,22 @@ function AddParticipantsDialog({ ev, open, onClose, onAdded, t, lng }) {
           )}
           {candidates.loading ? (
             <div className="space-y-2" aria-busy="true">
-              <div className="skeleton h-9 rounded-md" />
-              <div className="skeleton h-9 rounded-md" />
-              <div className="skeleton h-9 rounded-md" />
+              <div className="skeleton h-12 rounded-xl" />
+              <div className="skeleton h-12 rounded-xl" />
+              <div className="skeleton h-12 rounded-xl" />
             </div>
           ) : mode === 'member' ? (
             picker(
               shownMembers,
               members,
               setMembers,
-              (m) => [poolBranches.length > 1 && branchName(m, lng), m.group_name].filter(Boolean).join(' · '),
+              (m) => [poolBranches.length > 1 && branchName(m, lng), m.group_name],
               t('event.noMoreMembers')
             )
           ) : mode === 'leader' ? (
             picker(shownLeaders, leaders, setLeaders, null, t('event.noMoreLeaders'))
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-3">
               <div className="flex gap-2">
                 <Input
                   autoComplete="off"
@@ -1718,7 +1747,7 @@ function AddParticipantsDialog({ ev, open, onClose, onAdded, t, lng }) {
                     }
                   }}
                 />
-                <Button variant="outline" onClick={addGuest} disabled={!pendingGuest}>
+                <Button variant="secondary" onClick={addGuest} disabled={!pendingGuest} className="shrink-0">
                   <IconPlus />
                   {t('session.addGuest')}
                 </Button>
@@ -1726,15 +1755,12 @@ function AddParticipantsDialog({ ev, open, onClose, onAdded, t, lng }) {
               {guests.length > 0 ? (
                 <ul className="flex flex-wrap gap-2">
                   {guests.map((name) => (
-                    <li
-                      key={name}
-                      className="inline-flex min-h-11 items-center gap-1 rounded-full border border-border bg-card ps-3 text-sm sm:min-h-9"
-                    >
-                      {name}
+                    <li key={name} className="inline-flex items-center rounded-xl bg-field ps-4 text-sm font-medium">
+                      <bdi>{name}</bdi>
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="rounded-full text-muted-foreground"
+                        className="text-muted-foreground"
                         onClick={() => setGuests((g) => g.filter((x) => x !== name))}
                         aria-label={`${t('common.delete')} — ${name}`}
                       >
@@ -1755,10 +1781,11 @@ function AddParticipantsDialog({ ev, open, onClose, onAdded, t, lng }) {
 }
 
 /**
- * اشتراك مشارك: ما دفعه حتى الآن (تراكمي — دفعة ثانية تُكتب مجموعًا)، و لمن ينظّم
- * المخيم ما يُطلب منه: قيمة الاشتراك، أو معفى، أو مبلغ خاص.
+ * One person of the list. ما دفعه حتى الآن first (تراكمي — دفعة ثانية تُكتب مجموعًا)، ثم لمن
+ * ينظّم المخيم ما يُطلب منه: قيمة الاشتراك، أو معفى، أو مبلغ خاص. Then his file, and the way
+ * off the list. An account that may not record payments reads what he paid instead.
  */
-function PaymentDialog({ ev, participant: p, open, onClose: close, onSaved, canEdit, t }) {
+function ParticipantDialog({ ev, participant: p, open, onClose: close, onSaved, onRemove, canEdit, canPay, showPay, links, t, g, lng }) {
   const toast = useToast();
   // The receipt goes with the dialog: the next one, often another child of the same camp
   // paid right after, must not open for a moment on this one's family
@@ -1786,6 +1813,9 @@ function PaymentDialog({ ev, participant: p, open, onClose: close, onSaved, canE
 
   if (!p) return <Dialog open={false} onClose={onClose} title="" />;
   const name = participantName(p);
+  const charged = showPay && !neverCharged(p, ev);
+  const records = charged && canPay;
+  const to = fileOf(p, links);
   // A guest is never charged: nothing «to pay in full» for him
   const nextDue = p.guest_name ? 0 : dueMode === 'exempt' ? 0 : dueMode === 'custom' ? Number(custom) || 0 : (ev.fee ?? 0);
   // What the amount typed comes to: a second instalment is added by hand to the first, so
@@ -1804,7 +1834,7 @@ function PaymentDialog({ ev, participant: p, open, onClose: close, onSaved, canE
               : leftAfter === 0
                 ? t('event.paySettled')
                 : t('event.payOver', { amount: fmtAmount(-leftAfter) })),
-        ].filter(Boolean)
+        ]
       : [];
 
   async function save(e) {
@@ -1846,44 +1876,48 @@ function PaymentDialog({ ev, participant: p, open, onClose: close, onSaved, canE
       <Dialog
         open={open}
         onClose={onClose}
-        title={t('event.paymentOf', { name })}
+        title={<bdi>{name}</bdi>}
         autoFocus={false}
         footer={
-          <div className="flex justify-end">
-            <Button variant="outline" onClick={onClose}>
+          <div className="flex sm:justify-end">
+            <Button variant="outline" onClick={onClose} className="max-sm:flex-1">
               {t('common.close')}
             </Button>
           </div>
         }
       >
-        <div className="space-y-3">
-          <div className="rounded-xl border border-success-line bg-success-soft p-3" role="status">
-            <p className="flex items-center gap-2 font-medium text-success">
-              <IconCoins className="h-5 w-5 shrink-0" />
-              {t('campFile.receiptSaved', { amount: fmtAmount(done.amount) })}
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {done.left > 0 ? t('event.outstandingShort', { amount: fmtAmount(done.left) }) : t('event.paySettled')}
-            </p>
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl bg-success-soft px-4 py-3" role="status">
+            <IconCoins className="mt-px size-5 shrink-0 text-success" />
+            <div className="min-w-0">
+              <p className="text-[0.9375rem] font-semibold text-success">
+                {t('campFile.receiptSaved', { amount: fmtAmount(done.amount) })}
+              </p>
+              <p className="mt-0.5 text-sm">
+                {done.left > 0 ? t('event.outstandingShort', { amount: fmtAmount(done.left) }) : t('event.paySettled')}
+              </p>
+            </div>
           </div>
           <p className="text-sm text-muted-foreground">{t('campFile.receiptHint')}</p>
-          {done.phones.map((ph) => (
-            <a
-              key={ph.number}
-              href={`${waHref(ph.number)}?text=${encodeURIComponent(text)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={t('campFile.receiptTo', { number: fmtPhone(ph.number) })}
-              className="focus-ring flex min-h-12 items-center gap-2.5 rounded-xl border border-border bg-card px-3 text-sm font-medium shadow-xs transition-colors hover:border-whatsapp/40 hover:bg-whatsapp/10"
-            >
-              <IconWhatsApp className="h-5 w-5 shrink-0 text-whatsapp" />
-              <span className="min-w-0 flex-1">{t('dues.sendReceipt')}</span>
-              <span dir="ltr" className="shrink-0 tabular-nums text-muted-foreground">
-                {fmtPhone(ph.number)}
-              </span>
-              {ph.mother && <span className="shrink-0 text-xs text-muted-foreground">{t('member.motherShort')}</span>}
-            </a>
-          ))}
+          <ul className="space-y-2">
+            {done.phones.map((ph) => (
+              <li key={ph.number}>
+                <a
+                  href={`${waHref(ph.number)}?text=${encodeURIComponent(text)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={t('campFile.receiptTo', { number: fmtPhone(ph.number) })}
+                  className="focus-ring flex min-h-14 items-center gap-3 rounded-xl bg-field px-3.5 py-2 transition-colors hover:bg-whatsapp/15"
+                >
+                  <IconWhatsApp className="size-6 shrink-0 text-whatsapp" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[0.9375rem] font-semibold leading-snug">{t('dues.sendReceipt')}</span>
+                    <Quiet parts={[<span dir="ltr" className="tabular-nums">{fmtPhone(ph.number)}</span>, ph.mother && t('member.motherShort')]} />
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
         </div>
       </Dialog>
     );
@@ -1893,104 +1927,149 @@ function PaymentDialog({ ev, participant: p, open, onClose: close, onSaved, canE
     <Dialog
       open={open}
       onClose={onClose}
-      title={t('event.paymentOf', { name })}
-      description={t('event.dueLine', { amount: fmtAmount(dueOf(p, ev)) })}
-      footer={
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button type="submit" form="event-payment-form" loading={saving}>
-            {t('common.save')}
-          </Button>
-        </div>
+      title={<bdi>{name}</bdi>}
+      description={
+        <MetaParts
+          parts={[
+            ...whoParts(p, { t, lng, section: ev.section, showBranch: mixedBranches(ev) }),
+            charged && !p.guest_name && t('event.dueLine', { amount: fmtAmount(dueOf(p, ev)) }),
+          ]}
+        />
       }
-    >
-      <form id="event-payment-form" onSubmit={save} className="space-y-4">
-        {canEdit && (
-          <div className="space-y-1.5">
-            <Label>{t('event.dueLabel')}</Label>
-            <SegmentedControl
-              label={t('event.dueLabel')}
-              value={dueMode}
-              onChange={setDueMode}
-              className="flex w-full"
-              options={[
-                { value: 'fee', label: ev.fee ? t('event.dueStandard') : t('event.free') },
-                { value: 'exempt', label: t('event.exempt') },
-                { value: 'custom', label: t('event.dueCustom') },
-              ]}
-            />
-            {dueMode === 'custom' && (
-              <AmountInput
-                aria-label={t('event.dueCustom')}
-                value={custom}
-                onChange={(e) => setCustom(e.target.value)}
-                required
-              />
-            )}
-            <p className="text-xs text-muted-foreground">{t('event.dueHint')}</p>
-          </div>
-        )}
-        <div className="space-y-1.5">
-          <Label htmlFor="ep_paid">{t('event.paidLabel')}</Label>
-          <AmountInput
-            id="ep_paid"
-            autoFocus
-            placeholder={t('session.notPaid')}
-            value={paid}
-            onChange={(e) => setPaid(e.target.value)}
-            aria-describedby="ep_paid_preview"
-          />
-          {/* Always in the page, so a reader hears it change as the amount is typed */}
-          <p
-            id="ep_paid_preview"
-            aria-live="polite"
-            className={cn(
-              'min-h-5 text-sm font-medium tabular-nums',
-              nextDue > 0 && leftAfter < 0
-                ? 'text-warning'
-                : nextDue > 0 && leftAfter === 0
-                  ? 'text-success'
-                  : 'text-muted-foreground'
-            )}
-          >
-            {preview.map((x, i) => (
-              <Fragment key={i}>
-                {i > 0 && ' · '}
-                <span className="whitespace-nowrap">{x}</span>
-              </Fragment>
-            ))}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {nextDue > 0 && (
-              <Button variant="outline" size="sm" onClick={() => setPaid(String(nextDue))}>
-                {t('event.payFull', { amount: fmtAmount(nextDue) })}
-              </Button>
-            )}
-            <Button variant="ghost" size="sm" onClick={() => setPaid('')}>
-              {t('session.notPaid')}
+      // The amount is already there: on a phone the keyboard would only hide the rest
+      autoFocus={records && !window.matchMedia?.('(pointer: coarse)').matches}
+      footer={
+        records && (
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+            <Button variant="outline" onClick={onClose}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" form="event-payment-form" loading={saving}>
+              {t('common.save')}
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">{t('event.paidHint')}</p>
-        </div>
-        {p.recorded_by && p.paid_at && (
-          <p className="text-xs text-muted-foreground">
-            {t('event.recordedBy', { name: p.recorded_by, date: fmtDate(p.paid_at.slice(0, 10)) })}
-          </p>
+        )
+      }
+    >
+      <div className="space-y-5">
+        {records ? (
+          <form id="event-payment-form" onSubmit={save} className="space-y-5">
+            <div className="space-y-1.5">
+              <Label htmlFor="ep_paid">{t('event.paidLabel')}</Label>
+              <AmountInput
+                id="ep_paid"
+                placeholder={g('event.notPaid')}
+                value={paid}
+                onChange={(e) => setPaid(e.target.value)}
+                aria-describedby="ep_paid_preview ep_paid_hint"
+              />
+              {/* Always in the page, so a reader hears it change as the amount is typed */}
+              <p
+                id="ep_paid_preview"
+                aria-live="polite"
+                className={cn(
+                  'min-h-5 text-sm font-medium tabular-nums',
+                  nextDue > 0 && leftAfter < 0
+                    ? 'text-warning'
+                    : nextDue > 0 && leftAfter === 0
+                      ? 'text-success'
+                      : 'text-muted-foreground'
+                )}
+              >
+                <MetaParts parts={preview} />
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {nextDue > 0 && (
+                  <Button variant="secondary" size="sm" onClick={() => setPaid(String(nextDue))}>
+                    {t('event.payFull', { amount: fmtAmount(nextDue) })}
+                  </Button>
+                )}
+                <Button variant="secondary" size="sm" onClick={() => setPaid('')}>
+                  {g('event.notPaid')}
+                </Button>
+              </div>
+              <p id="ep_paid_hint" className="pt-0.5 text-xs text-muted-foreground">
+                {t('event.paidHint')}
+              </p>
+            </div>
+            {canEdit && (
+              <div className="space-y-1.5">
+                <Label>{t('event.dueLabel')}</Label>
+                <SegmentedControl
+                  label={t('event.dueLabel')}
+                  value={dueMode}
+                  onChange={setDueMode}
+                  className="flex w-full"
+                  options={[
+                    { value: 'fee', label: ev.fee ? t('event.dueStandard') : t('event.free') },
+                    { value: 'exempt', label: g('event.exempt') },
+                    { value: 'custom', label: t('event.dueCustom') },
+                  ]}
+                />
+                {dueMode === 'custom' && (
+                  <AmountInput
+                    aria-label={t('event.dueCustom')}
+                    value={custom}
+                    onChange={(e) => setCustom(e.target.value)}
+                    required
+                  />
+                )}
+                <p className="text-xs text-muted-foreground">{t('event.dueHint')}</p>
+              </div>
+            )}
+            {p.recorded_by && p.paid_at && (
+              <p className="text-xs text-muted-foreground">
+                {t('event.recordedBy', { name: p.recorded_by, date: fmtDate(p.paid_at.slice(0, 10)) })}
+              </p>
+            )}
+          </form>
+        ) : (
+          charged && (
+            <p className="flex min-h-13 items-center justify-between gap-3 rounded-xl bg-field px-3.5 text-sm">
+              {t('event.payment')}
+              <span className="text-end font-semibold tabular-nums">{payWords(p, ev, t, g)}</span>
+            </p>
+          )
         )}
-      </form>
+        {(to || canEdit) && (
+          <div className="divide-y divide-border rounded-xl bg-field text-sm font-semibold">
+            {to && (
+              <Link
+                to={to}
+                className="focus-ring flex min-h-12 items-center justify-between gap-3 rounded-xl px-3.5 transition-colors hover:bg-secondary"
+              >
+                {t(p.member_id ? 'session.openFile' : 'memberForms.openProfile')}
+                <IconArrow className="text-muted-foreground rtl:-scale-x-100" />
+              </Link>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onRemove(p)}
+                className="focus-ring flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 text-start text-destructive transition-colors hover:bg-destructive-soft"
+              >
+                {t('event.removeParticipant')}
+                <IconX />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </Dialog>
   );
 }
 
 /* ============================================================
-   المصاريف
+   المالية: المصاريف، التبرعات، الصناديق — the same lines as a نشاط's money (Entries.jsx)
    ============================================================ */
 
-function ExpensesTab({ ev, t, canWrite, onAdd, onEdit }) {
+// «Supprimer» at the start of a window's footer: its word where there is room for it
+const RemoveAction = ({ label, onClick }) => (
+  <HeaderAction variant="destructive-ghost" icon={<IconTrash />} label={label} onClick={onClick} className="-ms-2" />
+);
+
+function ExpensesCard({ ev, t, canWrite, onAdd, onEdit }) {
   const list = ev.expenses || [];
-  const total = list.reduce((n, x) => n + x.amount, 0);
   const byCategory = EXPENSE_CATEGORIES.map((c) => ({
     c,
     sum: list.filter((x) => x.category === c).reduce((n, x) => n + x.amount, 0),
@@ -1999,80 +2078,27 @@ function ExpensesTab({ ev, t, canWrite, onAdd, onEdit }) {
     .sort((a, b) => b.sum - a.sum);
 
   return (
-    <Card>
-      <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <CardTitle>
-            {t('event.expenses')}
-            {list.length > 0 && (
-              <span className="ms-2 font-normal tabular-nums text-muted-foreground">{fmtAmount(total)}</span>
-            )}
-          </CardTitle>
-          {byCategory.length > 1 && (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {byCategory.map((r) => `${t(`event.cat_${r.c}`)} ${fmtAmount(r.sum)}`).join(' · ')}
-            </p>
-          )}
-        </div>
-        {canWrite && list.length > 0 && (
-          <Button size="sm" variant="outline" onClick={onAdd} className="w-full sm:w-auto">
-            <IconPlus />
-            {t('event.addExpense')}
-          </Button>
-        )}
-      </CardHeader>
-      <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-        {list.length === 0 ? (
-          <EmptyState
-            icon={<IconCoins className="h-6 w-6" />}
-            title={t('event.noExpenses')}
-            action={
-              canWrite && (
-                <Button variant="brand" onClick={onAdd}>
-                  <IconPlus />
-                  {t('event.addExpense')}
-                </Button>
-              )
-            }
-          >
-            {t('event.noExpensesHint')}
-          </EmptyState>
-        ) : (
-          <ul className="divide-y divide-border border-t border-border">
-            {list.map((x) => {
-              const meta = [t(`event.cat_${x.category}`), x.date && fmtDate(x.date), x.paid_by && t('event.paidByLine', { name: x.paid_by })]
-                .filter(Boolean)
-                .join(' · ');
-              const body = (
-                <>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{x.label}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{meta}</span>
-                  </span>
-                  <span className="shrink-0 font-semibold tabular-nums">{fmtAmount(x.amount)}</span>
-                </>
-              );
-              return (
-                <li key={x.id}>
-                  {canWrite ? (
-                    <button
-                      type="button"
-                      onClick={() => onEdit(x)}
-                      aria-label={`${t('common.edit')} — ${x.label}`}
-                      className="focus-ring flex w-full items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-accent/40 focus-visible:[outline-offset:-2px]! sm:px-5"
-                    >
-                      {body}
-                    </button>
-                  ) : (
-                    <div className="flex items-center gap-3 px-4 py-3 sm:px-5">{body}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
+    <EntriesCard
+      title={t('event.expenses')}
+      count={list.length}
+      total={fmtAmount(list.reduce((n, x) => n + x.amount, 0))}
+      hint={t(canWrite ? 'event.noExpensesHint' : 'event.noExpenses')}
+      note={byCategory.length > 1 && <MetaParts parts={byCategory.map((r) => `${t(`event.cat_${r.c}`)} ${fmtAmount(r.sum)}`)} />}
+      add={canWrite ? [[t('event.addExpense'), onAdd]] : []}
+    >
+      {list.map((x) => (
+        <EntryLine
+          key={x.id}
+          onOpen={canWrite ? () => onEdit(x) : null}
+          label={`${t('common.edit')} — ${x.label} ${fmtAmount(x.amount)}`}
+          tint={1}
+          icon={<IconReceipt />}
+          title={x.label}
+          meta={[t(`event.cat_${x.category}`), x.date && fmtDate(x.date), x.paid_by && t('event.paidByLine', { name: x.paid_by })]}
+          amount={fmtAmount(x.amount)}
+        />
+      ))}
+    </EntriesCard>
   );
 }
 
@@ -2139,24 +2165,13 @@ function ExpenseDialog({ ev, expense, open, onClose, onSaved, t }) {
       onClose={onClose}
       title={t(expense ? 'event.editExpense' : 'event.addExpense')}
       footer={
-        <div className="flex items-center justify-between gap-2">
-          {expense ? (
-            <Button variant="destructive-ghost" onClick={remove}>
-              <IconTrash />
-              {t('common.delete')}
-            </Button>
-          ) : (
-            <span />
-          )}
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" form="event-expense-form" loading={saving}>
-              {t('common.save')}
-            </Button>
-          </div>
-        </div>
+        <FormFooter
+          form="event-expense-form"
+          error={error}
+          saving={saving}
+          onCancel={onClose}
+          start={expense && <RemoveAction label={t('common.delete')} onClick={remove} />}
+        />
       }
     >
       <form id="event-expense-form" onSubmit={save} className="space-y-4">
@@ -2172,7 +2187,7 @@ function ExpenseDialog({ ev, expense, open, onClose, onSaved, t }) {
             onChange={set('label')}
           />
         </div>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="ex_amount">{t('event.amount')}</Label>
             <AmountInput
@@ -2210,19 +2225,10 @@ function ExpenseDialog({ ev, expense, open, onClose, onSaved, t }) {
             />
           </div>
         </div>
-        {error && (
-          <p role="alert" className="text-sm font-medium text-destructive">
-            {error}
-          </p>
-        )}
       </form>
     </Dialog>
   );
 }
-
-/* ============================================================
-   الصناديق
-   ============================================================ */
 
 // The caisse a line comes from or goes to: the فوج's, or a فرقة's
 const caisseName = (f, t, lng) => (f.branch_id ? branchName(f, lng) : t('treasury.groupShort'));
@@ -2236,79 +2242,47 @@ const withSign = (n) => (n < 0 ? `−${fmtAmount(-n)}` : fmtAmount(n));
 function FundingsCard({ ev, t, lng, onAdd, onEdit }) {
   const list = ev.fundings || [];
   const boxes = ev.funding_boxes || [];
-  const held = (f) => boxes.some((b) => b.key === f.box);
-  const net = list.reduce((n, f) => n + (f.direction === 'to_event' ? f.amount : -f.amount), 0);
+  const sum = (direction) => list.reduce((n, f) => n + (f.direction === direction ? f.amount : 0), 0);
+  const taken = sum('to_event');
+  const returned = sum('from_event');
   return (
-    <Card>
-      <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <CardTitle>
-            {t('event.fundings')}
-            {list.length > 0 && (
-              <span className="ms-2 font-normal tabular-nums text-muted-foreground">
-                <span dir="ltr">{signed(net)}</span>
+    <EntriesCard
+      title={t('event.fundings')}
+      count={list.length}
+      total={signed(taken - returned)}
+      note={returned > 0 && t('event.fundingTakenReturned', { taken: fmtAmount(taken), returned: fmtAmount(returned) })}
+      hint={t('event.fundingsHint')}
+      add={
+        boxes.length > 0
+          ? [
+              [t('event.fundingTake'), () => onAdd('to_event')],
+              [t('event.fundingReturn'), () => onAdd('from_event')],
+            ]
+          : []
+      }
+    >
+      {list.map((f) => {
+        const into = f.direction === 'to_event';
+        const title = t(into ? 'event.fundingFromRow' : 'event.fundingToRow', { name: caisseName(f, t, lng) });
+        return (
+          <EntryLine
+            key={f.id}
+            onOpen={boxes.some((b) => b.key === f.box) ? () => onEdit(f) : null}
+            label={`${t('common.edit')} — ${title} ${fmtAmount(f.amount)}`}
+            tint={3}
+            icon={<IconWallet />}
+            title={title}
+            meta={[fmtDate(f.date), f.label, f.created_by && t('treasury.recordedBy', { name: f.created_by })]}
+            amount={
+              <span className={into ? 'text-success' : undefined}>
+                {into ? '+' : '−'}
+                {fmtAmount(f.amount)}
               </span>
-            )}
-          </CardTitle>
-          {list.length === 0 && <p className="mt-1 text-sm text-muted-foreground">{t('event.fundingsHint')}</p>}
-        </div>
-        {boxes.length > 0 && (
-          // Side by side while both fit; on a narrow phone «Rendre à une caisse» takes the next
-          // line instead of running out of the card
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => onAdd('to_event')} className="flex-1 sm:flex-none">
-              <IconPlus />
-              {t('event.fundingTake')}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => onAdd('from_event')} className="flex-1 sm:flex-none">
-              {t('event.fundingReturn')}
-            </Button>
-          </div>
-        )}
-      </CardHeader>
-      {list.length > 0 && (
-        <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-          <ul className="divide-y divide-border border-t border-border">
-            {list.map((f) => {
-              const into = f.direction === 'to_event';
-              const title = t(into ? 'event.fundingFromRow' : 'event.fundingToRow', { name: caisseName(f, t, lng) });
-              const meta = [fmtDate(f.date), f.label, f.created_by && t('treasury.recordedBy', { name: f.created_by })]
-                .filter(Boolean)
-                .join(' · ');
-              const body = (
-                <>
-                  <IconWallet className="text-muted-foreground" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{title}</span>
-                    <span className="block text-xs text-muted-foreground">{meta}</span>
-                  </span>
-                  <span dir="ltr" className={cn('shrink-0 font-semibold tabular-nums', into && 'text-success')}>
-                    {into ? '+' : '−'}
-                    {fmtAmount(f.amount)}
-                  </span>
-                </>
-              );
-              return (
-                <li key={f.id}>
-                  {held(f) ? (
-                    <button
-                      type="button"
-                      onClick={() => onEdit(f)}
-                      aria-label={`${t('common.edit')} — ${title} ${fmtAmount(f.amount)}`}
-                      className="focus-ring flex w-full items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-accent/40 focus-visible:[outline-offset:-2px]! sm:px-5"
-                    >
-                      {body}
-                    </button>
-                  ) : (
-                    <div className="flex items-center gap-3 px-4 py-3 sm:px-5">{body}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </CardContent>
-      )}
-    </Card>
+            }
+          />
+        );
+      })}
+    </EntriesCard>
   );
 }
 
@@ -2397,24 +2371,13 @@ function FundingDialog({ ev, funding, direction, open, onClose, onSaved, t, lng 
       onClose={onClose}
       title={t(funding ? 'event.fundingEdit' : dir === 'to_event' ? 'event.fundingTitleTake' : 'event.fundingTitleReturn')}
       footer={
-        <div className="flex items-center justify-between gap-2">
-          {funding ? (
-            <Button variant="destructive-ghost" onClick={remove}>
-              <IconTrash />
-              {t('common.delete')}
-            </Button>
-          ) : (
-            <span />
-          )}
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" form="event-funding-form" loading={saving}>
-              {t('common.save')}
-            </Button>
-          </div>
-        </div>
+        <FormFooter
+          form="event-funding-form"
+          error={error}
+          saving={saving}
+          onCancel={onClose}
+          start={funding && <RemoveAction label={t('common.delete')} onClick={remove} />}
+        />
       }
     >
       <form id="event-funding-form" onSubmit={save} className="space-y-4">
@@ -2433,7 +2396,7 @@ function FundingDialog({ ev, funding, direction, open, onClose, onSaved, t, lng 
             </p>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="fd_amount">{t('event.amount')}</Label>
             <AmountInput
@@ -2477,79 +2440,38 @@ function FundingDialog({ ev, funding, direction, open, onClose, onSaved, t, lng 
             )}
           </p>
         )}
-        {error && (
-          <p role="alert" className="text-sm font-medium text-destructive">
-            {error}
-          </p>
-        )}
       </form>
     </Dialog>
   );
 }
 
-/* ============================================================
-   التبرعات
-   ============================================================ */
-
 /** Anonymous on purpose: an amount, a day, a note — never who gave it. */
 function DonationsCard({ ev, t, canWrite, onAdd, onEdit }) {
   const list = ev.donations || [];
-  const total = list.reduce((n, d) => n + d.amount, 0);
   return (
-    <Card>
-      <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <CardTitle>
-            {t('event.donations')}
-            {list.length > 0 && (
-              <span className="ms-2 font-normal tabular-nums text-muted-foreground">{fmtAmount(total)}</span>
-            )}
-          </CardTitle>
-          {list.length === 0 && <p className="mt-1 text-sm text-muted-foreground">{t('event.noDonations')}</p>}
-        </div>
-        {canWrite && (
-          <Button size="sm" variant="outline" onClick={onAdd} className="w-full sm:w-auto">
-            <IconPlus />
-            {t('event.addDonation')}
-          </Button>
-        )}
-      </CardHeader>
-      {list.length > 0 && (
-        <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-          <ul className="divide-y divide-border border-t border-border">
-            {list.map((d) => {
-              const title = d.note || t('event.donation');
-              const body = (
-                <>
-                  <IconHandHeart className="text-muted-foreground" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{title}</span>
-                    {d.date && <span className="block text-xs text-muted-foreground">{fmtDate(d.date)}</span>}
-                  </span>
-                  <span className="shrink-0 font-semibold tabular-nums">{fmtAmount(d.amount)}</span>
-                </>
-              );
-              return (
-                <li key={d.id}>
-                  {canWrite ? (
-                    <button
-                      type="button"
-                      onClick={() => onEdit(d)}
-                      aria-label={`${t('common.edit')} — ${title} ${fmtAmount(d.amount)}`}
-                      className="focus-ring flex w-full items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-accent/40 focus-visible:[outline-offset:-2px]! sm:px-5"
-                    >
-                      {body}
-                    </button>
-                  ) : (
-                    <div className="flex items-center gap-3 px-4 py-3 sm:px-5">{body}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </CardContent>
-      )}
-    </Card>
+    <EntriesCard
+      title={t('event.donations')}
+      count={list.length}
+      total={fmtAmount(list.reduce((n, d) => n + d.amount, 0))}
+      hint={t('event.noDonations')}
+      add={canWrite ? [[t('event.addDonation'), onAdd]] : []}
+    >
+      {list.map((d) => {
+        const title = d.note || t('event.donation');
+        return (
+          <EntryLine
+            key={d.id}
+            onOpen={canWrite ? () => onEdit(d) : null}
+            label={`${t('common.edit')} — ${title} ${fmtAmount(d.amount)}`}
+            tint={2}
+            icon={<IconHandHeart />}
+            title={title}
+            meta={[d.date && fmtDate(d.date)]}
+            amount={<span className="text-success">+{fmtAmount(d.amount)}</span>}
+          />
+        );
+      })}
+    </EntriesCard>
   );
 }
 
@@ -2610,29 +2532,18 @@ function DonationDialog({ ev, donation, open, onClose, onSaved, t }) {
       onClose={onClose}
       title={t(donation ? 'event.editDonation' : 'event.addDonation')}
       footer={
-        <div className="flex items-center justify-between gap-2">
-          {donation ? (
-            <Button variant="destructive-ghost" onClick={remove}>
-              <IconTrash />
-              {t('common.delete')}
-            </Button>
-          ) : (
-            <span />
-          )}
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" form="event-donation-form" loading={saving}>
-              {t('common.save')}
-            </Button>
-          </div>
-        </div>
+        <FormFooter
+          form="event-donation-form"
+          error={error}
+          saving={saving}
+          onCancel={onClose}
+          start={donation && <RemoveAction label={t('common.delete')} onClick={remove} />}
+        />
       }
     >
       <form id="event-donation-form" onSubmit={save} className="space-y-4">
         {/* Stacked on a phone: at half width the date was cut beside its clear button */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="dn_amount">{t('event.amount')}</Label>
             <AmountInput
@@ -2659,11 +2570,6 @@ function DonationDialog({ ev, donation, open, onClose, onSaved, t }) {
           />
         </div>
         <p className="text-xs text-muted-foreground">{t('event.donationAnon')}</p>
-        {error && (
-          <p role="alert" className="text-sm font-medium text-destructive">
-            {error}
-          </p>
-        )}
       </form>
     </Dialog>
   );
@@ -2722,14 +2628,7 @@ function DuplicateDialog({ ev, open, onClose, onDone, t }) {
       title={t('event.duplicateTitle')}
       description={t('event.duplicateHint')}
       footer={
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button type="submit" form="event-duplicate-form" loading={saving}>
-            {t('event.duplicate')}
-          </Button>
-        </div>
+        <FormFooter form="event-duplicate-form" error={error} saving={saving} onCancel={onClose} save={t('event.duplicate')} />
       }
     >
       <form id="event-duplicate-form" onSubmit={save} className="space-y-4">
@@ -2759,11 +2658,6 @@ function DuplicateDialog({ ev, open, onClose, onDone, t }) {
             </p>
           )}
         </div>
-        {error && (
-          <p role="alert" className="text-sm font-medium text-destructive">
-            {error}
-          </p>
-        )}
       </form>
     </Dialog>
   );
@@ -2801,34 +2695,35 @@ function RemindDialog({ ev, open, onClose, canContact, t, lng }) {
       autoFocus={false}
     >
       {!canContact ? (
-        <div className="space-y-3">
+        <div className="space-y-4">
           <p className="text-sm text-muted-foreground">{t('campFile.remindNoContact')}</p>
-          <ExportPdfButton kind="event-unpaid" id={ev.id} />
+          <ExportPdfButton kind="event-unpaid" id={ev.id} variant="secondary" />
         </div>
       ) : (
-        <ul className="-mx-1 divide-y divide-border">
+        <ul className="-mx-4 -mt-3 [--line-start:1rem] sm:-mx-5 sm:[--line-start:1.25rem]">
           {families.map((f) => (
-            <li key={f.key} className="space-y-2 px-1 py-3">
+            <li key={f.key} className={cn(ITEM_LINE, 'space-y-2 px-4 py-3.5 sm:px-5')}>
+              {/* Everybody here owes: the sum stays in ink, or the whole list would be amber */}
               <div className="flex items-baseline justify-between gap-3">
-                <p className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+                <p className="min-w-0 text-[1.0625rem] font-medium leading-snug [overflow-wrap:anywhere] sm:text-[0.9375rem]">
                   <bdi>{joinNames(f.people.map(participantName), lng)}</bdi>
                 </p>
-                <span className="shrink-0 text-sm font-semibold tabular-nums text-warning">{fmtAmount(f.amount)}</span>
+                <span className="shrink-0 text-[0.9375rem] font-semibold tabular-nums">{fmtAmount(f.amount)}</span>
               </div>
               {f.phones.length === 0 ? (
-                <p className="text-xs text-muted-foreground">{t('campFile.remindNoPhone')}</p>
+                <p className="text-[0.8125rem] text-muted-foreground">{t('campFile.remindNoPhone')}</p>
               ) : (
                 f.phones.slice(0, 2).map((ph) => (
-                  <div key={ph.number} className="flex gap-2">
+                  <div key={ph.number} className="flex items-center gap-1 rounded-xl bg-field">
                     <a
                       href={telHref(ph.number)}
-                      className="focus-ring flex min-h-12 min-w-0 flex-1 items-center gap-2.5 rounded-xl border border-border bg-card px-3 text-sm font-medium shadow-xs transition-colors hover:bg-accent/60"
+                      className="focus-ring flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-xl px-3.5 text-[0.9375rem] font-medium transition-colors hover:bg-accent"
                     >
-                      <IconPhone className="h-4 w-4 shrink-0 text-primary" />
-                      <span dir="ltr" className="truncate tabular-nums">
+                      <IconPhone className="text-primary" />
+                      <span dir="ltr" className="whitespace-nowrap tabular-nums">
                         {fmtPhone(ph.number)}
                       </span>
-                      {ph.mother && <span className="text-xs text-muted-foreground">{t('member.motherShort')}</span>}
+                      {ph.mother && <span className="text-[0.8125rem] text-muted-foreground">{t('member.motherShort')}</span>}
                     </a>
                     <WhatsAppTile
                       href={`${waHref(ph.number)}?text=${encodeURIComponent(message(f))}`}
@@ -2898,7 +2793,8 @@ export default function EventDetail() {
   const [sessionDialog, setSessionDialog] = useState(null);
   const [attendanceFor, setAttendanceFor] = useState(null);
   const [adding, setAdding] = useState(false);
-  const [paying, setPaying] = useState(null);
+  // The participant whose window is open: his payment, his file, the way off the list
+  const [person, setPerson] = useState(null);
   const [expenseDialog, setExpenseDialog] = useState(null);
   const [donationDialog, setDonationDialog] = useState(null);
   // { funding, direction } — money taken from or handed back to a caisse
@@ -2908,7 +2804,7 @@ export default function EventDetail() {
   const [duplicating, setDuplicating] = useState(false);
   const [reminding, setReminding] = useState(false);
 
-  if (loading) return <SkeletonPage rows={5} />;
+  if (loading) return <SkeletonPage detail rows={5} />;
   // A مخيم that is gone (deleted, or an old link) is no connection problem: a retry cannot
   // bring it back — the way out can. (errorStatus: the HTTP status of a failed load.)
   if (errorStatus === 404 || errorStatus === 403)
@@ -2919,7 +2815,7 @@ export default function EventDetail() {
           {t('common.back')}
         </Button>
         <Card>
-          <EmptyState icon={<IconTent className="h-6 w-6" />} title={t('error.notFoundTitle')}>
+          <EmptyState icon={<IconTent className="h-6 w-6" />} title={t('error.notFoundTitle')} headingAs="h1">
             {t('error.notFoundBody')}
           </EmptyState>
         </Card>
@@ -2933,6 +2829,10 @@ export default function EventDetail() {
   const today = todayISO();
   const phase = eventPhase(ev, today);
   const totalDays = dayNumber(ev, ev.end_date);
+  // قائدة، معفاة، لم تدفع… in قسم الفتيات, where Arabic has the word
+  const g = (key, values) => t(isFeminine(ev.section) ? [`${key}F`, key] : key, values);
+  const showPay = canFees && asksMoney(ev);
+  const links = { members: has('members.read'), leaders: has('leaders.read') };
 
   /** Optimistic: the marks land on screen first, a refusal puts them back. */
   async function mark(sessionId, records) {
@@ -2974,6 +2874,7 @@ export default function EventDetail() {
       return;
     try {
       setEv(await api.del(`/events/${ev.id}/participants/${p.id}`));
+      setPerson(null);
       toast.success(t('event.participantRemoved', { name }));
     } catch (err) {
       toast.error(errorText(t, err));
@@ -3064,255 +2965,225 @@ export default function EventDetail() {
   ];
   const openSession = attendanceFor ? ev.sessions.find((s) => s.id === attendanceFor) : null;
 
+  // Who runs it, whose it is, what it costs and the قادة's mark: the line under the dates.
+  // The ::after gives a name in the text a whole thumb without pushing the lines apart
+  const inLine = 'focus-ring relative cursor-pointer rounded font-medium text-primary after:absolute after:-inset-x-2 after:-inset-y-3 hover:underline';
+  const KindIcon = KIND_TILE[ev.kind].Icon;
+
   return (
-    <div className="space-y-4">
-      {/* Same header as an activity's: icon-only actions on phones */}
-      <div className="flex items-center justify-between gap-2">
-        <Button variant="ghost" size="sm" onClick={back} className="-ms-2">
-          <IconBack className="rtl:rotate-180" />
-          {t('common.back')}
-        </Button>
-        <div className="flex items-center gap-2">
-          {/* E2 : le dossier de camp (liste d'appel, encadrement, programme, bilan, check-list),
-              et sa variante «rapport à la قيادة» */}
-          <ExportPdfButton
-            kind="event"
-            id={ev.id}
-            compact
-            extra={[{ query: 'variant=report', title: t('campFile.reportVariant'), hint: t('campFile.reportHint') }]}
-          />
-          {canEdit && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setEditing(true)}
-              aria-label={t('common.edit')}
-              className="w-11 px-0 sm:w-auto sm:px-3"
-            >
-              <IconPencil />
-              <span className="sr-only sm:not-sr-only">{t('common.edit')}</span>
-            </Button>
-          )}
-          {canEdit && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setDuplicating(true)}
-              aria-label={t('event.duplicate')}
-              className="w-11 px-0 sm:w-auto sm:px-3"
-            >
-              <IconClipboard />
-              <span className="sr-only sm:not-sr-only">{t('event.duplicate')}</span>
-            </Button>
-          )}
-          {canDelete && (
-            <Button
-              variant="destructive-ghost"
-              size="sm"
-              onClick={removeEvent}
-              aria-label={t('common.delete')}
-              className="w-11 px-0 sm:w-auto sm:px-3"
-            >
-              <IconTrash />
-              <span className="sr-only sm:not-sr-only">{t('common.delete')}</span>
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant={KIND_BADGE[ev.kind]}>{t(`event.kind_${ev.kind}`)}</Badge>
-          {phase === 'ongoing' && (
-            <Badge variant="success">{t('event.todayIsDay', { n: dayNumber(ev, today), total: totalDays })}</Badge>
-          )}
-          {phase === 'upcoming' && (
-            <Badge variant="outline">{t('event.startsIn', { count: 1 - dayNumber(ev, today) })}</Badge>
-          )}
-        </div>
-        <h1 className="text-xl font-bold tracking-tight sm:text-2xl">{ev.title}</h1>
-        {/* On a phone the leader's name and the mark are finger-sized (44px) without pushing
-            the lines apart; the 12px between lines keeps one's target off the other's words */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 text-sm text-muted-foreground sm:gap-y-1">
-          <span className="flex items-center gap-1.5 tabular-nums">
-            <IconCalendar className="h-3.5 w-3.5" />
-            {fmtDateRange(ev.start_date, ev.end_date)}
-            {totalDays > 1 && <> · {t('event.dayCount', { count: totalDays })}</>}
-          </span>
-          {ev.place && (
-            <span className="flex items-center gap-1.5">
-              <IconPin className="h-3.5 w-3.5" />
-              {ev.place}
-            </span>
-          )}
-          {ev.leader_name && (
-            <span className="flex items-center gap-1.5">
-              <IconShield className="h-3.5 w-3.5" />
-              {ev.leader_id && has('leaders.read') ? (
-                <Link
-                  to={`/leaders/${ev.leader_id}`}
-                  className="focus-ring -my-3 flex min-h-11 items-center rounded font-medium text-foreground hover:text-primary hover:underline sm:-my-1 sm:min-h-8"
-                >
-                  {ev.leader_name}
-                </Link>
-              ) : (
-                <span className="font-medium text-foreground">{ev.leader_name}</span>
-              )}
-            </span>
-          )}
-          {canFees && (
-            <span className="flex items-center gap-1.5">
-              <IconCoins className="h-3.5 w-3.5" />
-              {ev.fee ? (
-                <span>
-                  {t('event.fee')} <span className="font-medium tabular-nums text-foreground">{fmtAmount(ev.fee)}</span>
-                </span>
-              ) : (
-                t('event.free')
-              )}
-            </span>
-          )}
-          {/* The mark its قادة gave — or, for one who has not rated it yet, the way to do it.
-              Hidden from him until then, like on the tab. */}
-          {(evalPending || (evaluation?.count > 0 && evaluation.average !== null)) && (
-            <button
-              type="button"
-              onClick={() => setTab('eval')}
-              className={cn(
-                'focus-ring -my-3 flex min-h-11 items-center gap-1.5 rounded py-1 font-medium hover:underline sm:-my-1 sm:min-h-8',
-                evalPending ? 'text-primary' : 'text-muted-foreground'
-              )}
-            >
-              <IconStar className="h-3.5 w-3.5" />
-              {evalPending ? (
-                t('eval.toDo')
-              ) : (
-                <>
-                  <span className="sr-only">{t('session.tabEval')}</span>
-                  <span dir="ltr" className={cn('font-semibold tabular-nums', scoreTone(evaluation.average).text)}>
-                    {fmtScore(evaluation.average, lng)}/5
-                  </span>
-                </>
-              )}
-            </button>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {named.length ? (
-            named.map((b) => <Badge key={b.id}>{b.label}</Badge>)
-          ) : (
-            <Badge variant="secondary">{t('event.wholeGroup')}</Badge>
-          )}
-        </div>
-      </div>
-
-      <EventFigures
-        ev={ev}
-        t={t}
-        onTransferGain={
-          ev.funding_boxes?.length > 0 ? () => setFundingDialog({ funding: null, direction: 'from_event' }) : null
+    <div className="space-y-5">
+      <DetailHeader
+        backLabel={t('common.back')}
+        onBack={back}
+        actions={
+          <>
+            {/* E2 : le dossier de camp (liste d'appel, encadrement, programme, bilan, check-list),
+                et sa variante «rapport à la قيادة» */}
+            <ExportPdfButton
+              kind="event"
+              id={ev.id}
+              compact
+              extra={[{ query: 'variant=report', title: t('campFile.reportVariant'), hint: t('campFile.reportHint') }]}
+            />
+            {canEdit && <HeaderAction icon={<IconCopy />} label={t('event.duplicate')} onClick={() => setDuplicating(true)} />}
+            {canEdit && <HeaderAction icon={<IconPencil />} label={t('common.edit')} onClick={() => setEditing(true)} />}
+            {canDelete && (
+              <Button
+                variant="destructive-ghost"
+                size="icon"
+                onClick={removeEvent}
+                aria-label={t('common.delete')}
+                title={t('common.delete')}
+                className="sm:size-10"
+              >
+                <IconTrash />
+              </Button>
+            )}
+          </>
         }
-      />
+        lead={
+          <IconTile tint={KIND_TILE[ev.kind].tint} className="size-14 self-start rounded-2xl sm:self-center [&_svg]:size-7">
+            <KindIcon />
+          </IconTile>
+        }
+        title={ev.title}
+        meta={
+          <span>
+            <MetaParts
+              parts={[
+                phase === 'ongoing' && (
+                  <span className="font-semibold text-success">
+                    {t('event.todayIsDay', { n: dayNumber(ev, today), total: totalDays })}
+                  </span>
+                ),
+                phase === 'upcoming' && (
+                  <span className="font-medium text-foreground">{t('event.startsIn', { count: 1 - dayNumber(ev, today) })}</span>
+                ),
+                t(`event.kind_${ev.kind}`),
+                // In the page's direction, so the first day leads on both
+                <span dir={i18n.dir()} className="tabular-nums">
+                  {fmtDateRange(ev.start_date, ev.end_date)}
+                </span>,
+                phase !== 'ongoing' && totalDays > 1 && t('event.dayCount', { count: totalDays }),
+                ev.place?.trim(),
+              ]}
+            />
+          </span>
+        }
+      >
+        <p className="text-[0.9375rem] leading-relaxed text-muted-foreground sm:-mt-2.5 sm:ps-18 sm:text-sm">
+          <MetaParts
+            parts={[
+              ev.leader_name &&
+                (ev.leader_id && has('leaders.read') ? (
+                  <Link to={`/leaders/${ev.leader_id}`} className={inLine}>
+                    {ev.leader_name}
+                  </Link>
+                ) : (
+                  ink(ev.leader_name)
+                )),
+              ...(named.length ? named.map((b) => ink(b.label)) : [ink(t('event.wholeGroup'))]),
+              canFees &&
+                (ev.fee ? (
+                  <>
+                    {t('event.fee')} <span className="font-medium tabular-nums text-foreground">{fmtAmount(ev.fee)}</span>
+                  </>
+                ) : (
+                  t('event.free')
+                )),
+              // The mark its قادة gave — or, for one who has not rated it yet, the way to do it.
+              // Hidden from him until then, like on the tab.
+              (evalPending || (evaluation?.count > 0 && evaluation.average !== null)) && (
+                <button type="button" onClick={() => setTab('eval')} className={inLine}>
+                  <IconStar className="me-1 inline size-3.5 -translate-y-px" />
+                  {evalPending ? (
+                    t('eval.toDo')
+                  ) : (
+                    <>
+                      <span className="sr-only">{t('session.tabEval')}</span>
+                      <span dir="ltr" className="tabular-nums">
+                        {fmtScore(evaluation.average, lng)}/5
+                      </span>
+                    </>
+                  )}
+                </button>
+              ),
+            ]}
+          />
+        </p>
+      </DetailHeader>
 
-      <UnderlineTabs
-        items={tabs}
-        value={tab}
-        onChange={setTab}
-        label={ev.title}
-        idPrefix="event-tab"
-        panelId="event-panel"
-      />
+      <DetailSheet>
+        {phase !== 'past' && <BeforeLeaving ev={ev} t={t} onOpen={tab === 'safety' ? null : () => setTab('safety')} />}
 
-      <div id="event-panel" role="tabpanel" aria-labelledby={`event-tab-${tab}`}>
-        {tab === 'program' && (
-          <ProgramTab
-            ev={ev}
-            t={t}
-            lng={lng}
-            canEdit={canEdit}
-            onAdd={() => setSessionDialog({ session: null })}
-            onEdit={(s) => setSessionDialog({ session: s })}
-            onOpen={(s) => setAttendanceFor(s.id)}
-            onEditPlan={() => setEditing(true)}
+        <EventFigures
+          ev={ev}
+          t={t}
+          onTransferGain={
+            ev.funding_boxes?.length > 0 ? () => setFundingDialog({ funding: null, direction: 'from_event' }) : null
+          }
+        />
+
+        <div className="space-y-4">
+          <UnderlineTabs
+            items={tabs}
+            value={tab}
+            onChange={setTab}
+            label={ev.title}
+            idPrefix="event-tab"
+            panelId="event-panel"
           />
-        )}
-        {tab === 'staff' && (
-          <StaffTab
-            ev={ev}
-            t={t}
-            canEdit={canEdit}
-            canLeaders={has('leaders.read')}
-            onAssign={(role) => setStaffDialog({ staff: null, role })}
-            onEdit={(st) => setStaffDialog({ staff: st, role: null })}
-            onEditChief={() => setEditing(true)}
-          />
-        )}
-        {tab === 'participants' && (
-          <ParticipantsTab
-            ev={ev}
-            t={t}
-            lng={lng}
-            canEdit={canEdit}
-            canPay={canPay}
-            canFees={canFees}
-            links={{ members: has('members.read'), leaders: has('leaders.read') }}
-            onAdd={() => setAdding(true)}
-            onPay={setPaying}
-            onRemove={removeParticipant}
-            onRestore={restoreParticipant}
-            onRemind={() => setReminding(true)}
-          />
-        )}
-        {tab === 'safety' && (
-          <EventSafetyTab
-            ev={ev}
-            setEv={setEv}
-            canEdit={canEdit}
-            canMark={canMark}
-            links={{ members: has('members.read') }}
-          />
-        )}
-        {tab === 'money' && canFees && (
-          <div className="space-y-4">
-            <ExpensesTab
-              ev={ev}
-              t={t}
-              canWrite={canSpend}
-              onAdd={() => setExpenseDialog({ expense: null })}
-              onEdit={(x) => setExpenseDialog({ expense: x })}
-            />
-            <DonationsCard
-              ev={ev}
-              t={t}
-              canWrite={canSpend}
-              onAdd={() => setDonationDialog({ donation: null })}
-              onEdit={(d) => setDonationDialog({ donation: d })}
-            />
-            <FundingsCard
-              ev={ev}
-              t={t}
-              lng={lng}
-              onAdd={(direction) => setFundingDialog({ funding: null, direction })}
-              onEdit={(f) => setFundingDialog({ funding: f, direction: f.direction })}
-            />
+
+          <div id="event-panel" role="tabpanel" aria-labelledby={`event-tab-${tab}`} className="space-y-4">
+            {tab === 'program' && (
+              <ProgramTab
+                ev={ev}
+                t={t}
+                g={g}
+                lng={lng}
+                canEdit={canEdit}
+                onAdd={() => setSessionDialog({ session: null })}
+                onEdit={(s) => setSessionDialog({ session: s })}
+                onOpen={(s) => setAttendanceFor(s.id)}
+                onEditPlan={() => setEditing(true)}
+              />
+            )}
+            {tab === 'staff' && (
+              <StaffTab
+                ev={ev}
+                t={t}
+                canEdit={canEdit}
+                canLeaders={has('leaders.read')}
+                onAssign={(role) => setStaffDialog({ staff: null, role })}
+                onEdit={(st) => setStaffDialog({ staff: st, role: null })}
+                onEditChief={() => setEditing(true)}
+              />
+            )}
+            {tab === 'participants' && (
+              <ParticipantsTab
+                ev={ev}
+                t={t}
+                g={g}
+                lng={lng}
+                canEdit={canEdit}
+                canPay={canPay}
+                canFees={canFees}
+                showPay={showPay}
+                links={links}
+                onAdd={() => setAdding(true)}
+                onOpen={setPerson}
+                onRestore={restoreParticipant}
+                onRemind={() => setReminding(true)}
+              />
+            )}
+            {tab === 'safety' && (
+              <EventSafetyTab
+                ev={ev}
+                setEv={setEv}
+                canEdit={canEdit}
+                canMark={canMark}
+                links={links}
+              />
+            )}
+            {tab === 'money' && canFees && (
+              <>
+                <ExpensesCard
+                  ev={ev}
+                  t={t}
+                  canWrite={canSpend}
+                  onAdd={() => setExpenseDialog({ expense: null })}
+                  onEdit={(x) => setExpenseDialog({ expense: x })}
+                />
+                <DonationsCard
+                  ev={ev}
+                  t={t}
+                  canWrite={canSpend}
+                  onAdd={() => setDonationDialog({ donation: null })}
+                  onEdit={(d) => setDonationDialog({ donation: d })}
+                />
+                <FundingsCard
+                  ev={ev}
+                  t={t}
+                  lng={lng}
+                  onAdd={(direction) => setFundingDialog({ funding: null, direction })}
+                  onEdit={(f) => setFundingDialog({ funding: f, direction: f.direction })}
+                />
+              </>
+            )}
+            {tab === 'eval' && evaluation && (
+              <EventEvaluation event={ev} onChange={(summary) => setEv((e) => ({ ...e, evaluation: summary }))} />
+            )}
+            {tab === 'files' && (
+              <AttachedFiles
+                base={`/events/${ev.id}`}
+                files={ev.files}
+                editable={canMark}
+                onChange={(files) => setEv((e) => ({ ...e, files }))}
+              />
+            )}
           </div>
-        )}
-        {tab === 'eval' && evaluation && (
-          <div className="space-y-4">
-            <EventEvaluation event={ev} onChange={(summary) => setEv((e) => ({ ...e, evaluation: summary }))} />
-          </div>
-        )}
-        {tab === 'files' && (
-          <div className="space-y-4">
-            <AttachedFiles
-              base={`/events/${ev.id}`}
-              files={ev.files}
-              editable={canMark}
-              onChange={(files) => setEv((e) => ({ ...e, files }))}
-            />
-          </div>
-        )}
-      </div>
+        </div>
+      </DetailSheet>
 
       {canEdit && (
         <EventFormDialog
@@ -3372,6 +3243,7 @@ export default function EventDetail() {
         onClose={() => setAttendanceFor(null)}
         onMark={mark}
         canMark={canMark}
+        g={g}
         onAddPeople={
           canEdit
             ? () => {
@@ -3398,18 +3270,24 @@ export default function EventDetail() {
         lng={lng}
       />
 
-      <PaymentDialog
+      <ParticipantDialog
         ev={ev}
-        participant={paying}
-        open={!!paying}
-        onClose={() => setPaying(null)}
+        participant={person}
+        open={!!person}
+        onClose={() => setPerson(null)}
+        onRemove={removeParticipant}
         canEdit={canEdit}
+        canPay={canPay}
+        showPay={showPay}
+        links={links}
         // The dialog closes itself — or stays on the receipt to send, once money came in
         onSaved={({ participant, summary }) => {
           setEv((e) => ({ ...e, summary, participants: e.participants.map((x) => (x.id === participant.id ? participant : x)) }));
           toast.success(t('event.paymentSaved'));
         }}
         t={t}
+        g={g}
+        lng={lng}
       />
 
       {canFees && (

@@ -13,8 +13,8 @@ import { ACTIVITY_TYPES, activityTypeKey, branchName, fmtDate, fmtTime, memberNa
 import { personMatches } from '../lib/nameSearch';
 import { toDate, toISO } from '../lib/date';
 import { signed } from '../lib/events';
-import { resultTone } from '../lib/treasury';
-import { fmtScore, scoreTone } from '../lib/evaluations';
+import { fmtMonth, resultTone } from '../lib/treasury';
+import { fmtScore } from '../lib/evaluations';
 import { isCountedSession } from '../lib/attendance';
 import AmountInput from '../components/AmountInput';
 import Combobox from '../components/Combobox';
@@ -26,40 +26,44 @@ import TimePicker from '../components/TimePicker';
 import SearchInput from '../components/SearchInput';
 import SearchSelect from '../components/SearchSelect';
 import {
-  Badge,
   Button,
-  Card,
+  ChipRow,
+  ChoiceChip,
   cn,
+  DayMark,
   Dialog,
   EmptyState,
   ErrorState,
   Field,
-  Input,
-  Label,
-  PageHeader,
-  Select,
-  Skeleton,
-  Textarea,
-  useToast,
-  IconAlert,
+  FilterButton,
+  HeaderAction,
   IconCalendar,
   IconCheck,
-  IconCoins,
-  IconFilter,
   IconPlus,
   IconShield,
   IconSort,
   IconStar,
-  IconSwap,
   IconX,
+  Input,
+  ITEM_LINE,
+  Label,
+  MetaParts,
+  PageHeader,
+  PageSheet,
+  Select,
+  Sep,
+  SheetTabs,
+  Skeleton,
+  Textarea,
+  useToast,
 } from '../components/ui';
 import { BranchRequirementGrid } from '../components/MatalibCatalog';
+import { RateValue } from '../components/MemberParts';
 
 // The journal's filters, as the URL and the API both name them
 const FILTER_KEYS = ['q', 'branch', 'group', 'from', 'to', 'leader', 'activity_type', 'kind', 'todo'];
-// «À régulariser»: all three gaps (1), or one of them
+// «À régulariser»: all three gaps (1), or one of them — in the order they are said
 const TODO_KINDS = ['attendance', 'eval', 'finances'];
-const TODO_BADGE = { attendance: 'session.unconfirmed', eval: 'session.todoEval', finances: 'session.todoFinances' };
 
 const EMPTY = {
   kind: 'activity',
@@ -94,58 +98,6 @@ const EMPTY = {
   report: '',
 };
 
-/** فرق النشاط — واحدة أو أكثر — أو نوعه حين يكون نشاطًا فوجيًا بلا فرقة */
-function ScopeBadge({ s, lang, t, branchList = [], bothSections = false }) {
-  if (s.branch_id) {
-    // النشاط المشترك يعرض كل فرقه: القائد يعرف من حضر الحصّة معه
-    const ids = s.branch_ids?.length ? s.branch_ids : [s.branch_id];
-    const named = ids.map((id) => branchList.find((b) => b.id === id)).filter(Boolean);
-    // النشاط المحصور بمجموعات: أسماؤها تُذكر بعد الفرقة، فحصّتان لفرقة واحدة في
-    // اليوم نفسه يُميَّز بينهما من القائمة مباشرة
-    const groups = (s.group_ids || [])
-      .map((gid) => branchList.flatMap((b) => b.groups || []).find((g) => g.id === gid))
-      .filter(Boolean);
-    return (
-      <>
-        {named.length <= 1 ? (
-          <Badge>{branchName(named[0] || s, lang)}</Badge>
-        ) : (
-          named.map((b) => <Badge key={b.id}>{branchName(b, lang)}</Badge>)
-        )}
-        {groups.map((g) => (
-          <Badge key={g.id} variant="outline">
-            {g.name}
-          </Badge>
-        ))}
-      </>
-    );
-  }
-  // نشاط قادة يبقى للفوج، و فرقه المدعوّة تُذكر بعده. Its kind is already the tag
-  // beside the title — repeated here it read as the same badge twice on one row.
-  const invited = (s.branch_ids || []).map((id) => branchList.find((b) => b.id === id)).filter(Boolean);
-  return (
-    <>
-      {/* No فرقة to tell them apart: with both أقسام listed, the نشاط names its own */}
-      {bothSections && <Badge variant={isFeminine(s.section) ? 'info' : 'outline'}>{t(`section.${s.section}`)}</Badge>}
-      {invited.map((b) => (
-        <Badge key={b.id} variant="outline">
-          {branchName(b, lang)}
-        </Badge>
-      ))}
-    </>
-  );
-}
-
-// ar-LB gives the Levantine month names (أيلول، تشرين...) the فوج actually uses;
-// Latin digits keep days and years aligned with the rest of the app
-const intlLocale = (lng) => (lng === 'ar' ? 'ar-LB-u-nu-latn' : 'fr-FR');
-const fmtMonth = (key, lng) =>
-  new Intl.DateTimeFormat(intlLocale(lng), { month: 'long', year: 'numeric' }).format(toDate(`${key}-01`));
-const fmtWeekday = (iso, lng) =>
-  new Intl.DateTimeFormat(intlLocale(lng), { weekday: 'short' }).format(toDate(iso));
-const fmtMonthShort = (iso, lng) =>
-  new Intl.DateTimeFormat(intlLocale(lng), { month: 'short' }).format(toDate(iso));
-
 /** Present / absent / excused as marked; a نشاط with nobody marked yet has no rate. */
 function tally(s) {
   const marked = (s.present_count || 0) + (s.absent_count || 0) + (s.excused_count || 0);
@@ -172,211 +124,173 @@ function monthRate(rows) {
   return marked ? Math.round((100 * present) / marked) : null;
 }
 
-/** The attendance column: one bar + the counts it is made of, never colour alone. */
-function AttendanceMeter({ s, t }) {
+/**
+ * What places a نشاط, on one quiet line under its title. The فرقة comes first and in ink:
+ * it is what tells two rows of the same day apart. Then its طلائع, hour, place, قائد and
+ * type, and what hangs on it — plan, مطالب, ضيوف — as plain words.
+ */
+function whereParts(s, { lang, t, branchList, bothSections }) {
+  const ink = (text) => <span className="font-medium text-foreground">{text}</span>;
+  const named = (s.branch_ids || []).map((id) => branchList.find((b) => b.id === id)).filter(Boolean);
+  const kind = { visit: 'session.kindVisit', leaders: 'session.kindLeaders', group: 'session.kindGroup' }[s.kind];
+  const who = s.branch_id
+    ? [
+        // النشاط المشترك يعرض كل فرقه: القائد يعرف من حضر الحصّة معه
+        ...(named.length > 1 ? named : [named[0] || s]).map((b) => ink(branchName(b, lang))),
+        // النشاط المحصور بمجموعات: أسماؤها تُذكر بعد الفرقة، فحصّتان لفرقة واحدة في
+        // اليوم نفسه يُميَّز بينهما من القائمة مباشرة
+        ...(s.group_ids || []).map((gid) => branchList.flatMap((b) => b.groups || []).find((g) => g.id === gid)?.name),
+      ]
+    : [
+        kind && ink(t(kind)),
+        // No فرقة to tell them apart: with both أقسام listed, the نشاط names its own
+        bothSections && t(`section.${s.section}`),
+        // نشاط قادة يبقى للفوج، و فرقه المدعوّة تُذكر بعده
+        ...named.map((b) => branchName(b, lang)),
+      ];
+  const nature = activityTypeKey(s.activity_type);
+  return [
+    ...who,
+    fmtTime(s.start_time),
+    s.place?.trim(),
+    s.leader,
+    nature && t(nature),
+    // A زيارة is titled «زيارة منزلية» unless someone wrote otherwise
+    s.branch_id && kind && s.title !== t(kind) && t(kind),
+    s.plan_item_id && t('session.fromPlan'),
+    s.matalib.length > 0 && t('session.matalibCount', { count: s.matalib.length }),
+    s.guest_count > 0 && t('session.guestCount', { count: s.guest_count }),
+  ];
+}
+
+/**
+ * What is still to do on it («À régulariser»), said in one line. For a قائد who led the
+ * نشاط and has not rated it yet, «À évaluer» — the server hides the others' average from
+ * him until he has.
+ */
+function leftToDo(s, t) {
+  const pending = !!s.eval?.pending;
+  const kinds = TODO_KINDS.filter(
+    (k) => (s.todo?.includes(k) && !(k === 'eval' && pending)) || (k === 'attendance' && s.unconfirmed)
+  );
+  return [pending && t('eval.toDo'), kinds.length > 0 && t(`session.left.${kinds.join('_')}`)].filter(Boolean).join(' · ');
+}
+
+/** How many came, in words. The noun follows the قسم: «3 absentes» in the girls' one. */
+function counts(s, t) {
+  const n = (key, count) => t(isFeminine(s.section) ? [`${key}F`, key] : key, { count });
   // A نشاط عام للفوج is recorded by counts, so there is no present/absent to show
   if (s.kind === 'group')
-    return (
-      <p className="text-sm">
-        <span className="font-semibold tabular-nums">{s.branch_counts_total ?? 0}</span>{' '}
-        <span className="text-muted-foreground">{t('session.present')}</span>
-        {/* A counted noun, not the «القادة» list title: «5 قادة», never «5 القادة» */}
-        {s.leaders_count !== null && s.leaders_count !== undefined && (
-          <span className="text-muted-foreground">
-            {' · '}
-            <span className="tabular-nums">{t('member.rosterLeaders', { count: s.leaders_count })}</span>
-          </span>
-        )}
-      </p>
-    );
-  if (s.kind === 'visit')
-    return <p className="text-sm text-muted-foreground">{t('session.visitedCount', { count: s.present_count || 0 })}</p>;
+    return [
+      n('meeting.presentCount', s.branch_counts_total ?? 0),
+      s.leaders_count != null && t('member.rosterLeaders', { count: s.leaders_count }),
+    ];
+  if (s.kind === 'visit') return [t('session.visitedCount', { count: s.present_count || 0 })];
+  return [
+    n('meeting.presentCount', s.present_count),
+    n('meeting.absentCount', s.absent_count),
+    s.excused_count > 0 && n('session.excusedCount', s.excused_count),
+  ];
+}
 
+/**
+ * The end of a row: how full it was — a thin bar in one colour, excused in amber, the
+ * absent left as empty track — then the counts, so nothing rests on colour alone. The
+ * قادة's mark and the money it made or lost close the line, small (the server sends no
+ * `money` to who may not see amounts).
+ */
+function RowFigures({ s, t, lng }) {
   const { marked, rate } = tally(s);
-  if (!marked || untaken(s))
-    return (
-      <div className="space-y-1.5">
-        <p className={cn('text-xs', s.unconfirmed ? 'font-medium text-warning' : 'text-muted-foreground')}>
-          {t(s.unconfirmed ? 'session.unconfirmed' : 'session.notMarked')}
-        </p>
-        <div className="h-1.5 rounded-full border border-dashed border-border" />
-      </div>
-    );
-  const pct = (n) => `${(100 * (n || 0)) / marked}%`;
+  const called = s.kind !== 'group' && s.kind !== 'visit';
+  const taken = !called || (marked > 0 && !untaken(s));
+  const [first, ...rest] = taken ? counts(s, t).filter(Boolean) : [];
+  const m = s.money;
+  const tone = m && (m.collected || m.donations || m.expenses) ? resultTone(m.result) : null;
+  const mark = !s.eval?.pending && s.eval?.count > 0 ? s.eval.average : null;
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        {/* Wraps rather than cutting «1 excusé» off on a 320px screen — between two
-            counts, never inside «1 غائب بعذر» */}
-        <p className="min-w-0 text-xs text-muted-foreground">
-          <span className="whitespace-nowrap">
-            <span className="tabular-nums">{s.present_count}</span> {t('session.present')}
+    <div className="col-start-2 min-w-0 space-y-1.5 text-[0.8125rem] leading-snug text-muted-foreground sm:col-start-3">
+      {called && taken && (
+        <div className="flex items-center gap-3">
+          <span aria-hidden="true" className="flex h-1.5 min-w-0 flex-1 gap-0.5 overflow-hidden rounded-full bg-foreground/10">
+            <span className="rounded-e-full bg-primary" style={{ width: `${(100 * s.present_count) / marked}%` }} />
+            {s.excused_count > 0 && (
+              <span className="rounded-full bg-warning" style={{ width: `${(100 * s.excused_count) / marked}%` }} />
+            )}
           </span>
-          {' · '}
-          <span className="whitespace-nowrap">
-            <span className="tabular-nums">{s.absent_count}</span> {t('session.absent')}
+          <span className="sr-only">{t('session.rateLabel')}</span>
+          <span dir="ltr" className="shrink-0 text-sm leading-none font-semibold tabular-nums text-foreground">
+            {rate}%
           </span>
-          {s.excused_count > 0 && (
+        </div>
+      )}
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums">
+        <p>
+          {taken ? (
             <>
-              {' · '}
-              <span className="whitespace-nowrap">
-                <span className="tabular-nums">{s.excused_count}</span> {t('session.excused')}
-              </span>
+              <span className="font-medium text-foreground">{first}</span>
+              {rest.map((c) => (
+                <Fragment key={c}>
+                  {t('member.listSep')}
+                  <span className="whitespace-nowrap">{c}</span>
+                </Fragment>
+              ))}
             </>
+          ) : (
+            // On a phone the amber line above may just have said it
+            <span className={cn((s.unconfirmed || s.todo?.includes('attendance')) && 'max-sm:hidden')}>
+              {t('session.notMarked')}
+            </span>
           )}
         </p>
-        <span className="text-sm font-semibold tabular-nums" aria-label={`${t('session.rateLabel')} ${rate}%`}>
-          {rate}%
-        </span>
-      </div>
-      <div className="flex h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-        <span className="bg-success" style={{ width: pct(s.present_count) }} />
-        <span className="bg-warning" style={{ width: pct(s.excused_count) }} />
-        <span className="bg-destructive/70" style={{ width: pct(s.absent_count) }} />
+        {(mark != null || tone) && (
+          <p className="ms-auto flex items-baseline gap-3 font-medium">
+            {mark != null && (
+              <span title={t('eval.listLabel', { count: s.eval.count })} className="text-foreground">
+                <IconStar className="me-1 inline size-3.5 -translate-y-px text-muted-foreground" />
+                <span className="sr-only">{t('eval.listLabel', { count: s.eval.count })}</span>
+                <span dir="ltr">
+                  {fmtScore(mark, lng)}
+                  <span className="font-normal text-muted-foreground">/5</span>
+                </span>
+              </span>
+            )}
+            {tone && (
+              <span title={t(tone.key)} className={tone.className}>
+                <span className="sr-only">{t(tone.key)}</span>
+                <span dir="ltr">{signed(m.result)}</span>
+              </span>
+            )}
+          </p>
+        )}
       </div>
     </div>
   );
 }
 
 /**
- * Won or lost, before the نشاط is opened: cotisations and dons less its dépenses, the
- * word first — the colour only repeats it. Nothing while no money moved in it, and
- * nothing for who may not see amounts (the server sends no `money` then).
+ * One line of the journal: which day, what, how many came, and what is left to do. The
+ * day shows only on the first نشاط of a day (`repeat`), so two حصص on the same Saturday
+ * read as one day with two entries.
  */
-function MoneyLine({ s, t }) {
-  const m = s.money;
-  if (!m || !(m.collected || m.donations || m.expenses)) return null;
-  const tone = resultTone(m.result);
+function SessionRow({ s, repeat, ranked, lang, t, branchList, bothSections }) {
+  const left = leftToDo(s, t);
   return (
-    <p className="mt-2 flex items-baseline justify-between gap-2 text-xs">
-      <span className="flex items-center gap-1.5 text-muted-foreground">
-        <IconCoins className="h-3.5 w-3.5 self-center" />
-        {t(tone.key)}
-      </span>
-      <span dir="ltr" className={cn('text-sm font-semibold tabular-nums', tone.className)}>
-        {signed(m.result)}
-      </span>
-    </p>
-  );
-}
-
-/**
- * The قادة's mark, under the money line: «Évaluation (3) 4,3/5». For a قائد who led the
- * نشاط and has not rated it yet, «À évaluer» instead — the server hides the others'
- * average from him until he has.
- */
-function EvalLine({ s, t, lng }) {
-  const e = s.eval;
-  if (!e) return null;
-  if (e.pending)
-    return (
-      <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-primary">
-        <IconStar className="h-3.5 w-3.5" />
-        {t('eval.toDo')}
-      </p>
-    );
-  if (!e.count || e.average === null) return null;
-  return (
-    <p className="mt-2 flex items-baseline justify-between gap-2 text-xs">
-      <span className="flex items-center gap-1.5 text-muted-foreground">
-        <IconStar className="h-3.5 w-3.5 self-center" />
-        {t('eval.listLabel', { count: e.count })}
-      </span>
-      <span dir="ltr" className={cn('text-sm font-semibold tabular-nums', scoreTone(e.average).text)}>
-        {fmtScore(e.average, lng)}
-        <span className="text-xs font-normal text-muted-foreground">/5</span>
-      </span>
-    </p>
-  );
-}
-
-const KIND_TAG = {
-  visit: { key: 'session.kindVisit', variant: 'warning' },
-  leaders: { key: 'session.kindLeaders', variant: 'info' },
-  group: { key: 'session.kindGroup', variant: 'info' },
-};
-
-/**
- * One line of the journal. The date block shows only on the first نشاط of a day,
- * so two حصص on the same Saturday read as one day with two entries.
- */
-function SessionRow({ s, showDate, ranked, lang, t, branchList, bothSections }) {
-  const tag = KIND_TAG[s.kind];
-  const meta = [
-    fmtTime(s.start_time),
-    s.place?.trim(),
-    s.leader,
-    activityTypeKey(s.activity_type) && t(activityTypeKey(s.activity_type)),
-  ].filter(Boolean);
-  // A نشاط قادة or عام للفوج may have nothing to put on the badge line — no فرقة,
-  // no invited one, a single قسم on screen: then the line is left out, not kept empty
-  const scoped =
-    !!s.branch_id || bothSections || (s.branch_ids || []).some((id) => branchList.some((b) => b.id === id));
-  // What is still to do on it («À régulariser»); the présence one is said by the meter
-  const todo = (s.todo || []).filter((k) => k !== 'attendance');
-  const hasBadges = scoped || !!s.plan_item_id || s.guest_count > 0 || s.matalib.length > 0 || todo.length > 0;
-  return (
-    <li>
+    <li className={ITEM_LINE}>
       <Link
         to={`/sessions/${s.id}`}
-        className="focus-ring group grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-4 gap-y-3 px-4 py-4 transition-colors hover:bg-accent/40 sm:grid-cols-[3.25rem_minmax(0,1fr)_15rem] sm:items-center sm:px-5"
+        className="focus-ring grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-3 gap-y-2 px-4 py-3 transition-colors hover:bg-accent/40 sm:grid-cols-[2.75rem_minmax(0,1fr)_17rem] sm:items-center sm:gap-x-4 sm:px-5"
       >
-        <div className={cn('self-start text-center', !showDate && 'invisible')}>
-          <span className="sr-only">{fmtDate(s.date)}</span>
-          <span aria-hidden="true" className="block text-2xl font-semibold leading-none tabular-nums">
-            {Number(s.date.slice(8, 10))}
-          </span>
-          <span aria-hidden="true" className="mt-1 block text-xs text-muted-foreground">
-            {ranked ? fmtMonthShort(s.date, lang) : fmtWeekday(s.date, lang)}
-          </span>
+        <DayMark iso={s.date} sub={ranked ? 'month' : 'weekday'} repeat={repeat} className="self-start pt-0.5" />
+        <div className="min-w-0">
+          <p className="text-[1.0625rem] leading-snug font-medium sm:text-[0.9375rem]">
+            <bdi>{s.title}</bdi>
+          </p>
+          <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+            <MetaParts parts={whereParts(s, { lang, t, branchList, bothSections })} />
+          </p>
+          {left && <p className="mt-1 text-[0.8125rem] leading-snug font-semibold text-warning">{left}</p>}
         </div>
-
-        <div className="min-w-0 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-semibold group-hover:text-primary">{s.title}</span>
-            {tag && <Badge variant={tag.variant}>{t(tag.key)}</Badge>}
-          </div>
-          {/* Two lines on a phone: cut to one, the قائد and the type were always the
-              part that fell off. A short fact stays whole, so the line breaks between
-              two — «أحمد / ياسين» read as two people — and each keeps its own
-              direction: an Arabic place beside an Arabic name swapped places, and
-              their dots, on the French screen. The dot holds on to the fact before it,
-              like a comma (no-break space), so a wrapped line never opens on a lone «·». */}
-          {meta.length > 0 && (
-            <p className="text-sm text-muted-foreground max-sm:line-clamp-2 sm:truncate" title={meta.join(' · ')}>
-              {meta.map((m, i) => (
-                <Fragment key={i}>
-                  {i > 0 && '\u00a0· '}
-                  <bdi className={m.length <= 24 ? 'whitespace-nowrap' : undefined}>{m}</bdi>
-                </Fragment>
-              ))}
-            </p>
-          )}
-          {hasBadges && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <ScopeBadge s={s} lang={lang} t={t} branchList={branchList} bothSections={bothSections} />
-              {s.plan_item_id && <Badge variant="success">{t('session.fromPlan')}</Badge>}
-              {todo.map((k) => (
-                <Badge key={k} variant="warning">
-                  {t(TODO_BADGE[k])}
-                </Badge>
-              ))}
-              {s.guest_count > 0 && (
-                <Badge variant="outline">{t('session.guestCount', { count: s.guest_count })}</Badge>
-              )}
-              {/* Counted, so the noun agrees: «مطلبان», «مطلب واحد», never «2 مطالب» */}
-              {s.matalib.length > 0 && (
-                <Badge variant="outline">{t('session.matalibCount', { count: s.matalib.length })}</Badge>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="col-start-2 sm:col-start-3">
-          <AttendanceMeter s={s} t={t} />
-          <MoneyLine s={s} t={t} />
-          <EvalLine s={s} t={t} lng={lang} />
-        </div>
+        <RowFigures s={s} t={t} lng={lang} />
       </Link>
     </li>
   );
@@ -385,23 +299,123 @@ function SessionRow({ s, showDate, ranked, lang, t, branchList, bothSections }) 
 function SessionList({ rows, ranked, lang, t, branchList }) {
   const { section } = useSection();
   return (
-    <Card className="overflow-hidden">
-      <ul className="divide-y divide-border">
-        {rows.map((s, i) => (
-          <SessionRow
-            key={s.id}
-            s={s}
-            // A ranked list jumps between dates, so every row keeps its own
-            showDate={ranked || i === 0 || rows[i - 1].date !== s.date}
-            ranked={ranked}
-            lang={lang}
-            t={t}
-            branchList={branchList}
-            bothSections={!section}
+    <ul className="[--line-start:4.5rem] sm:[--line-start:5rem]">
+      {rows.map((s, i) => (
+        <SessionRow
+          key={s.id}
+          s={s}
+          // A ranked list jumps between dates, so every row keeps its own
+          repeat={!ranked && i > 0 && rows[i - 1].date === s.date}
+          ranked={ranked}
+          lang={lang}
+          t={t}
+          branchList={branchList}
+          bothSections={!section}
+        />
+      ))}
+    </ul>
+  );
+}
+
+/** A month of the journal, or today: its name stays in view while its rows go by. */
+function Period({ id, title, note, children }) {
+  return (
+    <section aria-labelledby={id}>
+      <div className="sticky top-0 z-10 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 bg-card px-4 pt-5 pb-1.5 sm:px-5">
+        <h2 id={id} className="text-sm font-semibold">
+          {title}
+        </h2>
+        {note && <p className="text-[0.8125rem] tabular-nums text-muted-foreground">{note}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * People to tick in the form, searched in place: the عناصر a زيارة went to, the قادة who
+ * help. The names picked stay listed whatever is typed, so «all» only touches those on screen.
+ */
+function PickList({ label, people, picked, onToggle, allPicked, onAll, query, onQuery, placeholder, empty }) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-1.5" role="group" aria-label={label}>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <Label>
+          {label}
+          <span className="ms-2 font-normal tabular-nums text-muted-foreground">
+            {t('session.selectedCount', { count: picked.length })}
+          </span>
+        </Label>
+        {people.length > 0 && (
+          <Button variant="ghost" size="sm" className="-me-2 px-2 text-primary" aria-pressed={allPicked} onClick={onAll}>
+            {t(allPicked ? 'common.clearSelection' : 'common.selectAll')}
+          </Button>
+        )}
+      </div>
+      <div className="divide-y divide-border rounded-xl bg-field">
+        {onQuery && (
+          <SearchInput
+            value={query}
+            onChange={onQuery}
+            autoFocusHotkey={false}
+            placeholder={placeholder}
+            className="[&_input]:h-11 [&_input]:bg-transparent [&_input]:shadow-none [&_input]:inset-ring-0"
           />
-        ))}
-      </ul>
-    </Card>
+        )}
+        {people.length === 0 ? (
+          <p className="px-4 py-3 text-[0.8125rem] text-muted-foreground">{empty}</p>
+        ) : (
+          <div className="max-h-52 overflow-y-auto p-1.5">
+            {people.map((p) => (
+              <label
+                key={p.id}
+                className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2.5 text-[0.9375rem] transition-colors hover:bg-card sm:min-h-9 sm:text-sm"
+              >
+                <input type="checkbox" checked={picked.includes(p.id)} onChange={() => onToggle(p.id)} />
+                <bdi>{memberName(p)}</bdi>
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function JournalSkeleton() {
+  return (
+    <div aria-hidden="true" className="px-4 pt-6 sm:px-5">
+      <Skeleton className="mb-2 h-3.5 w-28" />
+      {Array.from({ length: 6 }, (_, i) => (
+        <div key={i} className="flex items-center gap-4 py-4">
+          <Skeleton className="size-10 shrink-0 rounded-lg" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3.5 w-2/5" />
+            <Skeleton className="h-3 w-3/5" />
+          </div>
+          <Skeleton className="h-3 w-20" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** «8 séances · Présence moyenne 48%»: the whole list (`toned`, as on the other lists), or a month. */
+function Tally({ count, rate, toned, t }) {
+  return (
+    <>
+      {t('session.monthCount', { count })}
+      {rate !== null && (
+        <>
+          <Sep />
+          <span className="whitespace-nowrap">
+            {t('session.monthRate')}{' '}
+            <RateValue rate={rate} className={toned ? undefined : 'font-medium text-foreground'} />
+          </span>
+        </>
+      )}
+    </>
   );
 }
 
@@ -429,7 +443,7 @@ export default function Sessions() {
   const todoFilter = param('todo');
   // Sorting is a preference, not a filter: it survives from one visit to the next
   const [sort, setSort] = useLocalStorage('sessions.sort', 'date_desc');
-  const [showFilters, setShowFilters] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const params = new URLSearchParams();
   for (const k of FILTER_KEYS) if (param(k)) params.set(k, param(k));
@@ -441,26 +455,50 @@ export default function Sessions() {
   const leaders = useFetch('/leader-options');
   // Visit picker needs the roster; without members.read the fetch would 403
   const members = useFetch('/members', { skip: !has('members.read') });
-  // How many séances «À régulariser» — the button says it before it is pressed
+  // How many séances «À régulariser»: the tab is offered only when there is some, even
+  // while another filter narrows the list
   const todoAll = useFetch('/sessions?todo=1');
   const todoCount = todoAll.data?.length || 0;
 
-  const activeFilters = [branch, groupFilter, from, to, leaderFilter, activityType, kindFilter, todoFilter].filter(
-    Boolean
-  ).length;
-  const filtering = activeFilters > 0 || !!q;
+  const filtering = !!q || FILTER_KEYS.some((k) => param(k));
   // A new search or filter keeps the list on screen, dimmed, until the answer comes
   // back — swapping in skeletons on every keystroke made the page jump. Skeletons
   // are for the first load only.
   const refreshing = sessions.loading && !!sessions.data;
-  // What hides behind الفلاتر — the badge on the button counts only these
-  const moreFilters =
-    [leaderFilter, activityType, kindFilter].filter(Boolean).length + (sort !== 'date_desc' ? 1 : 0);
+  // What the sheet of filters holds — the badge on its button counts these
+  const filterCount =
+    [from || to, leaderFilter, activityType, kindFilter].filter(Boolean).length + (sort !== 'date_desc' ? 1 : 0);
+
+  // The two tabs count the list itself. Their figures are taken when a full list lands,
+  // and kept while «À régulariser» is on
+  const [tabCounts, setTabCounts] = useState({});
+  const tabKey = FILTER_KEYS.filter((k) => k !== 'todo').map(param).join('|');
+  useEffect(() => {
+    if (!sessions.data || todoFilter) return;
+    setTabCounts({ key: tabKey, all: sessions.data.length, todo: sessions.data.filter((s) => s.todo?.length).length });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a list lands
+  }, [sessions.data]);
+  const known =
+    tabCounts.key === tabKey
+      ? tabCounts
+      : { todo: todoFilter === '1' ? sessions.data?.length : tabKey.replace(/\|/g, '') ? undefined : todoAll.data?.length };
 
   function clearFilters() {
     setQ('');
     patch(Object.fromEntries(FILTER_KEYS.map((k) => [k, ''])));
   }
+  // The chips and the sheet: one gap of «À régulariser» goes back to all three
+  const clearSheet = () => {
+    patch({
+      from: '',
+      to: '',
+      leader: '',
+      activity_type: '',
+      kind: '',
+      ...(TODO_KINDS.includes(todoFilter) && { todo: '1' }),
+    });
+    setSort('date_desc');
+  };
 
   const [creating, setCreating] = useState(false);
   const [memberQuery, setMemberQuery] = useState('');
@@ -582,8 +620,10 @@ export default function Sessions() {
   const sectionBranches = branchList.filter((b) => b.section === formSection);
   const sectionLeaders = leaderList.filter((l) => leaderFits(l, formSection));
   const selectedBranch = branchList.find((b) => b.id === Number(primaryBranchId));
-  // طلائع of the فرقة the journal is filtered on — the طليعة filter exists only then
-  const filterGroups = branchList.find((b) => String(b.id) === branch)?.groups || [];
+  // طلائع of the فرقة the journal is filtered on, or of the only one this account sees —
+  // the طليعة filter exists only then
+  const filterGroups =
+    (branchList.length === 1 ? branchList[0] : branchList.find((b) => String(b.id) === branch))?.groups || [];
 
   function toggleMatalib(n) {
     setForm((f) => ({
@@ -927,19 +967,20 @@ export default function Sessions() {
     { value: 'group', label: t('session.kindGroup') },
   ];
   const labelOf = (options, v) => options.find((o) => String(o.value) === String(v))?.label;
-  // Every active filter as a removable chip — the value is what the قائد picked
+  // "Which نشاط did they skip" is a ranking, not a filter — the counts are already on
+  // every row, so it is one ORDER BY away
+  const sortOptions = [
+    { value: 'date_desc', label: t('session.sortDateDesc') },
+    { value: 'date_asc', label: t('session.sortDateAsc') },
+    { value: 'absent_desc', label: t('session.sortAbsentDesc') },
+    { value: 'present_desc', label: t('session.sortPresentDesc') },
+    { value: 'rate_asc', label: t('session.sortRateAsc') },
+    { value: 'rate_desc', label: t('session.sortRateDesc') },
+  ];
+
+  // What the sheet of filters narrows, as removable chips — the value is what the قائد
+  // picked. The فرقة, the طليعة and «À régulariser» already show on their own row
   const chips = [
-    branch && {
-      key: 'branch',
-      value: branchName(branchList.find((b) => String(b.id) === String(branch)) || {}, i18n.language),
-      clear: () => patch({ branch: '', group: '' }),
-    },
-    groupFilter && {
-      key: 'group',
-      value: branchList.flatMap((b) => b.groups || []).find((g) => String(g.id) === groupFilter)?.name,
-      isolate: true,
-      clear: () => patch({ group: '' }),
-    },
     (from || to) && {
       key: 'period',
       value:
@@ -957,10 +998,18 @@ export default function Sessions() {
     },
     activityType && { key: 'nature', value: labelOf(natureOptions, activityType), clear: () => patch({ activity_type: '' }) },
     kindFilter && { key: 'kind', value: labelOf(kindOptions, kindFilter), clear: () => patch({ kind: '' }) },
-    todoFilter && {
+    // From a link of the dashboard: one gap only
+    TODO_KINDS.includes(todoFilter) && {
       key: 'todo',
-      value: TODO_KINDS.includes(todoFilter) ? `${t('session.todo')} · ${t(TODO_BADGE[todoFilter])}` : t('session.todo'),
-      clear: () => patch({ todo: '' }),
+      value: t(`session.left.${todoFilter}`),
+      clear: () => patch({ todo: '1' }),
+    },
+    // Kept from one visit to the next: said, or the list looks shuffled the day after
+    sort !== 'date_desc' && {
+      key: 'sort',
+      label: t('member.sortBy'),
+      value: labelOf(sortOptions, sort),
+      clear: () => setSort('date_desc'),
     },
   ].filter(Boolean);
 
@@ -979,114 +1028,182 @@ export default function Sessions() {
     months.at(-1).rows.push(s);
   }
 
+  // The same list as on screen — the فرقة as the sheet's id, the rest as query
+  const exportQuery = new URLSearchParams(params);
+  exportQuery.delete('branch');
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5 sm:space-y-4">
       <PageHeader
         title={t('session.title')}
-        // No count before the first answer: «aucune séance trouvée» flashed while loading
-        description={
-          filtering && sessions.data ? t('session.resultCount', { count: list.length }) : t('session.subtitle')
-        }
+        description={list.length > 0 ? <Tally count={list.length} rate={monthRate(list)} toned t={t} /> : '\u00a0'}
+        beside
       >
-        {(() => {
-          const q = new URLSearchParams(params);
-          q.delete('branch');
-          return <ExportPdfButton kind="sessions-list" id={params.get('branch') || 0} query={q.toString()} compact />;
-        })()}
-        <PeriodReportButton compact />
+        <ExportPdfButton kind="sessions-list" id={branch || 0} query={exportQuery.toString()} compact />
+        <PeriodReportButton compact className="max-sm:[&_svg]:size-5 sm:h-10 sm:px-4 sm:text-sm" />
         {editable && (
-          <Button variant="brand" onClick={() => setCreating(true)}>
-            <IconPlus />
-            {t('session.newSession')}
-          </Button>
+          <HeaderAction
+            variant="default"
+            icon={<IconPlus strokeWidth={2.25} />}
+            label={t('session.newSession')}
+            onClick={() => setCreating(true)}
+          />
         )}
       </PageHeader>
 
-      {/* Toolbar: search + the two filters used every week stay in view; the rest
-          folds behind الفلاتر. On phones everything but the search folds. */}
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1 basis-0 sm:basis-64">
-            {/* Short enough to fit a 360px phone whole; names what the search matches
-                (titre, lieu, قائد or مساعد) */}
-            <SearchInput value={q} onChange={setQ} placeholder={t('session.listSearch')} />
-          </div>
-          <div className={cn('order-last w-full sm:order-none sm:w-auto', showFilters ? 'block' : 'hidden sm:block')}>
-            <FilterSelect
-              value={branch}
-              // A طليعة belongs to its فرقة: changing the فرقة drops it
-              onChange={(v) => patch({ branch: v, group: '' })}
-              allLabel={t('member.allBranches')}
-              ariaLabel={t('member.branch')}
-              className="w-full sm:w-auto sm:min-w-44"
-              icon={<IconShield className="opacity-60" />}
-              options={branchList.map((b) => ({
-                value: b.id,
-                label: branchName(b, i18n.language),
-              }))}
+      {/* The search, then every other filter in one sheet. A wide screen keeps the two
+          used every week — which فرقة, which dates — in view beside them. */}
+      <div className="flex items-center gap-2">
+        {/* Short enough to fit a 360px phone whole; names what the search matches
+            (titre, lieu, قائد or مساعد) */}
+        <SearchInput value={q} onChange={setQ} placeholder={t('session.listSearch')} className="min-w-0" />
+        <FilterButton count={filterCount} label={t('session.filters')} onClick={() => setFiltersOpen(true)} />
+        <FilterSelect
+          value={branch}
+          // A طليعة belongs to its فرقة: changing the فرقة drops it
+          onChange={(v) => patch({ branch: v, group: '' })}
+          allLabel={t('member.allBranches')}
+          ariaLabel={t('member.branch')}
+          className="hidden w-auto min-w-44 rounded-xl sm:flex sm:h-10.5"
+          icon={<IconShield className="opacity-60" />}
+          options={branchList.map((b) => ({ value: b.id, label: branchName(b, i18n.language) }))}
+        />
+        <DateRangePicker
+          value={{ from, to }}
+          onChange={({ from: f, to: tt }) => patch({ from: f, to: tt })}
+          className="hidden shrink-0 md:flex [&>button:first-child]:h-10.5 [&>button:first-child]:rounded-xl [&>button:first-child]:shadow-sm"
+        />
+      </div>
+
+      {branchList.length > 1 && (
+        <ChipRow
+          className="sm:hidden"
+          label={t('member.branch')}
+          value={branch}
+          onChange={(id) => patch({ branch: id, group: '' })}
+          options={[
+            { value: '', label: t('session.quickAll') },
+            ...branchList.map((b) => ({ value: String(b.id), label: branchName(b, i18n.language) })),
+          ]}
+        />
+      )}
+      {/* A فرقة split into طلائع runs some حصص for one طليعة only: this narrows the
+          journal to what that طليعة took part in, whole-فرقة أنشطة included */}
+      {filterGroups.length > 0 && (
+        <ChipRow
+          label={t('session.filterByGroup')}
+          value={groupFilter}
+          onChange={(id) => patch({ group: id })}
+          options={[
+            { value: '', label: t('session.allGroups') },
+            ...filterGroups.map((g) => ({ value: String(g.id), label: g.name })),
+          ]}
+        />
+      )}
+      <FilterChips chips={chips} onClearAll={clearSheet} />
+
+      {sessions.error ? (
+        <ErrorState message={t('error.loadFailed')} onRetry={sessions.reload} retryLabel={t('error.retry')} />
+      ) : (
+        // clip, not hidden: the rounded corners still cut the rows, and the names of the
+        // months can stick to the top of the screen
+        <PageSheet aria-busy={sessions.loading || undefined} className="overflow-clip">
+          {/* «À régulariser»: past séances whose présence is not confirmed, whose
+              evaluation or payments are missing — only when there is some */}
+          {(!todoAll.data || todoCount > 0 || todoFilter) && (
+            <SheetTabs
+              label={t('member.quick')}
+              value={todoFilter ? 'todo' : ''}
+              onChange={(v) => patch({ todo: v ? '1' : '' })}
+              options={[
+                { value: '', label: t('session.quickAll'), count: known.all },
+                { value: 'todo', label: t('session.todo'), count: known.todo },
+              ]}
             />
-          </div>
-          {/* A فرقة split into طلائع runs some حصص for one طليعة only: this narrows the
-              journal to what that طليعة took part in, whole-فرقة أنشطة included */}
-          {filterGroups.length > 0 && (
-            <div className={cn('order-last w-full sm:order-none sm:w-auto', showFilters ? 'block' : 'hidden sm:block')}>
-              <FilterSelect
-                value={groupFilter}
-                onChange={(v) => patch({ group: v })}
-                allLabel={t('session.allGroups')}
-                ariaLabel={t('session.filterByGroup')}
-                className="w-full sm:w-auto sm:min-w-40"
-                options={filterGroups.map((g) => ({ value: g.id, label: g.name }))}
-              />
+          )}
+          {!sessions.data ? (
+            <JournalSkeleton />
+          ) : list.length === 0 ? (
+            <EmptyState
+              icon={<IconCalendar className="h-6 w-6" />}
+              title={t(filtering ? 'common.noResults' : 'session.noSessions')}
+              action={
+                filtering ? (
+                  <Button variant="outline" onClick={clearFilters}>
+                    {t('common.clearFilters')}
+                  </Button>
+                ) : editable ? (
+                  // Outline: the header's «Nouvelle séance» stays the one filled action
+                  <Button variant="outline" onClick={() => setCreating(true)}>
+                    <IconPlus />
+                    {t('session.newSession')}
+                  </Button>
+                ) : null
+              }
+            >
+              {t(filtering ? 'common.noResultsHint' : 'session.noSessionsHint')}
+            </EmptyState>
+          ) : (
+            <div className={cn('transition-opacity', refreshing && 'opacity-60')}>
+              {ranked ? (
+                <SessionList rows={list} ranked lang={i18n.language} t={t} branchList={branchList} />
+              ) : (
+                <>
+                  {pinToday && (
+                    <Period id="sessions-today" title={t('common.today')}>
+                      <SessionList rows={todayRows} lang={i18n.language} t={t} branchList={branchList} />
+                    </Period>
+                  )}
+                  {months.map(({ key, rows }) => (
+                    <Period
+                      key={key}
+                      id={`month-${key}`}
+                      title={fmtMonth(key, i18n.language)}
+                      note={<Tally count={rows.length} rate={monthRate(rows)} t={t} />}
+                    >
+                      <SessionList rows={rows} lang={i18n.language} t={t} branchList={branchList} />
+                    </Period>
+                  ))}
+                </>
+              )}
             </div>
           )}
-          <div className={cn('order-last w-full sm:order-none sm:w-auto', showFilters ? 'block' : 'hidden sm:block')}>
+        </PageSheet>
+      )}
+
+      <Dialog
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        title={t('session.filters')}
+        size="lg"
+        autoFocus={false}
+        guard={false}
+        footer={
+          <div className="flex items-center gap-2">
+            {filterCount > 0 && (
+              <Button variant="ghost" onClick={clearSheet} className="me-auto">
+                {t('common.clearFilters')}
+              </Button>
+            )}
+            <Button onClick={() => setFiltersOpen(false)} className="ms-auto max-sm:flex-1">
+              {sessions.data ? t('session.showCount', { count: list.length }) : t('common.done')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="grid grid-cols-1 gap-4.5 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label>{t('session.dateRange')}</Label>
             <DateRangePicker
+              block
               value={{ from, to }}
               onChange={({ from: f, to: tt }) => patch({ from: f, to: tt })}
+              // The outline of the fields beside it, not a button's
+              className="[&>button:first-child]:border-input [&>button:first-child]:shadow-none"
             />
           </div>
-          {/* «À régulariser»: past séances whose présence is not confirmed, whose
-              evaluation or finances are missing — shown only when there is some */}
-          {(todoCount > 0 || todoFilter) && (
-            <Button
-              variant={todoFilter ? 'secondary' : 'outline'}
-              // Phones: a row of its own, so the search keeps the first one with الفلاتر
-              className="shrink-0 px-3 max-sm:order-1 max-sm:w-full"
-              aria-pressed={!!todoFilter}
-              onClick={() => patch({ todo: todoFilter ? '' : '1' })}
-            >
-              <IconAlert />
-              {t('session.todo')}
-              {todoCount > 0 && (
-                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-warning px-1 text-[0.6875rem] font-bold tabular-nums text-warning-foreground">
-                  {todoCount}
-                </span>
-              )}
-            </Button>
-          )}
-          {/* As on the عناصر list: the word goes below 400px so the search keeps the
-              room for its hint; the count stays, and is part of the button's name */}
-          <Button
-            variant={showFilters ? 'secondary' : 'outline'}
-            className="min-w-11 shrink-0 px-3"
-            aria-expanded={showFilters}
-            aria-controls="session-more-filters"
-            aria-label={moreFilters > 0 ? `${t('session.filters')} (${moreFilters})` : t('session.filters')}
-            onClick={() => setShowFilters((v) => !v)}
-          >
-            <IconFilter />
-            <span className="hidden min-[400px]:inline">{t('session.filters')}</span>
-            {moreFilters > 0 && (
-              <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[0.6875rem] font-bold tabular-nums text-primary-foreground">
-                {moreFilters}
-              </span>
-            )}
-          </Button>
-        </div>
-
-        {showFilters && (
-          <div id="session-more-filters" className="animate-reveal flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="space-y-1.5">
+            <Label>{t('session.leader')}</Label>
             {/* Searchable: the قادة list runs to 40+ names, and this is the "what did
                 he actually run this year" question — it matches مساعدين too. */}
             <SearchSelect
@@ -1098,125 +1215,40 @@ export default function Sessions() {
               searchPlaceholder={t('session.searchLeader')}
               emptyLabel={t('member.noListValue')}
               ariaLabel={t('session.leader')}
-              className="sm:w-auto sm:min-w-48"
             />
+          </div>
+          <div className="space-y-1.5">
+            <Label>{t('session.nature')}</Label>
             <FilterSelect
               value={activityType}
               onChange={(v) => patch({ activity_type: v })}
               allLabel={t('session.allNatures')}
               ariaLabel={t('session.nature')}
-              className="sm:w-auto sm:min-w-44"
               options={natureOptions}
             />
+          </div>
+          <div className="space-y-1.5">
+            <Label>{t('session.kind')}</Label>
             <FilterSelect
               value={kindFilter}
               onChange={(v) => patch({ kind: v })}
               allLabel={t('session.allKinds')}
               ariaLabel={t('session.kind')}
-              className="sm:w-auto sm:min-w-40"
               options={kindOptions}
             />
-            {/* "Which نشاط did they skip" is a ranking, not a filter — the counts are
-                already on every row, so it is one ORDER BY away. */}
+          </div>
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label>{t('member.sortBy')}</Label>
             <FilterSelect
               value={sort}
               onChange={setSort}
               ariaLabel={t('member.sortBy')}
-              className="sm:w-auto sm:min-w-52"
               icon={<IconSort className="opacity-60" />}
-              options={[
-                { value: 'date_desc', label: t('session.sortDateDesc') },
-                { value: 'date_asc', label: t('session.sortDateAsc') },
-                { value: 'absent_desc', label: t('session.sortAbsentDesc') },
-                { value: 'present_desc', label: t('session.sortPresentDesc') },
-                { value: 'rate_asc', label: t('session.sortRateAsc') },
-                { value: 'rate_desc', label: t('session.sortRateDesc') },
-              ]}
+              options={sortOptions}
             />
           </div>
-        )}
-
-        {/* What is narrowing the list, each removable on its own */}
-        <FilterChips chips={chips} onClearAll={clearFilters} />
-      </div>
-
-      {sessions.error ? (
-        <ErrorState message={t('error.loadFailed')} onRetry={sessions.reload} retryLabel={t('error.retry')} />
-      ) : !sessions.data ? (
-        <div className="space-y-3" aria-busy="true">
-          <Skeleton className="h-5 w-40" />
-          <Card className="divide-y divide-border">
-            {Array.from({ length: 4 }, (_, i) => (
-              <div key={i} className="flex gap-4 p-4">
-                <Skeleton className="h-10 w-10 shrink-0" />
-                <div className="flex-1 space-y-2">
-                  <Skeleton className="h-4 w-1/3" />
-                  <Skeleton className="h-3 w-1/2" />
-                </div>
-              </div>
-            ))}
-          </Card>
         </div>
-      ) : list.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon={<IconCalendar className="h-6 w-6" />}
-            title={t(filtering ? 'common.noResults' : 'session.noSessions')}
-            action={
-              filtering ? (
-                <Button variant="outline" onClick={clearFilters}>
-                  {t('common.clearFilters')}
-                </Button>
-              ) : editable ? (
-                <Button variant="brand" onClick={() => setCreating(true)}>
-                  <IconPlus />
-                  {t('session.newSession')}
-                </Button>
-              ) : null
-            }
-          >
-            {t(filtering ? 'common.noResultsHint' : 'session.noSessionsHint')}
-          </EmptyState>
-        </Card>
-      ) : ranked ? (
-        <div aria-busy={refreshing || undefined} className={cn('transition-opacity', refreshing && 'opacity-60')}>
-          <SessionList rows={list} ranked lang={i18n.language} t={t} branchList={branchList} />
-        </div>
-      ) : (
-        <div aria-busy={refreshing || undefined} className={cn('space-y-6 transition-opacity', refreshing && 'opacity-60')}>
-          {pinToday && (
-            <section aria-labelledby="sessions-today" className="space-y-2">
-              <h2 id="sessions-today" className="py-2 text-base font-semibold">
-                {t('common.today')}
-              </h2>
-              <SessionList rows={todayRows} lang={i18n.language} t={t} branchList={branchList} />
-            </section>
-          )}
-          {months.map(({ key, rows }) => {
-            const rate = monthRate(rows);
-            return (
-              <section key={key} aria-labelledby={`month-${key}`} className="space-y-2">
-                {/* Sticks under the phone top bar (4rem + notch), at the top on desktop */}
-                <div className="sticky top-[calc(4rem+env(safe-area-inset-top,0px))] z-10 -mx-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 bg-background px-1 py-2 lg:top-0">
-                  <h2 id={`month-${key}`} className="text-base font-semibold">
-                    {fmtMonth(key, i18n.language)}
-                  </h2>
-                  <p className="text-xs text-muted-foreground">
-                    {t('session.monthCount', { count: rows.length })}
-                    {rate !== null && (
-                      <>
-                        {' · '}
-                        {t('session.monthRate')} <span dir="ltr" className="font-medium tabular-nums text-foreground">{rate}%</span>
-                      </>
-                    )}
-                  </p>
-                </div>
-                <SessionList rows={rows} lang={i18n.language} t={t} branchList={branchList} />
-              </section>
-            );
-          })}
-        </div>
-      )}
+      </Dialog>
 
       <Dialog
         open={creating}
@@ -1241,7 +1273,7 @@ export default function Sessions() {
                   {error}
                 </p>
               )}
-              <div className="flex items-center justify-between gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -1281,7 +1313,7 @@ export default function Sessions() {
             retryLabel={t('error.retry')}
           />
         ) : (
-        <form id="session-create-form" onSubmit={create} className="space-y-4">
+        <form id="session-create-form" onSubmit={create} className="space-y-6">
           {(() => {
           const kindField = (
           <div className="space-y-1.5">
@@ -1318,28 +1350,29 @@ export default function Sessions() {
 
           // ما تقوله الخطة عن هذا اليوم: يُعرض بمجرد اختيار التاريخ، و ينتقل إلى العنوان بنقرة
           const planLinked = usesPlan && linkedItem && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-success-line bg-success-soft px-3 py-2 text-xs">
-              <IconCheck className="h-3.5 w-3.5 shrink-0 text-success" />
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl bg-field py-1.5 ps-4 pe-2 text-[0.8125rem]">
+              <IconCheck className="size-4 shrink-0 text-success" />
               <span className="min-w-0 flex-1">
                 {t('session.linkedToPlan', { date: fmtDate(linkedItem.date) })}
               </span>
               <Button
                 size="sm"
                 variant="ghost"
+                className="text-primary"
                 onClick={() => setForm((f) => ({ ...f, plan_item_id: '' }))}
               >
                 {t('session.unlinkPlan')}
               </Button>
             </div>
           );
-          // Still shown next to the green chip when the قائد moved the date onto a day
+          // Still shown next to the line above when the قائد moved the date onto a day
           // carrying another بند — switching to it stays one tap away.
           const planDay = usesPlan && plannedThisDay && plannedThisDay.id !== linkedItem?.id && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/25 bg-primary-soft px-3 py-2 text-xs">
-              <IconCalendar className="h-3.5 w-3.5 shrink-0 text-primary" />
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl bg-field py-1.5 ps-4 pe-2 text-[0.8125rem]">
+              <IconCalendar className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
                 <span className="text-muted-foreground">{t('session.plannedThisDay')}</span>{' '}
-                <span className="font-medium">{plannedThisDay.title}</span>
+                <bdi className="font-medium">{plannedThisDay.title}</bdi>
               </span>
               <Button size="sm" variant="outline" onClick={() => pickPlanItem(plannedThisDay.id)}>
                 {t('session.usePlanned')}
@@ -1415,7 +1448,7 @@ export default function Sessions() {
           // نشاط القادة: الفرق اختيارية، مدعوّة لا صاحبة النشاط — لا رئيسية بينها
           const branchesLabel = t(isLeadersOnly ? 'session.invitedBranches' : 'session.branches');
           const branchesField = !isGroup && (
-              <div className="space-y-1.5 sm:col-span-2">
+              <div className="space-y-1.5">
                 <Label>{branchesLabel}</Label>
                 {/* حصّة واحدة قد تجمع فرقتين: تُختار كل فرقة معنيّة، و تبقى واحدة
                     على الأقل. الأولى المختارة هي الرئيسية (الخطة و المطالب). */}
@@ -1424,31 +1457,12 @@ export default function Sessions() {
                     const on = form.branch_ids.includes(b.id);
                     const primary = form.branch_ids[0] === b.id;
                     return (
-                      <button
-                        key={b.id}
-                        type="button"
-                        aria-pressed={on}
-                        onClick={() => toggleBranch(b.id)}
-                        className={cn(
-                          'focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-[color,background-color,border-color,scale] active:scale-[0.97] sm:min-h-9',
-                          on
-                            ? 'border-primary bg-primary-soft font-medium text-primary'
-                            : 'border-input bg-card text-muted-foreground hover:bg-accent'
-                        )}
-                      >
-                        <IconSwap
-                          on={on}
-                          onIcon={<IconCheck className="h-3.5 w-3.5" />}
-                          className="h-3.5 w-3.5"
-                          collapse
-                        />
-                        {branchName(b, i18n.language)}
+                      <ChoiceChip key={b.id} on={on} onClick={() => toggleBranch(b.id)}>
+                        <bdi>{branchName(b, i18n.language)}</bdi>
                         {primary && !isLeadersOnly && form.branch_ids.length > 1 && (
-                          <span className="text-xs uppercase opacity-70">
-                            {t('session.branchPrimary')}
-                          </span>
+                          <span className="text-[0.8125rem] font-normal">{t('session.branchPrimary')}</span>
                         )}
-                      </button>
+                      </ChoiceChip>
                     );
                   })}
                 </div>
@@ -1464,15 +1478,13 @@ export default function Sessions() {
           // المجموعات: تظهر فقط للفرق المقسَّمة، و لنشاط الفرقة وحده. لا اختيار
           // = الفرقة كاملةً، فالفرقة غير المقسَّمة لا ترى هذا الحقل أصلًا.
           const groupsField = form.kind === 'activity' && groupedBranches.length > 0 && (
-              <div className="space-y-1.5 sm:col-span-2">
+              <div className="space-y-1.5">
                 <Label>{t('session.groups')}</Label>
                 <div className="space-y-2">
                   {groupedBranches.map((b) => (
                     <div key={b.id} className="flex flex-wrap items-center gap-2">
                       {groupedBranches.length > 1 && (
-                        <span className="text-xs text-muted-foreground">
-                          {branchName(b, i18n.language)}
-                        </span>
+                        <span className="text-[0.8125rem] text-muted-foreground">{branchName(b, i18n.language)}</span>
                       )}
                       <div
                         className="flex flex-wrap gap-2"
@@ -1482,27 +1494,10 @@ export default function Sessions() {
                         {b.groups.map((g) => {
                           const on = form.group_ids.includes(g.id);
                           return (
-                            <button
-                              key={g.id}
-                              type="button"
-                              aria-pressed={on}
-                              onClick={() => toggleGroup(g.id)}
-                              className={cn(
-                                'focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-[color,background-color,border-color,scale] active:scale-[0.97] sm:min-h-9',
-                                on
-                                  ? 'border-primary bg-primary-soft font-medium text-primary'
-                                  : 'border-input bg-card text-muted-foreground hover:bg-accent'
-                              )}
-                            >
-                              <IconSwap
-                                on={on}
-                                onIcon={<IconCheck className="h-3.5 w-3.5" />}
-                                className="h-3.5 w-3.5"
-                                collapse
-                              />
-                              {g.name}
-                              <span className="text-xs opacity-70">{g.member_count}</span>
-                            </button>
+                            <ChoiceChip key={g.id} on={on} onClick={() => toggleGroup(g.id)}>
+                              <bdi>{g.name}</bdi>
+                              <span className="text-[0.8125rem] font-normal tabular-nums">{g.member_count}</span>
+                            </ChoiceChip>
                           );
                         })}
                       </div>
@@ -1534,7 +1529,7 @@ export default function Sessions() {
           );
           // بطاقة التحضير: تُعرض بطاقات الفرقة الرئيسية غير المربوطة، و الربط اختياري
           const prepField = form.kind === 'activity' && prepCardOptions.length > 0 && (
-              <div className="space-y-1.5 sm:col-span-2">
+              <div className="space-y-1.5">
                 <Label htmlFor="s_prep">{t('prep.cardLabel')}</Label>
                 <SearchSelect
                   id="s_prep"
@@ -1554,69 +1549,33 @@ export default function Sessions() {
           // زيارة الأهل: pick the عناصر whose families were visited — each one gets the
           // visit recorded in their file the moment the نشاط is saved
           const visitPicker = isVisit && (
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-x-2">
-                <Label>
-                  {t('session.visitedMembers')}
-                  <span className="ms-2 font-normal tabular-nums text-muted-foreground">
-                    {t('session.selectedCount', { count: form.member_ids.length })}
-                  </span>
-                </Label>
-                {visitableMembers.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="-my-1 px-2 text-primary"
-                    aria-pressed={allMembersPicked}
-                    onClick={() =>
-                      toggleAll(
-                        'member_ids',
-                        visitableMembers.map((m) => m.id),
-                        allMembersPicked
-                      )
-                    }
-                  >
-                    {t(allMembersPicked ? 'common.clearSelection' : 'common.selectAll')}
-                  </Button>
-                )}
-              </div>
-              <SearchInput
-                value={memberQuery}
-                onChange={setMemberQuery}
-                autoFocusHotkey={false}
-                placeholder={t('session.searchMember')}
-              />
-              {visitableMembers.length === 0 ? (
-                <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                  {t(memberQuery ? 'common.noResults' : 'member.noMembers')}
-                </p>
-              ) : (
-                <div className="max-h-52 overflow-y-auto rounded-lg border border-border p-1.5">
-                  {visitableMembers.map((m) => (
-                    <label
-                      key={m.id}
-                      className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-accent/60 sm:min-h-9"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={form.member_ids.includes(m.id)}
-                        onChange={() => toggleVisited(m.id)}
-                      />
-                      {memberName(m)}
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
+            <PickList
+              label={t('session.visitedMembers')}
+              people={visitableMembers}
+              picked={form.member_ids}
+              onToggle={toggleVisited}
+              allPicked={allMembersPicked}
+              onAll={() =>
+                toggleAll(
+                  'member_ids',
+                  visitableMembers.map((m) => m.id),
+                  allMembersPicked
+                )
+              }
+              query={memberQuery}
+              onQuery={setMemberQuery}
+              placeholder={t('session.searchMember')}
+              empty={t(memberQuery ? 'common.noResults' : 'member.noMembers')}
+            />
           );
 
           // نشاط عام للفوج: عدد الحضور لكل فرقة بالتفصيل + عدد حضور القادة
           const groupCounts = isGroup && (
             <div className="space-y-1.5">
               <Label>{t('session.branchCounts')}</Label>
-              <div className="space-y-2 rounded-xl border border-border p-3">
+              <div className="divide-y divide-border rounded-xl bg-field px-4">
                 {sectionBranches.map((b) => (
-                  <div key={b.id} className="flex items-center justify-between gap-3">
+                  <div key={b.id} className="flex items-center justify-between gap-3 py-2">
                     <Label htmlFor={`s_count_${b.id}`} className="flex-1">
                       {branchName(b, i18n.language)}
                     </Label>
@@ -1626,13 +1585,13 @@ export default function Sessions() {
                       inputMode="numeric"
                       min="0"
                       placeholder="0"
-                      className="w-24"
+                      className="w-24 text-center font-medium tabular-nums"
                       value={form.branch_counts[b.id] ?? ''}
                       onChange={(e) => setBranchCount(b.id, e.target.value)}
                     />
                   </div>
                 ))}
-                <div className="flex items-center justify-between gap-3 border-t border-border pt-2">
+                <div className="flex items-center justify-between gap-3 py-2">
                   <Label htmlFor="s_leaders_count" className="flex-1">
                     {t('session.leadersCount')}
                   </Label>
@@ -1642,7 +1601,7 @@ export default function Sessions() {
                     inputMode="numeric"
                     min="0"
                     placeholder="0"
-                    className="w-24"
+                    className="w-24 text-center font-medium tabular-nums"
                     value={form.leaders_count}
                     onChange={(e) => setForm((f) => ({ ...f, leaders_count: e.target.value }))}
                   />
@@ -1652,62 +1611,24 @@ export default function Sessions() {
           );
 
           const helpersPicker = !isGroup && (
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-x-2">
-              <Label>
-                {t(isVisit || isLeadersOnly ? 'session.visitParticipants' : 'session.helpers')}
-                <span className="ms-2 font-normal tabular-nums text-muted-foreground">
-                  {t('session.selectedCount', { count: form.helper_ids.length })}
-                </span>
-              </Label>
-              {shownHelpers.length > 0 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="-my-1 px-2 text-primary"
-                  aria-pressed={allHelpersPicked}
-                  onClick={() =>
-                    toggleAll(
-                      'helper_ids',
-                      shownHelpers.map((l) => l.id),
-                      allHelpersPicked
-                    )
-                  }
-                >
-                  {t(allHelpersPicked ? 'common.clearSelection' : 'common.selectAll')}
-                </Button>
-              )}
-            </div>
-            {availableHelpers.length > 0 && (
-              <SearchInput
-                value={helperQuery}
-                onChange={setHelperQuery}
-                autoFocusHotkey={false}
-                placeholder={t('session.searchLeader')}
-              />
-            )}
-            {shownHelpers.length === 0 ? (
-              <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                {t(availableHelpers.length === 0 ? 'session.noHelpersAvailable' : 'common.noResults')}
-              </p>
-            ) : (
-              <div className="max-h-52 overflow-y-auto rounded-lg border border-border p-1.5">
-                {shownHelpers.map((l) => (
-                  <label
-                    key={l.id}
-                    className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-accent/60 sm:min-h-9"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={form.helper_ids.includes(l.id)}
-                      onChange={() => toggleHelper(l.id)}
-                    />
-                    {memberName(l)}
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
+            <PickList
+              label={t(isVisit || isLeadersOnly ? 'session.visitParticipants' : 'session.helpers')}
+              people={shownHelpers}
+              picked={form.helper_ids}
+              onToggle={toggleHelper}
+              allPicked={allHelpersPicked}
+              onAll={() =>
+                toggleAll(
+                  'helper_ids',
+                  shownHelpers.map((l) => l.id),
+                  allHelpersPicked
+                )
+              }
+              query={helperQuery}
+              onQuery={availableHelpers.length > 0 ? setHelperQuery : null}
+              placeholder={t('session.searchLeader')}
+              empty={t(availableHelpers.length === 0 ? 'session.noHelpersAvailable' : 'common.noResults')}
+            />
           );
 
           // ضيوف نشاط القادة: من ليس في البرنامج يُكتب اسمه فقط — Enter يضيفه دون إرسال النموذج
@@ -1744,20 +1665,17 @@ export default function Sessions() {
               {form.guest_names.length > 0 ? (
                 <ul className="flex flex-wrap gap-2">
                   {form.guest_names.map((name) => (
-                    <li
-                      key={name}
-                      className="inline-flex min-h-9 items-center gap-1 rounded-full border border-border bg-card ps-3 text-sm"
-                    >
-                      {name}
+                    <li key={name} className="inline-flex items-center rounded-xl bg-field ps-4 text-sm font-medium">
+                      <bdi>{name}</bdi>
                       {/* The icon size keeps its 44px on a phone, as every other target */}
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="rounded-full text-muted-foreground"
+                        className="text-muted-foreground"
                         onClick={() => removeGuest(name)}
                         aria-label={`${t('common.delete')} — ${name}`}
                       >
-                        <IconX className="h-3.5 w-3.5" />
+                        <IconX />
                       </Button>
                     </li>
                   ))}
@@ -1778,7 +1696,8 @@ export default function Sessions() {
               </Label>
               <BranchRequirementGrid
                 branchId={selectedBranch.id}
-                wrapClassName="max-h-56 overflow-y-auto rounded-lg border border-border p-2"
+                // The room around the grid is for the focus ring of its outer cells
+                wrapClassName="-m-1 max-h-56 overflow-y-auto p-1"
                 total={selectedBranch.total_requirements}
                 selected={form.matalib}
                 onToggle={toggleMatalib}
@@ -1794,27 +1713,14 @@ export default function Sessions() {
             ];
             return (
               <>
-                <ol className="flex items-center gap-2 text-xs">
+                <ol className="grid grid-cols-3 gap-2">
                   {steps.map((s, i) => (
-                    <li
-                      key={s}
-                      aria-current={i === step ? 'step' : undefined}
-                      className={cn('flex items-center gap-1.5', i < steps.length - 1 && 'flex-1')}
-                    >
+                    <li key={s} aria-current={i === step ? 'step' : undefined} className="space-y-2">
                       <span
-                        className={cn(
-                          'flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-semibold tabular-nums',
-                          i <= step
-                            ? 'bg-primary text-primary-foreground'
-                            : 'bg-muted text-muted-foreground'
-                        )}
-                      >
-                        {i + 1}
-                      </span>
-                      <span className={i === step ? 'font-medium' : 'text-muted-foreground'}>
-                        {s}
-                      </span>
-                      {i < steps.length - 1 && <span className="h-px min-w-3 flex-1 bg-border" />}
+                        aria-hidden="true"
+                        className={cn('block h-1 rounded-full transition-colors duration-200', i <= step ? 'bg-sun' : 'bg-foreground/10')}
+                      />
+                      <span className={cn('block text-[0.8125rem]', i === step ? 'font-semibold' : 'text-muted-foreground')}>{s}</span>
                     </li>
                   ))}
                 </ol>
@@ -1827,7 +1733,7 @@ export default function Sessions() {
                     {titleField}
                     {planLinked}
                     {planDay}
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
                       {dateField}
                       {timeField}
                     </div>
@@ -1835,19 +1741,20 @@ export default function Sessions() {
                 )}
                 {step === 1 && (
                   <div className="space-y-4">
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {/* The فرقة first: picking it fills the place and the قائد below */}
+                    {branchesField}
+                    {groupsField}
+                    <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
                       {placeField}
                       {natureField}
                       {feeField}
                       {leaderField}
                     </div>
-                    {branchesField}
-                    {groupsField}
                     {prepField}
                   </div>
                 )}
                 {step === 2 && (
-                  <div className="space-y-4">
+                  <div className="space-y-5">
                     {visitPicker}
                     {groupCounts}
                     {helpersPicker}

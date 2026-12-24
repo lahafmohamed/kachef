@@ -5,21 +5,30 @@ import { displayError } from '../lib/errors';
 import { saveFile } from '../lib/download';
 import { fmtDate } from '../utils';
 import {
+  AddLine,
   Button,
   Card,
   CardContent,
   CardHeader,
   CardTitle,
+  cn,
   Dialog,
-  Spinner,
-  useConfirm,
-  useToast,
+  ENTRY_LINE,
+  ENTRY_TAP,
+  IconArrow,
+  IconBack,
   IconCamera,
   IconDownload,
   IconFileSheet,
   IconFileText,
-  IconPlus,
+  IconImage,
+  IconTile,
   IconTrash,
+  ITEM_LINE,
+  MetaParts,
+  Spinner,
+  useConfirm,
+  useToast,
 } from './ui';
 
 // Twin of FILE_MAX in server/index.js (kept under nginx's 12 Mo body cap)
@@ -112,20 +121,19 @@ function Thumb({ base, file, onOpen, label }) {
       type="button"
       onClick={onOpen}
       aria-label={label}
-      className="group relative aspect-square overflow-hidden rounded-xl bg-muted outline-offset-2 focus-visible:outline-2 focus-visible:outline-primary"
+      className="focus-ring group relative aspect-square cursor-pointer overflow-hidden rounded-xl bg-field text-muted-foreground"
     >
       {url ? (
         <img
           src={url}
           alt=""
-          className="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-200 group-hover:scale-[1.03] dark:outline-white/10"
+          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
         />
       ) : (
-        url === null && (
-          <span className="absolute inset-0 grid place-items-center">
-            <Spinner />
-          </span>
-        )
+        // Still on its way, or it could not be read
+        <span className="absolute inset-0 grid place-items-center">
+          {url === null ? <Spinner /> : <IconImage className="size-6" />}
+        </span>
       )}
     </button>
   );
@@ -165,18 +173,21 @@ function PhotoViewer({ base, photos, index, onIndex, onClose, editable, onDelete
       onClose={onClose}
       size="lg"
       title={file ? `${t('files.photo')} ${index + 1} / ${photos.length}` : ''}
-      description={file ? `${file.created_by || ''} · ${fmtDate(file.created_at.slice(0, 10))}` : ''}
+      description={file ? <MetaParts parts={[file.created_by, fmtDate(file.created_at.slice(0, 10))]} /> : ''}
       footer={
         file && (
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          // One row on a phone too: there the two steps are arrows, named to readers
+          <div className="flex w-full items-center justify-between gap-2">
             <div className="flex gap-2">
               {photos.length > 1 && (
                 <>
-                  <Button variant="outline" onClick={() => go(-1)}>
-                    {t('files.previousPhoto')}
+                  <Button variant="outline" onClick={() => go(-1)} className="max-sm:w-11 max-sm:px-0">
+                    <IconBack className="sm:hidden rtl:rotate-180" />
+                    <span className="max-sm:sr-only">{t('files.previousPhoto')}</span>
                   </Button>
-                  <Button variant="outline" onClick={() => go(1)}>
-                    {t('files.nextPhoto')}
+                  <Button variant="outline" onClick={() => go(1)} className="max-sm:w-11 max-sm:px-0">
+                    <IconArrow className="sm:hidden rtl:rotate-180" />
+                    <span className="max-sm:sr-only">{t('files.nextPhoto')}</span>
                   </Button>
                 </>
               )}
@@ -198,7 +209,7 @@ function PhotoViewer({ base, photos, index, onIndex, onClose, editable, onDelete
     >
       <div className="grid min-h-60 place-items-center">
         {url ? (
-          <img src={url} alt="" className="max-h-[65dvh] w-auto max-w-full rounded-lg object-contain" />
+          <img src={url} alt="" className="max-h-[65dvh] w-auto max-w-full rounded-xl object-contain" />
         ) : (
           <Spinner />
         )}
@@ -218,7 +229,7 @@ export default function AttachedFiles({ base, files = [], editable, onChange }) 
   const confirm = useConfirm();
   const photoInput = useRef(null);
   const docInput = useRef(null);
-  const [progress, setProgress] = useState(null); // { done, total }
+  const [progress, setProgress] = useState(null); // { docs, done, total } — docs: which list it goes to
   const [viewing, setViewing] = useState(null);
   const photos = files.filter((f) => f.kind === 'image');
   const docs = files.filter((f) => f.kind !== 'image');
@@ -232,10 +243,10 @@ export default function AttachedFiles({ base, files = [], editable, onChange }) 
           ? t('files.tooManyFiles')
           : displayError(err);
 
-  async function add(list) {
+  async function add(list, docs) {
     const picked = [...list];
     if (!picked.length) return;
-    setProgress({ done: 0, total: picked.length });
+    setProgress({ docs, done: 0, total: picked.length });
     let failed = 0;
     for (const [i, file] of picked.entries()) {
       try {
@@ -245,7 +256,7 @@ export default function AttachedFiles({ base, files = [], editable, onChange }) 
         failed += 1;
         toast.error(`${file.name} — ${errorText(err)}`);
       }
-      setProgress({ done: i + 1, total: picked.length });
+      setProgress({ docs, done: i + 1, total: picked.length });
     }
     setProgress(null);
     if (picked.length - failed > 0) toast.success(t('files.filesAdded', { count: picked.length - failed }));
@@ -283,29 +294,22 @@ export default function AttachedFiles({ base, files = [], editable, onChange }) 
   }
 
   const busy = progress !== null;
+  // Said where the files were picked: on the photos' tile, or on the documents' line
+  const uploading = busy && t('files.uploading', { done: progress.done, total: progress.total });
+  const photosBusy = busy && !progress.docs;
+  const docsBusy = busy && progress.docs;
 
   return (
     <>
       <Card>
-        <CardHeader className="gap-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>
-              {t('files.photos')}
-              <span className="ms-2 font-normal tabular-nums text-muted-foreground">{photos.length}</span>
-            </CardTitle>
-            {editable && (
-              <Button variant="outline" size="sm" onClick={() => photoInput.current?.click()} disabled={busy}>
-                <IconCamera />
-                {t('files.addPhotos')}
-              </Button>
-            )}
-          </div>
-          {busy && (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-              <Spinner />
-              {t('files.uploading', { done: progress.done, total: progress.total })}
-            </p>
-          )}
+        <CardHeader>
+          <CardTitle>
+            {t('files.photos')}
+            <span className="ms-2 font-normal tabular-nums text-muted-foreground">{photos.length}</span>
+          </CardTitle>
+          <p role="status" className="sr-only">
+            {uploading}
+          </p>
         </CardHeader>
         <CardContent>
           <input
@@ -315,14 +319,30 @@ export default function AttachedFiles({ base, files = [], editable, onChange }) 
             multiple
             hidden
             onChange={(e) => {
-              add(e.target.files);
+              add(e.target.files, false);
               e.target.value = '';
             }}
           />
-          {photos.length === 0 ? (
+          {photos.length === 0 && !editable ? (
             <p className="text-sm text-muted-foreground">{t('files.noPhotos')}</p>
           ) : (
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+              {/* First, not last: a camp holds a hundred photos, and the way to add one
+                  must not sit under them all */}
+              {editable && (
+                <button
+                  type="button"
+                  onClick={() => photoInput.current?.click()}
+                  disabled={busy}
+                  className="focus-ring flex aspect-square cursor-pointer flex-col items-center justify-center gap-2 rounded-xl bg-field p-2 text-center text-[0.8125rem] leading-tight font-medium text-primary transition-colors hover:bg-secondary disabled:cursor-default disabled:hover:bg-field"
+                >
+                  {photosBusy ? <Spinner className="size-6" /> : <IconCamera className="size-6" />}
+                  {photosBusy ? uploading : t('files.addPhotos')}
+                </button>
+              )}
+              {photos.length === 0 && (
+                <p className="col-span-2 self-center ps-2 text-sm text-muted-foreground">{t('files.noPhotos')}</p>
+              )}
               {photos.map((f, i) => (
                 <Thumb
                   key={f.id}
@@ -337,82 +357,74 @@ export default function AttachedFiles({ base, files = [], editable, onChange }) 
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader className="gap-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>
-              {t('files.documents')}
-              <span className="ms-2 font-normal tabular-nums text-muted-foreground">{docs.length}</span>
-            </CardTitle>
-            {editable && (
-              <Button variant="outline" size="sm" onClick={() => docInput.current?.click()} disabled={busy}>
-                <IconPlus />
-                {t('files.addDocuments')}
-              </Button>
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">{t('files.documentsHint')}</p>
+      <Card className="overflow-hidden pb-2">
+        <CardHeader className="pb-1.5 sm:pb-1.5">
+          <CardTitle>
+            {t('files.documents')}
+            <span className="ms-2 font-normal tabular-nums text-muted-foreground">{docs.length}</span>
+          </CardTitle>
+          {docs.length === 0 && <p className="text-sm text-muted-foreground">{t('files.noDocuments')}</p>}
         </CardHeader>
-        <CardContent>
-          <input
-            ref={docInput}
-            type="file"
-            accept={DOC_ACCEPT}
-            multiple
-            hidden
-            onChange={(e) => {
-              add(e.target.files);
-              e.target.value = '';
-            }}
-          />
-          {docs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('files.noDocuments')}</p>
-          ) : (
-            <ul className="divide-y divide-border rounded-lg border border-border">
-              {docs.map((f) => {
-                const Icon = f.kind === 'excel' ? IconFileSheet : IconFileText;
-                return (
-                  <li key={f.id} className="flex min-h-14 items-center gap-1 pe-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openDoc(f)}
-                      className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-2 text-start hover:bg-accent"
-                    >
-                      <span
-                        className={
-                          f.kind === 'excel'
-                            ? 'grid size-9 shrink-0 place-items-center rounded-lg bg-success-soft text-success'
-                            : 'grid size-9 shrink-0 place-items-center rounded-lg bg-destructive-soft text-destructive'
-                        }
-                      >
-                        <Icon />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium" dir="auto">
-                          {f.original_name}
-                        </span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {f.kind === 'excel' ? 'Excel' : 'PDF'} · <span dir="ltr">{fmtSize(f.size)}</span> ·{' '}
-                          {f.created_by} · <span dir="ltr">{fmtDate(f.created_at.slice(0, 10))}</span>
-                        </span>
-                      </span>
-                    </button>
-                    {editable && (
-                      <Button
-                        variant="destructive-ghost"
-                        size="icon"
-                        onClick={() => remove(f)}
-                        aria-label={`${t('common.delete')} — ${f.original_name}`}
-                      >
-                        <IconTrash />
-                      </Button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </CardContent>
+        <input
+          ref={docInput}
+          type="file"
+          accept={DOC_ACCEPT}
+          multiple
+          hidden
+          onChange={(e) => {
+            add(e.target.files, true);
+            e.target.value = '';
+          }}
+        />
+        {(docs.length > 0 || editable) && (
+          <ul className="[--line-start:4.375rem] sm:[--line-start:4.625rem]">
+            {docs.map((f) => (
+              <li key={f.id} className={cn(ITEM_LINE, 'flex items-center pe-1.5 sm:pe-2.5')}>
+                <button type="button" onClick={() => openDoc(f)} className={cn(ENTRY_LINE, ENTRY_TAP)}>
+                  <IconTile tint={f.kind === 'excel' ? 2 : 5}>
+                    {f.kind === 'excel' ? <IconFileSheet /> : <IconFileText />}
+                  </IconTile>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[1.0625rem] leading-snug font-medium [overflow-wrap:anywhere] sm:text-[0.9375rem]">
+                      <bdi>{f.original_name}</bdi>
+                    </span>
+                    <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">
+                      <MetaParts
+                        parts={[
+                          f.kind === 'excel' ? 'Excel' : 'PDF',
+                          <span dir="ltr">{fmtSize(f.size)}</span>,
+                          f.created_by,
+                          fmtDate(f.created_at.slice(0, 10)),
+                        ]}
+                      />
+                    </span>
+                  </span>
+                </button>
+                {editable && (
+                  <Button
+                    variant="destructive-ghost"
+                    size="icon"
+                    onClick={() => remove(f)}
+                    aria-label={`${t('common.delete')} — ${f.original_name}`}
+                    className="shrink-0"
+                  >
+                    <IconTrash />
+                  </Button>
+                )}
+              </li>
+            ))}
+            {editable && (
+              <AddLine
+                onClick={() => docInput.current?.click()}
+                disabled={busy}
+                busy={docsBusy}
+                hint={docsBusy ? uploading : t('files.documentsHint')}
+              >
+                {t('files.addDocuments')}
+              </AddLine>
+            )}
+          </ul>
+        )}
       </Card>
 
       <PhotoViewer

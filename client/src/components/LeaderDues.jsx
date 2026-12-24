@@ -6,15 +6,19 @@ import { useFetch } from '../hooks';
 import { avatarName, fmtAmount, fmtDate, memberName } from '../utils';
 import { toDate } from '../lib/date';
 import { personMatches } from '../lib/nameSearch';
+import FilterSelect from './FilterSelect';
 import SearchInput from './SearchInput';
 import {
   Avatar,
-  Badge,
   Card,
+  CardTitle,
   cn,
   EmptyState,
   ErrorState,
-  Select,
+  Figure,
+  MetaParts,
+  ROW_LINE,
+  SheetTabs,
   Skeleton,
   useConfirm,
   useToast,
@@ -27,6 +31,15 @@ import {
 const intlLocale = (lng) => (lng === 'ar' ? 'ar-LB-u-nu-latn' : 'fr-FR');
 export const fmtDueMonth = (month, lng, style = 'short') =>
   new Intl.DateTimeFormat(intlLocale(lng), { month: style }).format(toDate(`${month}-01`));
+
+// No-break spaces: «تشرين الأول 2026» never splits across two lines
+const monthLabel = (m, lng, style = 'long') => `${fmtDueMonth(m, lng, style)} ${m.slice(0, 4)}`.replace(/ /g, '\u00a0');
+
+/** «octobre, novembre, décembre 2026»: the months owed, each year said once, after its last */
+export const dueMonthsText = (months, lng, style) =>
+  months
+    .map((m, i) => (months[i + 1]?.startsWith(m.slice(0, 4)) ? fmtDueMonth(m, lng, style) : monthLabel(m, lng, style)))
+    .join(lng === 'ar' ? '، ' : ', ');
 
 /**
  * Un-marking a paid month erases a payment someone recorded: a slip of the finger on a
@@ -48,14 +61,21 @@ const confirmUnpay = (confirm, t, lng, month, paid, who) =>
 export const dueMonths = (months, currentMonth, startMonth) =>
   months.filter((m) => m >= startMonth && m <= currentMonth);
 
+// What a month looks like, without counting on colour alone: paid, filled and ticked; paid
+// in part, filled as far as what was given; owed, a red dot; not owed — ahead, or before the
+// dues began — empty
+const owedDot = 'rounded-full bg-destructive';
+const partFill = 'absolute inset-y-0 start-0 bg-primary/25';
+
 /**
  * One month of one قائد's or عنصر's dues. `paid`: what was given for it — a قائد's month
  * is always whole, an عنصر's may be a part of it (`full: false`), shown with its amount.
  * A month not reached yet is still payable (an advance) but reads quieter than one that
  * is owed. A tap toggles the month paid (`onToggle`) — or, where months are picked
- * rather than ticked (`selected` given), picks it.
+ * rather than ticked (`selected` given), picks it. `tile`: a wide cell that says its own
+ * month, outside the table and its column headings; `current`: this month, under the sun.
  */
-export function DueCell({ month, paid, owed, editable, onToggle, lng, t, name, selected }) {
+export function DueCell({ month, paid, owed, editable, onToggle, lng, t, name, selected, tile = false, current = false }) {
   const full = !!paid && paid.full !== false;
   const part = paid && !full ? paid.amount : null;
   const label = `${fmtDueMonth(month, lng, 'long')} ${month.slice(0, 4)} — ${
@@ -65,7 +85,7 @@ export function DueCell({ month, paid, owed, editable, onToggle, lng, t, name, s
         ? t('dues.partPaid', { amount: fmtAmount(part), left: fmtAmount(paid.left) })
         : owed
           ? t('dues.unpaid')
-          : t('dues.notYet')
+          : t('dues.notDue')
   }`;
   // Who wrote it, and an عنصر's payment taken in a نشاط also says which one
   const lines = paid?.payments
@@ -78,29 +98,39 @@ export function DueCell({ month, paid, owed, editable, onToggle, lng, t, name, s
       ? [t('dues.recordedBy', { name: paid.recorded_by || '—', amount: fmtAmount(paid.amount) }), paid.session_title]
       : [];
   const title = [label, ...lines].filter(Boolean).join('\n');
-  // 44px on phones, like every tap target; 36px once a pointer screen allows it
   const cls = cn(
-    'flex h-11 w-11 items-center justify-center rounded-lg border text-xs transition-[color,background-color,border-color,box-shadow,scale] sm:h-9 sm:w-9',
-    full
-      ? 'border-success-line bg-success-soft text-success'
-      : part
-        ? 'border-warning-line bg-warning-soft text-warning'
-        : owed
-          ? 'border-destructive-line bg-destructive/5 text-destructive/70'
-          : 'border-dashed border-border text-muted-foreground/50',
-    selected && 'ring-2 ring-primary'
+    'relative flex items-center justify-center overflow-hidden transition-[color,background-color,box-shadow,scale] duration-150',
+    // 44px on phones, like every tap target; 36px once a pointer screen allows it
+    tile
+      ? 'h-15 w-full flex-col gap-1.5 rounded-xl px-1 text-[0.8125rem] font-medium leading-tight'
+      : 'size-11 rounded-xl sm:size-9 sm:rounded-lg',
+    full ? 'bg-primary text-primary-foreground' : 'bg-field',
+    !paid && !owed && 'text-muted-foreground',
+    selected && 'ring-2 ring-foreground ring-offset-2 ring-offset-card'
   );
   const mark = full ? (
-    <IconCheck className="h-4 w-4" />
+    <IconCheck className="size-4" strokeWidth={2.5} />
   ) : part ? (
-    <span className="text-[0.6875rem] font-semibold tabular-nums">{fmtAmount(part, { unit: false })}</span>
+    <span className="relative text-xs font-semibold tabular-nums">{fmtAmount(part, { unit: false })}</span>
   ) : (
-    '·'
+    owed && <span className={cn('size-2', owedDot)} />
+  );
+  const content = (
+    <>
+      {part && <span className={partFill} style={{ width: `${Math.round((part / (part + paid.left)) * 100)}%` }} />}
+      {tile && (
+        <span className="relative whitespace-nowrap">
+          {fmtDueMonth(month, lng)}
+          {current && <span className="absolute -end-2.5 -top-0.5 size-1.5 rounded-full bg-sun" />}
+        </span>
+      )}
+      {tile ? <span className="flex h-4 items-center">{mark}</span> : mark}
+    </>
   );
   if (!editable)
     return (
       <span className={cls} title={title} role="img" aria-label={label}>
-        {mark}
+        {content}
       </span>
     );
   return (
@@ -110,29 +140,62 @@ export function DueCell({ month, paid, owed, editable, onToggle, lng, t, name, s
       title={title}
       aria-pressed={selected === undefined ? full : selected}
       aria-label={name ? `${name} — ${label}` : label}
-      className={cn(cls, 'focus-ring active:scale-[0.94] hover:border-primary/50')}
+      className={cn(cls, 'focus-ring cursor-pointer active:scale-[0.95]', full ? 'hover:bg-primary-hover' : 'hover:bg-accent')}
     >
-      {mark}
+      {content}
     </button>
+  );
+}
+
+/** What each look of a month means, drawn as the months are. `partial`: an عنصر may pay a part. */
+function DuesLegend({ partial = false, t, className }) {
+  const swatch = 'relative flex size-4.5 shrink-0 items-center justify-center overflow-hidden rounded-[0.375rem]';
+  return (
+    <ul className={cn('flex flex-wrap gap-x-3.5 gap-y-1.5 text-[0.8125rem] leading-snug text-muted-foreground', className)}>
+      <li className="flex items-center gap-1.5">
+        <span className={cn(swatch, 'bg-primary text-primary-foreground')}>
+          <IconCheck className="size-3" strokeWidth={3} />
+        </span>
+        {t('dues.paid')}
+      </li>
+      {partial && (
+        <li className="flex items-center gap-1.5">
+          <span className={cn(swatch, 'bg-field')}>
+            <span className={cn(partFill, 'w-1/2')} />
+          </span>
+          {t('dues.part')}
+        </li>
+      )}
+      <li className="flex items-center gap-1.5">
+        <span className={cn(swatch, 'bg-field')}>
+          <span className={cn('size-1.5', owedDot)} />
+        </span>
+        {t('dues.unpaid')}
+      </li>
+      <li className="flex items-center gap-1.5">
+        <span className={cn(swatch, 'bg-field')} />
+        {t('dues.notDue')}
+      </li>
+    </ul>
   );
 }
 
 /** The year picker shared by the table and the قائد's own card. */
 export function DuesYearSelect({ years, value, onChange, t }) {
   return (
-    <Select className="w-auto" value={value} onChange={(e) => onChange(e.target.value)} aria-label={t('dues.year')}>
-      {years.map((y) => (
-        <option key={y} value={y}>
-          {y}
-        </option>
-      ))}
-    </Select>
+    <FilterSelect
+      value={value}
+      onChange={onChange}
+      options={years.map((y) => ({ value: y, label: y }))}
+      ariaLabel={t('dues.year')}
+      className="w-auto shrink-0 tabular-nums"
+    />
   );
 }
 
 /**
  * اشتراك القادة الشهري: كل قائد × أشهر السنة الكشفية الاثنا عشر (أيلول ← آب).
- * الخانة الخضراء شهر مدفوع، الحمراء شهر حلّ و لم يُدفع، و المنقّطة شهر لم يأتِ بعد.
+ * الخانة الممتلئة شهر مدفوع، و النقطة الحمراء شهر حلّ و لم يُدفع، و الفارغة شهر لم يأتِ بعد.
  */
 export default function LeaderDues() {
   const { t, i18n } = useTranslation();
@@ -162,7 +225,13 @@ export default function LeaderDues() {
 
   if (res.error)
     return <ErrorState message={t('error.loadFailed')} onRetry={res.reload} retryLabel={t('error.retry')} />;
-  if (res.loading && !data) return <Skeleton className="h-96 rounded-2xl" />;
+  if (res.loading && !data)
+    return (
+      <div className="space-y-5" aria-busy="true">
+        <Skeleton className="h-52 rounded-2xl sm:h-26" />
+        <Skeleton className="h-96 rounded-2xl" />
+      </div>
+    );
 
   const { months, monthly, current_month: currentMonth } = data;
   const owedMonths = dueMonths(months, currentMonth, data.start_month);
@@ -171,11 +240,9 @@ export default function LeaderDues() {
     const late = l.status === 'active' ? owedMonths.filter((m) => !l.paid[m]).length : 0;
     return { ...l, paidCount, late };
   });
-  const shown = rows.filter(
-    (l) =>
-      personMatches(query, l) &&
-      (show === 'late' ? l.late > 0 : show === 'ok' ? l.late === 0 : true)
-  );
+  const found = rows.filter((l) => personMatches(query, l));
+  const ofKind = (kind) => found.filter((l) => (kind === 'late' ? l.late > 0 : kind === 'ok' ? l.late === 0 : true));
+  const shown = ofKind(show);
 
   const collected = rows.reduce((n, l) => n + Object.values(l.paid).reduce((s, p) => s + (p.amount || 0), 0), 0);
   const active = rows.filter((l) => l.status === 'active');
@@ -207,63 +274,63 @@ export default function LeaderDues() {
     }
   }
 
+  const plainOnPhone = 'max-sm:bg-transparent max-sm:p-0';
+
   return (
-    <div className="space-y-4">
-      <Card className="grid grid-cols-2 gap-px overflow-hidden bg-border sm:grid-cols-4">
-        <div className="space-y-1 bg-card p-4">
-          <p className="text-xs text-muted-foreground">{t('dues.monthly')}</p>
-          <p className="text-xl font-bold tabular-nums">{fmtAmount(monthly)}</p>
-          <p className="text-xs text-muted-foreground">{t('dues.perYear', { amount: fmtAmount(monthly * 12) })}</p>
-        </div>
-        <div className="space-y-1 bg-card p-4">
-          <p className="text-xs text-muted-foreground">{t('dues.collected')}</p>
-          <p className="text-xl font-bold tabular-nums text-success">{fmtAmount(collected)}</p>
-          <p className="text-xs text-muted-foreground">{data.year}</p>
-        </div>
-        <div className="space-y-1 bg-card p-4">
-          <p className="text-xs text-muted-foreground">{t('dues.owed')}</p>
-          <p className={cn('text-xl font-bold tabular-nums', owedTotal > 0 && 'text-destructive')}>
-            {fmtAmount(owedTotal)}
-          </p>
-          <p className="text-xs text-muted-foreground">{t('dues.owedHint')}</p>
-        </div>
-        <div className="space-y-1 bg-card p-4">
-          <p className="text-xs text-muted-foreground">{t('dues.lateLeaders')}</p>
-          <p className="text-xl font-bold tabular-nums">
-            {lateLeaders}
-            <span className="text-base font-medium text-muted-foreground"> / {active.length}</span>
-          </p>
-          <p className="text-xs text-muted-foreground">{t('dues.upToDate', { count: active.length - lateLeaders })}</p>
-        </div>
+    <div className="space-y-5">
+      {/* Without a tile each on a phone: the فوج's millions did not fit in one */}
+      <Card className="grid grid-cols-2 gap-x-4 gap-y-5 p-4 sm:flex sm:gap-0 sm:divide-x sm:divide-border sm:p-0">
+        <Figure
+          className={plainOnPhone}
+          label={t('dues.monthly')}
+          value={fmtAmount(monthly)}
+          context={
+            <MetaParts
+              parts={[
+                t('dues.perYear', { amount: fmtAmount(monthly * 12) }),
+                t('dues.since', { month: monthLabel(data.start_month, lng) }),
+              ]}
+            />
+          }
+        />
+        <Figure className={plainOnPhone} label={t('dues.collected')} value={fmtAmount(collected)} context={data.year} />
+        <Figure
+          className={plainOnPhone}
+          label={t('dues.owed')}
+          value={<span className={cn(owedTotal > 0 && 'text-destructive')}>{fmtAmount(owedTotal)}</span>}
+          context={t('dues.owedHint')}
+        />
+        <Figure
+          className={plainOnPhone}
+          label={t('dues.lateLeaders')}
+          value={lateLeaders}
+          unit={`/ ${active.length}`}
+          context={t('dues.upToDate', { count: active.length - lateLeaders })}
+        />
       </Card>
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="flex items-center gap-2">
         <SearchInput
           value={query}
           onChange={setQuery}
           autoFocusHotkey={false}
           placeholder={t('session.searchLeader')}
-          className="sm:w-72 sm:flex-none"
+          className="min-w-0"
         />
-        {/* Phones: the filter and the year share a line instead of a row each;
-            from sm up the wrapper steps aside and all sit in one row */}
-        <div className="flex gap-2 sm:contents">
-          <Select
-            className="min-w-0 flex-1 sm:w-auto sm:flex-none"
-            value={show}
-            onChange={(e) => setShow(e.target.value)}
-            aria-label={t('dues.filter')}
-          >
-            <option value="">{t('dues.filterAll')}</option>
-            <option value="late">{t('dues.filterLate')}</option>
-            <option value="ok">{t('dues.filterOk')}</option>
-          </Select>
-          <span className="hidden grow sm:block" />
-          <DuesYearSelect years={data.years} value={data.year} onChange={setYear} t={t} />
-        </div>
+        <DuesYearSelect years={data.years} value={data.year} onChange={setYear} t={t} />
       </div>
 
-      <Card className="overflow-hidden">
+      <Card className="overflow-clip pb-4">
+        <SheetTabs
+          label={t('dues.filter')}
+          value={show}
+          onChange={setShow}
+          options={[
+            { value: '', label: t('dues.filterAll') },
+            { value: 'late', label: t('dues.filterLate') },
+            { value: 'ok', label: t('dues.filterOk') },
+          ].map((o) => ({ ...o, count: ofKind(o.value).length }))}
+        />
         {shown.length === 0 ? (
           <EmptyState
             icon={rows.length ? <IconSearch className="h-6 w-6" /> : <IconCoins className="h-6 w-6" />}
@@ -272,22 +339,28 @@ export default function LeaderDues() {
             {rows.length ? t('common.noResultsHint') : null}
           </EmptyState>
         ) : (
-          <div ref={revealCurrent} className="overflow-x-auto">
+          <div ref={revealCurrent} className={cn('no-scrollbar overflow-x-auto transition-opacity', res.loading && 'opacity-60')}>
             <table className="w-full border-separate border-spacing-0 text-sm">
               <thead>
-                <tr className="text-xs text-muted-foreground">
-                  <th className="sticky start-0 z-10 bg-card px-4 py-3 text-start font-medium">{t('leader.leadersList')}</th>
+                <tr className="text-[0.8125rem] text-muted-foreground">
+                  {/* A pixel past the edge: on it, a cell sliding under showed through */}
+                  <th className="sticky -start-px z-10 bg-card px-4 py-2.5 text-start font-medium sm:px-5">
+                    {t('leader.leadersList')}
+                  </th>
                   {months.map((m) => (
                     <th
                       key={m}
                       scope="col"
                       data-current={m === currentMonth || undefined}
-                      className={cn('px-0.5 py-3 text-center font-medium', m === currentMonth && 'text-primary')}
+                      className={cn('px-1 py-2.5 text-center font-medium', m === currentMonth && 'text-foreground')}
                     >
-                      {fmtDueMonth(m, lng)}
+                      <span className="relative">
+                        {fmtDueMonth(m, lng)}
+                        {m === currentMonth && <span className="absolute -end-2 top-0 size-1.5 rounded-full bg-sun" />}
+                      </span>
                     </th>
                   ))}
-                  <th className="px-4 py-3 text-end font-medium">{t('dues.paidMonths')}</th>
+                  <th className="px-4 py-2.5 text-end font-medium whitespace-nowrap sm:px-5">{t('dues.paidMonths')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -295,19 +368,27 @@ export default function LeaderDues() {
                   <tr key={l.id} className="group">
                     <th
                       scope="row"
-                      className="sticky start-0 z-10 border-t border-border bg-card px-4 py-2 text-start font-normal group-hover:bg-accent/40"
+                      className={cn(ROW_LINE, 'sticky -start-px z-10 bg-card ps-4 pe-2 text-start font-normal before:start-4 sm:ps-5 sm:before:start-5')}
                     >
+                      {/* A whole name, on two lines if it takes them: on a phone the face would
+                          leave it a third of the column */}
                       <Link
                         to={`/leaders/${l.id}`}
-                        className="focus-ring flex min-w-36 max-w-48 items-center gap-2.5 rounded-md font-medium hover:text-primary sm:min-w-44 sm:max-w-none"
+                        className="focus-ring flex min-h-13 w-28 items-center gap-3 rounded-md py-1.5 hover:text-primary sm:w-auto sm:min-w-44"
                       >
-                        <Avatar photo={l.photo} name={avatarName(l)} className="h-8 w-8" />
-                        <span dir="auto" className="truncate">{memberName(l)}</span>
-                        {l.status !== 'active' && <Badge variant="outline">{t('leader.statusInactive')}</Badge>}
+                        <Avatar photo={l.photo} name={avatarName(l)} className="size-9 max-sm:hidden" />
+                        <span className="min-w-0">
+                          <bdi className="block text-[0.9375rem] font-medium leading-snug [overflow-wrap:anywhere] sm:text-sm">
+                            {memberName(l)}
+                          </bdi>
+                          {l.status !== 'active' && (
+                            <span className="block text-[0.8125rem] text-muted-foreground">{t('leader.statusInactive')}</span>
+                          )}
+                        </span>
                       </Link>
                     </th>
                     {months.map((m) => (
-                      <td key={m} className="border-t border-border px-0.5 py-2 group-hover:bg-accent/40">
+                      <td key={m} className={cn(ROW_LINE, 'px-1')}>
                         <div className="flex justify-center">
                           <DueCell
                             month={m}
@@ -322,17 +403,17 @@ export default function LeaderDues() {
                         </div>
                       </td>
                     ))}
-                    <td className="whitespace-nowrap border-t border-border px-4 py-2 text-end group-hover:bg-accent/40">
-                      <span className="font-semibold tabular-nums">{l.paidCount}/12</span>
+                    <td className={cn(ROW_LINE, 'whitespace-nowrap px-4 text-end tabular-nums before:end-4 sm:px-5 sm:before:end-5')}>
+                      <span className="text-[0.9375rem] font-semibold sm:text-sm">{l.paidCount}/12</span>
                       {l.late > 0 ? (
-                        <span className="block text-xs text-destructive">
+                        <span className="block text-[0.8125rem] text-muted-foreground">
                           {t('dues.lateCount', {
                             count: l.late,
                             amount: fmtAmount(owedMonths.filter((m) => !l.paid[m]).reduce((s, m) => s + rateOf(m), 0)),
                           })}
                         </span>
                       ) : (
-                        <span className="block text-xs text-success">{t('dues.ok')}</span>
+                        <span className="block text-[0.8125rem] font-medium text-success">{t('dues.ok')}</span>
                       )}
                     </td>
                   </tr>
@@ -341,8 +422,11 @@ export default function LeaderDues() {
             </table>
           </div>
         )}
+        <div className="mt-3 space-y-2 border-t border-border px-4 pt-4 sm:px-5">
+          <DuesLegend t={t} />
+          <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('dues.tapHint')}</p>
+        </div>
       </Card>
-      <p className="text-xs text-muted-foreground">{t('dues.legend')}</p>
     </div>
   );
 }
@@ -377,7 +461,7 @@ export function DuesCard({ endpoint, title, writeUrl, bare = false }) {
   const data = res.data;
   if (res.error)
     return <ErrorState message={t('error.loadFailed')} onRetry={res.reload} retryLabel={t('error.retry')} />;
-  if (res.loading && !data) return <Skeleton className={cn('rounded-2xl', bare ? 'h-72' : 'h-40')} />;
+  if (res.loading && !data) return <Skeleton className="h-72 rounded-2xl" />;
   // Account not tied to a قائد: nothing to show on the home page
   if (!data) return null;
 
@@ -419,22 +503,26 @@ export function DuesBody({ data, title, bare = false, onYear, onCell = null, sel
   const paidCount = months.filter((m) => paid[m] && paid[m].full !== false).length;
   const paidThisYear = months.reduce((n, m) => n + (paid[m]?.amount || 0), 0);
   const unpaid = summary.unpaid_months;
-  // No-break spaces: «تشرين الأول 2026» never splits across two lines
-  const monthLabel = (m) => `${fmtDueMonth(m, lng, 'long')} ${m.slice(0, 4)}`.replace(/ /g, '\u00a0');
+  // The months below are boxes already: the two figures over them stand bare
+  const plain = 'bg-transparent p-0 sm:p-0';
 
   const Wrapper = bare ? 'div' : Card;
   return (
-    <Wrapper className={cn('space-y-4', !bare && 'p-4 sm:p-5')}>
+    <Wrapper className={cn('space-y-5', !bare && 'p-4 sm:p-5')}>
       {/* The text wraps before the year picker leaves its line */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          {!bare && <h2 className="text-base font-semibold">{title}</h2>}
-          <p className="text-sm text-muted-foreground">
-            {personal?.amount === 0
-              ? t('arrears.exemptShort')
-              : t(personal ? 'arrears.personalShort' : 'dues.monthlyShort', { amount: fmtAmount(monthly) })}
-            {/* An عنصر who joined later owes from his own first month */}
-            {data.member_id && !inactive && ` · ${t('dues.since', { month: monthLabel(data.start_month) })}`}
+          {!bare && <CardTitle>{title}</CardTitle>}
+          <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+            <MetaParts
+              parts={[
+                personal?.amount === 0
+                  ? t('arrears.exemptShort')
+                  : t(personal ? 'arrears.personalShort' : 'dues.monthlyShort', { amount: fmtAmount(monthly) }),
+                // An عنصر who joined later owes from his own first month
+                data.member_id && !inactive && t('dues.since', { month: monthLabel(data.start_month, lng) }),
+              ]}
+            />
           </p>
         </div>
         <DuesYearSelect years={data.years} value={data.year} onChange={onYear} t={t} />
@@ -442,59 +530,63 @@ export function DuesBody({ data, title, bare = false, onYear, onCell = null, sel
       {inactive && (
         <p className="text-sm text-muted-foreground">
           {data.archived_month && summary.owed_total > 0
-            ? t('arrears.archivedOwes', { month: monthLabel(data.archived_month) })
+            ? t('arrears.archivedOwes', { month: monthLabel(data.archived_month, lng) })
             : t('dues.inactive')}
         </p>
       )}
       {children}
 
       {/* Ce que le قائد cherche d'abord : a-t-il encore quelque chose à payer ? */}
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border">
-        <div className="space-y-0.5 bg-card p-3">
-          <p className="text-xs text-muted-foreground">{t('dues.paidIn', { year: data.year })}</p>
-          <p className="text-lg font-bold tabular-nums text-success">{fmtAmount(paidThisYear)}</p>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {paidCount}/12 · {t('dues.paidTotal', { amount: fmtAmount(summary.paid_total) })}
-          </p>
-        </div>
-        <div className="space-y-0.5 bg-card p-3">
-          <p className="text-xs text-muted-foreground">{t('dues.stillOwed')}</p>
-          <p className={cn('text-lg font-bold tabular-nums', summary.owed_total > 0 ? 'text-destructive' : 'text-success')}>
-            {summary.owed_total > 0 ? fmtAmount(summary.owed_total) : t('dues.ok')}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {unpaid.length > 0
+      <div className="grid max-w-xl grid-cols-2 gap-x-6">
+        <Figure
+          className={plain}
+          label={t('dues.paidIn', { year: data.year })}
+          value={fmtAmount(paidThisYear)}
+          context={<MetaParts parts={[`${paidCount}/12`, t('dues.paidTotal', { amount: fmtAmount(summary.paid_total) })]} />}
+        />
+        <Figure
+          className={plain}
+          label={t('dues.stillOwed')}
+          value={
+            <span className={summary.owed_total > 0 ? 'text-destructive' : 'text-success'}>
+              {summary.owed_total > 0 ? fmtAmount(summary.owed_total) : t('dues.ok')}
+            </span>
+          }
+          context={
+            unpaid.length > 0
               ? t('dues.monthsUnpaid', { count: unpaid.length })
-              : t('dues.nothingOwed', { month: monthLabel(currentMonth) })}
-          </p>
-        </div>
+              : t('dues.nothingOwed', { month: monthLabel(currentMonth, lng) })
+          }
+        />
       </div>
 
-      {/* Six across at most inside a dialog: twelve 36px cells do not fit its width */}
-      <ul className={cn('grid grid-cols-4 gap-2 sm:grid-cols-6', !bare && 'lg:grid-cols-12')}>
-        {months.map((m) => (
-          <li key={m} className="flex flex-col items-center gap-1">
-            <span className={cn('text-xs', m === currentMonth ? 'font-semibold text-primary' : 'text-muted-foreground')}>
-              {fmtDueMonth(m, lng)}
-            </span>
-            <DueCell
-              month={m}
-              paid={paid[m]}
-              owed={owed.includes(m)}
-              editable={!!onCell}
-              onToggle={() => onCell(m)}
-              lng={lng}
-              t={t}
-              name=""
-              selected={selected === undefined ? undefined : selected === m}
-            />
-          </li>
-        ))}
-      </ul>
+      {/* As many across as the card or the dialog holds, the names of the months whole */}
+      <div className="@container space-y-3">
+        <ul className="grid grid-cols-4 gap-2 @md:grid-cols-6 @4xl:grid-cols-12">
+          {months.map((m) => (
+            <li key={m}>
+              <DueCell
+                month={m}
+                paid={paid[m]}
+                owed={owed.includes(m)}
+                editable={!!onCell}
+                onToggle={() => onCell(m)}
+                lng={lng}
+                t={t}
+                name=""
+                selected={selected === undefined ? undefined : selected === m}
+                tile
+                current={m === currentMonth}
+              />
+            </li>
+          ))}
+        </ul>
+        <DuesLegend partial={!!data.member_id} t={t} />
+      </div>
 
       {unpaid.length > 0 && (
-        <p className="text-sm text-destructive">
-          <span className="font-medium">{t('dues.unpaidList')}</span> {unpaid.map(monthLabel).join(lng === 'ar' ? '، ' : ', ')}
+        <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
+          <span className="font-medium text-foreground">{t('dues.unpaidList')}</span> {dueMonthsText(unpaid, lng, 'long')}
         </p>
       )}
     </Wrapper>

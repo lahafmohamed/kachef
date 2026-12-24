@@ -49,7 +49,7 @@ export function SelectTrigger({ className, children, icon, ...props }) {
   return (
     <SelectPrimitive.Trigger
       className={cn(
-        'group focus-ring flex h-11 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-3 text-sm shadow-xs',
+        'group focus-ring flex h-11 w-full items-center justify-between gap-2 rounded-lg border border-input bg-card px-3.5 text-sm',
         'transition-colors hover:bg-accent/40 focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50 sm:h-10',
         'data-[placeholder]:text-muted-foreground',
         className
@@ -81,7 +81,7 @@ export function SelectContent({ className, children, position = 'popper', ...pro
         className={cn(
           // max-w caps long option labels on narrow phones — Radix only shifts on
           // collision, it never shrinks the panel by itself
-          'z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] max-w-[min(24rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg',
+          'z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] max-w-[min(24rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl bg-popover text-popover-foreground shadow-lg ring-1 ring-border',
           // Grows out of its trigger, whichever side Radix placed it on
           'origin-(--radix-select-content-transform-origin) data-[state=open]:animate-dialog-in',
           className
@@ -89,7 +89,7 @@ export function SelectContent({ className, children, position = 'popper', ...pro
         {...props}
       >
         <BackDismiss />
-        <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
+        <SelectPrimitive.Viewport className="p-1.5">{children}</SelectPrimitive.Viewport>
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   );
@@ -98,7 +98,7 @@ export function SelectContent({ className, children, position = 'popper', ...pro
 export function SelectLabel({ className, ...props }) {
   return (
     <SelectPrimitive.Label
-      className={cn('px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground', className)}
+      className={cn('px-2.5 py-1.5 text-[0.8125rem] font-medium text-muted-foreground', className)}
       {...props}
     />
   );
@@ -109,10 +109,10 @@ export function SelectItem({ className, children, ...props }) {
     <SelectPrimitive.Item
       className={cn(
         // 44px tall on touch so the list is comfortable to tap
-        'relative flex min-h-11 w-full cursor-pointer select-none items-center gap-2 rounded-md py-2 pe-8 ps-2.5 text-sm outline-none sm:min-h-9',
+        'relative flex min-h-11 w-full cursor-pointer select-none items-center gap-2 rounded-lg py-2 pe-8 ps-3 text-sm outline-none sm:min-h-9',
         '[&>span:first-child]:min-w-0 [&>span:first-child]:truncate',
         'data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground',
-        'data-[state=checked]:font-medium data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+        'data-[state=checked]:font-semibold data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
         className
       )}
       {...props}

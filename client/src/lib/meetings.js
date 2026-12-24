@@ -13,25 +13,12 @@ export const MEETING_KINDS = ['leaders', 'branch', 'amana', 'other'];
 export const LEGACY_MEETING_KINDS = ['prep', 'review', 'parents'];
 export const DECISION_STATUSES = ['open', 'done', 'dropped'];
 
-// A tint per kind, so a meeting with the parents reads apart from the leaders' own
-export const MEETING_KIND_BADGE = {
-  leaders: 'default',
-  branch: 'secondary',
-  amana: 'secondary',
-  prep: 'info',
-  review: 'warning',
-  parents: 'success',
-  other: 'outline',
-};
-
 /** The فرق a meeting is about, by name — [] for the whole فوج */
 export const meetingBranchNames = (m, lng) => (m.branches || []).map((b) => branchName(b, lng));
 
 /** «الأشبال، الطلائع», or the whole-فوج word when no فرقة is named */
 export const meetingScope = (m, lng, t) =>
   meetingBranchNames(m, lng).join(lng === 'ar' ? '، ' : ', ') || t('meeting.wholeGroup');
-
-export const DECISION_BADGE = { open: 'outline', done: 'success', dropped: 'secondary' };
 
 /** قسم الفتيات says it in the feminine (رئيسة الاجتماع، الحاضرات); a key without its …F twin falls back */
 export const gendered = (t, key, section, opts) => t(isFeminine(section) ? [`${key}F`, key] : key, opts);

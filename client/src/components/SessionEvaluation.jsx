@@ -8,7 +8,7 @@ import { useFetch } from '../hooks';
 import { fmtDate } from '../utils';
 import { evalText, fmtScore, gradeOf, groupByAxis, scaleKey, SCALE, scoreTone } from '../lib/evaluations';
 import {
-  Badge,
+  Avatar,
   Button,
   Card,
   CardContent,
@@ -18,8 +18,12 @@ import {
   cn,
   EmptyState,
   ErrorState,
+  Figure,
+  Figures,
+  IconTile,
+  ITEM_LINE,
   Label,
-  SegmentedControl,
+  Sep,
   Skeleton,
   Textarea,
   useConfirm,
@@ -35,6 +39,9 @@ import {
 const TEXT_MAX = 2000;
 // Evaluators shown before «show all»: a camp can have sixty قادة, a نشاط has a few
 const EVALUATORS_SHOWN = 12;
+
+// Marks are read in ink; only a weak one takes a colour, since it is the one to talk about
+const markInk = (v) => (v != null && v < 2.5 ? scoreTone(v).text : 'text-foreground');
 
 // What is being evaluated: a نشاط («session») or a camp or course («event», with its kind).
 // The wording follows it: eval.event.formTitle_course, then eval.event.formTitle, then
@@ -186,25 +193,11 @@ function Evaluation({ path, date, onChange }) {
     <>
       {!data.open && (
         <Card>
-          <CardContent className="flex items-start gap-3 p-4 text-sm sm:p-5">
-            <IconClock className="mt-0.5 h-4 w-4 text-muted-foreground" />
-            <span>{tt('notOpen', { date: fmtDate(date) })}</span>
-          </CardContent>
-        </Card>
-      )}
-
-      {offer && (
-        <Card>
-          <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4 sm:p-5">
-            <div className="flex min-w-0 grow basis-60 items-center gap-3">
-              <span className="bg-brand-soft flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-primary">
-                <IconStar className="h-5 w-5" />
-              </span>
-              <p className="min-w-0 text-sm">{tt('adminOffer')}</p>
-            </div>
-            <Button size="sm" onClick={() => setEditing(true)} className="w-full sm:w-auto">
-              {t('eval.start')}
-            </Button>
+          <CardContent className="flex items-center gap-3 p-4 text-[0.9375rem] sm:p-5 sm:text-sm">
+            <IconTile tint={3}>
+              <IconClock />
+            </IconTile>
+            <span className="min-w-0">{tt('notOpen', { date: fmtDate(date) })}</span>
           </CardContent>
         </Card>
       )}
@@ -219,7 +212,25 @@ function Evaluation({ path, date, onChange }) {
         />
       )}
 
+      <ResultFigures data={data} />
+
       {data.mine && !showForm && <MineCard mine={data.mine} onEdit={() => setEditing(true)} onWithdraw={withdraw} />}
+
+      {offer && (
+        <Card>
+          <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4 sm:p-5">
+            <div className="flex min-w-0 grow basis-60 items-center gap-3">
+              <IconTile tint={1}>
+                <IconStar />
+              </IconTile>
+              <p className="min-w-0 text-[0.9375rem] leading-snug sm:text-sm">{tt('adminOffer')}</p>
+            </div>
+            <Button variant="outline" onClick={() => setEditing(true)} className="w-full sm:w-auto">
+              {t('eval.start')}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       <ResultsCard data={data} />
 
@@ -234,7 +245,7 @@ function Evaluation({ path, date, onChange }) {
 function ScaleLegend() {
   const { t } = useTranslation();
   return (
-    <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+    <p className="flex flex-wrap gap-x-3 gap-y-1 text-[0.8125rem] text-muted-foreground">
       {SCALE.map((n) => (
         <span key={n} className="whitespace-nowrap">
           <span className="font-semibold tabular-nums text-foreground">{n}</span> {t(scaleKey(n))}
@@ -264,6 +275,7 @@ function EvaluationForm({ form, mine, path, onSaved, onCancel }) {
   const [saving, setSaving] = useState(false);
   const scoreItems = live.filter((it) => it.type === 'score');
   const scored = scoreItems.filter((it) => answers[it.id] !== null).length;
+  const docked = !!onCancel || Object.values(answers).some(Boolean);
   const set = (id, v) => setAnswers((a) => ({ ...a, [id]: v }));
 
   async function save(e) {
@@ -292,74 +304,85 @@ function EvaluationForm({ form, mine, path, onSaved, onCancel }) {
 
   return (
     <Card>
-      <CardHeader className="gap-2">
-        <CardTitle className="flex items-center gap-2">
-          <IconStar className="h-4 w-4 text-primary" />
-          {mine ? t('eval.editTitle') : tt('formTitle')}
-        </CardTitle>
+      <CardHeader className="gap-1.5">
+        <CardTitle>{mine ? t('eval.editTitle') : tt('formTitle')}</CardTitle>
         <CardDescription>
           {t('eval.formIntro')} <bdi className="font-medium text-foreground">{evalText(form, 'name', lng)}</bdi>
         </CardDescription>
         <ScaleLegend />
       </CardHeader>
       <form onSubmit={save}>
-        <div className="border-t border-border">
-          {groupByAxis(live).map((g, gi) => (
-            <section
-              key={g.axis?.id ?? `g${gi}`}
-              aria-labelledby={g.axis ? `eval-axis-${g.axis.id}` : undefined}
-            >
-              {g.axis && (
-                <h3
-                  id={`eval-axis-${g.axis.id}`}
-                  dir="auto"
-                  className="border-b border-border bg-muted/40 px-4 py-2 text-sm font-semibold sm:px-5"
-                >
-                  {evalText(g.axis, 'label', lng)}
-                </h3>
+        {groupByAxis(live).map((g, gi) => (
+          <section key={g.axis?.id ?? `g${gi}`} aria-labelledby={g.axis ? `eval-axis-${g.axis.id}` : undefined}>
+            {g.axis && (
+              <h3 id={`eval-axis-${g.axis.id}`} className="px-4 pt-6 pb-0.5 text-sm font-semibold sm:px-5">
+                <bdi>{evalText(g.axis, 'label', lng)}</bdi>
+              </h3>
+            )}
+            <ul className="[--line-start:1rem] sm:[--line-start:1.25rem]">
+              {g.items.map((it) =>
+                it.type === 'score' ? (
+                  <ScoreRow key={it.id} item={it} value={answers[it.id]} onChange={(v) => set(it.id, v)} />
+                ) : (
+                  <li key={it.id} className={cn(ITEM_LINE, 'space-y-2 px-4 py-4 sm:px-5')}>
+                    <Label htmlFor={`eval-text-${it.id}`} className="text-[0.9375rem] font-normal">
+                      <bdi>{evalText(it, 'label', lng)}</bdi>
+                    </Label>
+                    <Textarea
+                      id={`eval-text-${it.id}`}
+                      dir="auto"
+                      rows={2}
+                      maxLength={TEXT_MAX}
+                      value={answers[it.id]}
+                      onChange={(e) => set(it.id, e.target.value)}
+                      placeholder={t('eval.textPlaceholder')}
+                    />
+                  </li>
+                )
               )}
-              <ul className="divide-y divide-border border-b border-border">
-                {g.items.map((it) =>
-                  it.type === 'score' ? (
-                    <ScoreRow key={it.id} item={it} value={answers[it.id]} onChange={(v) => set(it.id, v)} />
-                  ) : (
-                    <li key={it.id} className="space-y-2 px-4 py-3.5 sm:px-5">
-                      <Label htmlFor={`eval-text-${it.id}`} dir="auto" className="block">
-                        {evalText(it, 'label', lng)}
-                      </Label>
-                      <Textarea
-                        id={`eval-text-${it.id}`}
-                        dir="auto"
-                        rows={2}
-                        maxLength={TEXT_MAX}
-                        value={answers[it.id]}
-                        onChange={(e) => set(it.id, e.target.value)}
-                        placeholder={t('eval.textPlaceholder')}
-                      />
-                    </li>
-                  )
-                )}
-              </ul>
-            </section>
-          ))}
-        </div>
-        {/* Sticky on a phone: thirteen indicators push Save a few screens down. One line
-            there, so the count shrinks to «2/13» and says the rest to screen readers */}
-        <div className="sticky bottom-[calc(var(--bottomnav-h)+0.5rem)] z-10 m-3 flex items-center gap-3 rounded-lg border border-border bg-card p-2 lg:static lg:m-0 lg:rounded-none lg:border-0 lg:bg-transparent lg:px-5 lg:py-4">
-          <Button type="submit" loading={saving} disabled={!scored} className="flex-1 sm:flex-none">
-            {t(mine ? 'eval.saveChanges' : 'eval.save')}
-          </Button>
-          {onCancel && (
-            <Button type="button" variant="ghost" onClick={onCancel}>
-              {t('common.cancel')}
-            </Button>
+            </ul>
+          </section>
+        ))}
+        {/* Thirteen indicators push Save a few screens down: on a phone its bar takes the tab
+            bar's place, as the call's does (data-dock in index.css), once there is something
+            to save or to cancel — a قائد who only came to look keeps his tabs. One line
+            there, so the count shrinks to «2/13» and says the rest to screen readers, and
+            the button keeps its verb alone */}
+        <div
+          data-dock={docked ? '' : undefined}
+          className={cn(
+            'pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] lg:static lg:p-0',
+            !docked && 'max-lg:hidden'
           )}
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums sm:ms-auto" role="status">
-            <span aria-hidden="true" className="px-1 sm:hidden" dir="ltr">
-              {scored}/{scoreItems.length}
-            </span>
-            <span className="max-sm:sr-only">{t('eval.progress', { done: scored, total: scoreItems.length })}</span>
-          </span>
+        >
+          <div aria-hidden="true" className="absolute inset-x-0 -top-6 bottom-0 -z-10 bg-linear-to-t from-(--bar-fade) from-55% to-transparent lg:hidden" />
+          <div className="pointer-events-auto mx-auto flex max-w-md items-center gap-2 rounded-[1.5rem] bg-card p-2 ps-4 shadow-lg ring-1 ring-border/80 sm:max-w-2xl lg:max-w-none lg:rounded-none lg:bg-transparent lg:p-5 lg:pt-3 lg:shadow-none lg:ring-0">
+            <div className="me-auto min-w-11 space-y-1.5 pe-1 sm:min-w-56" role="status">
+              <p className="text-[0.8125rem] leading-none tabular-nums">
+                <span aria-hidden="true" className="font-semibold sm:hidden" dir="ltr">
+                  {scored}/{scoreItems.length}
+                </span>
+                <span className="text-muted-foreground max-sm:sr-only">
+                  {t('eval.progress', { done: scored, total: scoreItems.length })}
+                </span>
+              </p>
+              <span aria-hidden="true" className="block h-1 overflow-hidden rounded-full bg-foreground/10">
+                <span
+                  className="block h-full rounded-full bg-sun transition-[width] duration-200"
+                  style={{ width: `${(100 * scored) / (scoreItems.length || 1)}%` }}
+                />
+              </span>
+            </div>
+            {onCancel && (
+              <Button type="button" variant="ghost" className="max-sm:px-3" onClick={onCancel}>
+                {t('common.cancel')}
+              </Button>
+            )}
+            <Button type="submit" loading={saving} disabled={!scored} className="max-sm:flex-1 max-sm:px-3">
+              <span className="sm:hidden">{t('common.save')}</span>
+              <span className="max-sm:hidden">{t(mine ? 'eval.saveChanges' : 'eval.save')}</span>
+            </Button>
+          </div>
         </div>
       </form>
     </Card>
@@ -367,44 +390,44 @@ function EvaluationForm({ form, mine, path, onSaved, onCancel }) {
 }
 
 /**
- * One مؤشر: its wording, the word of the mark given, and 1–5. Tapping the mark again
- * takes it back — «no opinion» on something that did not happen in this نشاط.
+ * One مؤشر: its wording, the word of the mark given, and 1–5 wide enough for a thumb, the
+ * chosen one in ink. Tapping the mark again takes it back — «no opinion» on something that
+ * did not happen in this نشاط.
  */
 function ScoreRow({ item, value, onChange }) {
   const { t, i18n } = useTranslation();
   const label = evalText(item, 'label', i18n.language);
   const word = value ? t(scaleKey(value)) : t('eval.notRated');
   return (
-    <li className="flex flex-col gap-2.5 px-4 py-3.5 sm:flex-row sm:items-center sm:gap-4 sm:px-5">
+    <li className={cn(ITEM_LINE, 'flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:gap-5 sm:px-5 sm:py-3')}>
       <div className="flex min-w-0 flex-1 items-baseline justify-between gap-3">
-        <p className="text-sm" dir="auto">
-          {label}
+        <p className="text-[0.9375rem] leading-snug">
+          <bdi>{label}</bdi>
         </p>
         <span
-          className={cn(
-            'shrink-0 text-xs font-medium sm:w-20 sm:text-end',
-            value ? scoreTone(value).text : 'text-muted-foreground'
-          )}
+          className={cn('shrink-0 text-[0.8125rem] sm:w-20 sm:text-end', value ? 'font-semibold' : 'text-muted-foreground')}
           aria-hidden="true"
         >
           {word}
         </span>
       </div>
-      <SegmentedControl
-        className="flex w-full sm:w-auto sm:[&>button]:w-11"
-        label={label}
-        value={value}
-        onChange={(v) => onChange(v === value ? null : v)}
-        options={SCALE.map((n) => ({
-          value: n,
-          label: (
-            <>
-              <span className="tabular-nums">{n}</span>
-              <span className="sr-only"> — {t(scaleKey(n))}</span>
-            </>
-          ),
-        }))}
-      />
+      <div role="group" aria-label={label} className="grid grid-cols-5 gap-1.5 sm:flex">
+        {SCALE.map((n) => (
+          <button
+            key={n}
+            type="button"
+            aria-pressed={n === value}
+            onClick={() => onChange(n === value ? null : n)}
+            className={cn(
+              'focus-ring h-12 cursor-pointer rounded-xl text-base font-semibold tabular-nums transition-[color,background-color,scale] duration-150 active:scale-[0.97] sm:h-10 sm:w-12 sm:text-sm',
+              n === value ? 'bg-foreground text-background' : 'bg-field text-muted-foreground hover:bg-secondary hover:text-foreground'
+            )}
+          >
+            {n}
+            <span className="sr-only"> — {t(scaleKey(n))}</span>
+          </button>
+        ))}
+      </div>
     </li>
   );
 }
@@ -418,12 +441,12 @@ function MineCard({ mine, onEdit, onWithdraw }) {
         {/* basis-60: on a phone the buttons go under the sentence instead of
             squeezing it to one word per line */}
         <div className="flex min-w-0 grow basis-60 items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-success-soft text-success">
-            <IconCheck className="h-5 w-5" />
-          </span>
+          <IconTile tint={2}>
+            <IconCheck />
+          </IconTile>
           <div className="min-w-0">
-            <p className="text-sm font-semibold">{tt('mineDone')}</p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[1.0625rem] leading-snug font-medium sm:text-[0.9375rem]">{tt('mineDone')}</p>
+            <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">
               {t('eval.mineMeta', { date: fmtDate(mine.updated_at) })}{' '}
               <span dir="ltr" className="font-medium tabular-nums text-foreground">
                 {fmtScore(mine.average, i18n.language)}/5
@@ -452,51 +475,60 @@ function MineCard({ mine, onEdit, onWithdraw }) {
   );
 }
 
-/** «4.3 /5  جيد جدًا» — the number reads left-to-right on an Arabic screen too. */
-function ScoreBig({ value }) {
+const hasFigures = (r) => !!r?.count && r.average !== null;
+
+/** What everyone comes for: the average and its word, then how many قادة it stands on. */
+function ResultFigures({ data }) {
   const { t, i18n } = useTranslation();
-  const tone = scoreTone(value);
+  const r = data.results;
+  if (!hasFigures(r)) return null;
+  const done = data.participants.filter((p) => p.done).length;
   return (
-    <div className="flex items-center gap-2.5">
-      <span dir="ltr" className="flex items-baseline gap-1">
-        <span className={cn('text-4xl font-bold leading-none tracking-tight tabular-nums', tone.text)}>
-          {fmtScore(value, i18n.language)}
-        </span>
-        <span className="text-sm text-muted-foreground">/5</span>
-      </span>
-      <Badge variant={tone.badge}>{t(scaleKey(gradeOf(value)))}</Badge>
-    </div>
+    <Figures>
+      <Figure
+        label={t('eval.resultsTitle')}
+        // The number reads left-to-right on an Arabic screen too
+        value={
+          <span dir="ltr">
+            {fmtScore(r.average, i18n.language)}
+            <span className="text-base font-medium tracking-normal text-muted-foreground"> /5</span>
+          </span>
+        }
+        context={<span className={cn('font-medium', markInk(r.average))}>{t(scaleKey(gradeOf(r.average)))}</span>}
+      />
+      <Figure
+        label={t('eval.evaluators')}
+        value={done}
+        unit={t('session.ofTotal', { total: data.participants.length })}
+      />
+    </Figures>
   );
 }
 
-function Participants({ list }) {
+// `counted`: the figures above already say how many
+function Participants({ list, counted }) {
   const { t } = useTranslation();
   const tt = useEvalT();
   const [all, setAll] = useState(false);
   const done = list.filter((p) => p.done).length;
   if (list.length === 0) return <p className="text-sm text-muted-foreground">{tt('noParticipants')}</p>;
-  // A long list (a camp's or a course's قادة) puts those who rated first, and shows a
-  // dozen until asked — a few more never hide behind a button
+  // Those who rated first. A long list (a camp's or a course's قادة) shows a dozen until
+  // asked — a few more never hide behind a button
   const long = list.length > EVALUATORS_SHOWN + 3;
-  const ordered = long ? [...list.filter((p) => p.done), ...list.filter((p) => !p.done)] : list;
+  const ordered = [...list.filter((p) => p.done), ...list.filter((p) => !p.done)];
   const shown = long && !all ? ordered.slice(0, EVALUATORS_SHOWN) : ordered;
   return (
     <div className="space-y-2">
-      <p className="text-sm font-medium tabular-nums">{t('eval.participation', { done, total: list.length })}</p>
-      <ul className="flex flex-wrap gap-1.5">
+      <h3 className="text-sm font-semibold tabular-nums">
+        {counted ? t('eval.evaluators') : t('eval.participation', { done, total: list.length })}
+      </h3>
+      <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[0.8125rem]">
         {shown.map((p, i) => (
           <li
             key={p.leader_id ?? `x${i}`}
-            className={cn(
-              'inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs',
-              p.done ? 'border-border bg-card' : 'border-dashed border-border text-muted-foreground'
-            )}
+            className={cn('inline-flex items-center gap-1.5', !p.done && 'text-muted-foreground')}
           >
-            {p.done ? (
-              <IconCheck className="h-3.5 w-3.5 text-success" />
-            ) : (
-              <IconClock className="h-3.5 w-3.5" />
-            )}
+            {p.done ? <IconCheck className="size-3.5 text-success" /> : <IconClock className="size-3.5" />}
             <bdi>{p.name}</bdi>
             <span className="sr-only">— {t(p.done ? 'eval.didEvaluate' : 'eval.notYet')}</span>
           </li>
@@ -506,7 +538,7 @@ function Participants({ list }) {
             <button
               type="button"
               onClick={() => setAll(true)}
-              className="focus-ring inline-flex min-h-11 cursor-pointer items-center rounded-full px-2.5 py-1 text-xs font-medium text-primary hover:underline sm:min-h-8"
+              className="focus-ring inline-flex min-h-11 cursor-pointer items-center rounded font-medium text-primary hover:underline sm:min-h-0"
             >
               {t('eval.showAllEvaluators', { count: ordered.length - shown.length })}
             </button>
@@ -531,21 +563,17 @@ function ResultsCard({ data }) {
 
   return (
     <Card>
-      <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1">
-          <CardTitle>{t('eval.resultsTitle')}</CardTitle>
-          <CardDescription>
-            <bdi>{evalText(data.form, 'name', lng)}</bdi>
-          </CardDescription>
-        </div>
-        {r?.count > 0 && r.average !== null && <ScoreBig value={r.average} />}
+      <CardHeader>
+        <CardTitle>{t('eval.resultsTitle')}</CardTitle>
+        <CardDescription>
+          <bdi>{evalText(data.form, 'name', lng)}</bdi>
+        </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-5">
-        <Participants list={data.participants} />
+      <CardContent className="space-y-6">
+        <Participants list={data.participants} counted={hasFigures(r)} />
 
         {data.results_forbidden || data.results_hidden ? (
-          <p className="flex items-start gap-2 rounded-lg bg-muted/50 px-3 py-2.5 text-sm text-muted-foreground">
-            <IconStar className="mt-0.5 h-4 w-4 shrink-0" />
+          <p className="rounded-xl bg-field px-4 py-3 text-sm text-muted-foreground">
             {/* No right to the results at all, or not before one's own marks */}
             {t(data.results_forbidden ? 'eval.resultsForbidden' : 'eval.hiddenUntilYours')}
           </p>
@@ -558,13 +586,11 @@ function ResultsCard({ data }) {
               return (
                 <section key={g.axis?.id ?? `g${gi}`} className="space-y-1">
                   {g.axis && (
-                    <div className="flex items-baseline justify-between gap-3 border-b border-border pb-1.5">
-                      <h3 className="text-sm font-semibold" dir="auto">
-                        {evalText(g.axis, 'label', lng)}
+                    <div className="flex items-baseline justify-between gap-3">
+                      <h3 className="text-sm font-semibold">
+                        <bdi>{evalText(g.axis, 'label', lng)}</bdi>
                       </h3>
-                      <span className={cn('text-sm font-semibold tabular-nums', scoreTone(axisAvg).text)}>
-                        {fmtScore(axisAvg, lng)}
-                      </span>
+                      <span className="text-[0.8125rem] tabular-nums text-muted-foreground">{fmtScore(axisAvg, lng)}</span>
                     </div>
                   )}
                   <ul>
@@ -577,24 +603,22 @@ function ResultsCard({ data }) {
             })}
 
             {texts.length > 0 && (
-              <section className="space-y-4 border-t border-border pt-4">
+              <section className="space-y-6">
                 {texts.map((it) => (
                   <div key={it.id} className="space-y-2">
-                    <h3 className="text-sm font-semibold" dir="auto">
-                      {evalText(it, 'label', lng)}
+                    <h3 className="text-sm font-semibold">
+                      <bdi>{evalText(it, 'label', lng)}</bdi>
                     </h3>
-                    <ul className="space-y-2">
+                    <ul className="divide-y divide-border rounded-xl bg-field px-4">
                       {stat(it.id).texts.map((x, i) => (
-                        <li
-                          key={i}
-                          dir="auto"
-                          className="whitespace-pre-wrap rounded-lg bg-muted/50 px-3 py-2 text-sm [overflow-wrap:anywhere]"
-                        >
-                          {x.text}
+                        <li key={i} className="py-3 text-sm">
+                          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                            <bdi>{x.text}</bdi>
+                          </p>
                           {x.leader_name && (
-                            <span className="mt-1 block text-xs text-muted-foreground">
-                              — <bdi>{x.leader_name}</bdi>
-                            </span>
+                            <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">
+                              <bdi>{x.leader_name}</bdi>
+                            </p>
                           )}
                         </li>
                       ))}
@@ -607,7 +631,7 @@ function ResultsCard({ data }) {
         )}
 
         {!data.can_evaluate && data.open && !data.mine && (
-          <p className="text-xs text-muted-foreground">{tt('whoEvaluates')}</p>
+          <p className="text-[0.8125rem] text-muted-foreground">{tt('whoEvaluates')}</p>
         )}
       </CardContent>
     </Card>
@@ -616,27 +640,25 @@ function ResultsCard({ data }) {
 
 /**
  * One مؤشر's average: the wording, then a bar on a phone (the number beside the
- * wording), or wording | bar | number on one line from sm up.
+ * wording), or wording | bar | number on one line from sm up. One colour for every bar:
+ * their lengths are what is compared.
  */
 function ResultRow({ item, stat, total }) {
   const { t, i18n } = useTranslation();
-  const tone = scoreTone(stat.average);
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_10rem_2.5rem]">
-      <p className="text-sm" dir="auto">
-        {evalText(item, 'label', i18n.language)}
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_12rem_2.5rem] sm:gap-x-5">
+      <p className="text-[0.9375rem] leading-snug sm:text-sm">
+        <bdi>{evalText(item, 'label', i18n.language)}</bdi>
         {!!item.archived && (
-          <Badge variant="outline" className="ms-2 align-middle">
-            {t('eval.archivedItem')}
-          </Badge>
+          <span className="text-[0.8125rem] text-muted-foreground"><Sep />{t('eval.archivedItem')}</span>
         )}
       </p>
-      <span className={cn('text-end text-sm font-semibold tabular-nums sm:col-start-3 sm:row-start-1', tone.text)}>
+      <span className={cn('text-end text-sm font-semibold tabular-nums sm:col-start-3 sm:row-start-1', markInk(stat.average))}>
         {fmtScore(stat.average, i18n.language)}
       </span>
       <div className="col-span-2 flex items-center gap-2 sm:col-span-1 sm:col-start-2 sm:row-start-1">
-        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-          <div className={cn('h-full rounded-full', tone.bar)} style={{ width: `${(stat.average / 5) * 100}%` }} />
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
+          <div className="h-full rounded-full bg-primary" style={{ width: `${(stat.average / 5) * 100}%` }} />
         </div>
         {/* Some left it blank: say on how many marks the average stands */}
         {stat.count < total && (
@@ -651,18 +673,16 @@ function ResultRow({ item, stat, total }) {
 function ByLeaderCard({ form, list, onDelete }) {
   const { t } = useTranslation();
   return (
-    <Card>
-      <CardHeader>
+    <Card className="pb-2">
+      <CardHeader className="pb-1.5 sm:pb-1.5">
         <CardTitle>{t('eval.byLeader')}</CardTitle>
         <CardDescription>{t('eval.byLeaderHint')}</CardDescription>
       </CardHeader>
-      <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-        <ul className="divide-y divide-border border-t border-border">
-          {list.map((e) => (
-            <ByLeaderRow key={e.id} e={e} form={form} onDelete={onDelete && (() => onDelete(e))} />
-          ))}
-        </ul>
-      </CardContent>
+      <ul className="[--line-start:4.25rem] sm:[--line-start:4.5rem]">
+        {list.map((e) => (
+          <ByLeaderRow key={e.id} e={e} form={form} onDelete={onDelete && (() => onDelete(e))} />
+        ))}
+      </ul>
     </Card>
   );
 }
@@ -671,25 +691,26 @@ function ByLeaderRow({ e, form, onDelete }) {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
   const [open, setOpen] = useState(false);
-  const tone = scoreTone(e.average);
   const answered = form.items.filter((it) => it.type !== 'axis' && e.answers[it.id]);
   return (
-    <li>
-      <div className="flex items-center gap-2 px-4 py-2 sm:px-5">
+    <li className={ITEM_LINE}>
+      <div className="flex min-h-15 items-center gap-1 px-4 py-2 sm:px-5">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
           className="focus-ring flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg text-start"
         >
+          <Avatar name={e.leader_name} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">
+            <span className="block text-[1.0625rem] leading-snug font-medium sm:text-[0.9375rem]">
               <bdi>{e.leader_name}</bdi>
             </span>
-            <span className="block text-xs text-muted-foreground">{fmtDate(e.updated_at)}</span>
+            <span className="mt-0.5 block text-[0.8125rem] tabular-nums text-muted-foreground">{fmtDate(e.updated_at)}</span>
           </span>
-          <span dir="ltr" className={cn('text-sm font-semibold tabular-nums', tone.text)}>
+          <span dir="ltr" className={cn('text-sm font-semibold tabular-nums', markInk(e.average))}>
             {fmtScore(e.average, lng)}
+            <span className="font-normal text-muted-foreground">/5</span>
           </span>
           <IconChevronDown
             className={cn('text-muted-foreground transition-[rotate] duration-200', open && 'rotate-180')}
@@ -707,21 +728,21 @@ function ByLeaderRow({ e, form, onDelete }) {
         )}
       </div>
       {open && (
-        <ul className="space-y-1.5 px-4 pb-3 sm:px-5">
+        <ul className="mx-4 mb-3 space-y-2.5 rounded-xl bg-field px-4 py-3.5 sm:mx-5">
           {answered.map((it) => {
             const a = e.answers[it.id];
             return (
-              <li key={it.id} className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0 text-muted-foreground" dir="auto">
-                  {evalText(it, 'label', lng)}
+              <li key={it.id} className="flex items-baseline justify-between gap-4 text-sm">
+                <span className="min-w-0 text-muted-foreground">
+                  <bdi>{evalText(it, 'label', lng)}</bdi>
                 </span>
                 {it.type === 'score' ? (
-                  <span className={cn('shrink-0 font-medium tabular-nums', scoreTone(a.score).text)}>
-                    {a.score} · {t(scaleKey(a.score))}
+                  <span className={cn('shrink-0 font-medium tabular-nums', markInk(a.score))}>
+                    {a.score}<Sep />{t(scaleKey(a.score))}
                   </span>
                 ) : (
-                  <span className="max-w-[60%] whitespace-pre-wrap text-end [overflow-wrap:anywhere]" dir="auto">
-                    {a.text}
+                  <span className="max-w-[60%] whitespace-pre-wrap text-end [overflow-wrap:anywhere]">
+                    <bdi>{a.text}</bdi>
                   </span>
                 )}
               </li>

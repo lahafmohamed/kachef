@@ -5,14 +5,15 @@ import { fmtDueMonth } from './LeaderDues';
 import { activityTypeKey, branchName, fmtAmount, fmtDate, fmtTime } from '../utils';
 import { toISO } from '../lib/date';
 import {
-  Badge,
   Card,
   cn,
   EmptyState,
   ErrorState,
+  ITEM_LINE,
+  MetaParts,
+  Sep,
   Skeleton,
   IconArrow,
-  IconCalendar,
   IconCamera,
   IconClock,
   IconCoins,
@@ -32,7 +33,7 @@ import {
  * Historique d'une séance : qui l'a créée, et qui y a changé quoi, quand
  * (GET /api/sessions/:id/history). Le serveur lit le journal d'audit, regroupe les
  * pointages d'un même compte, et cache ce que la page cache à ce lecteur (montants,
- * éléments d'une branche qu'il ne voit pas). Chaque ligne : le compte, ce qui a changé,
+ * éléments d'une branche qu'il ne voit pas). Chaque ligne : ce qui a changé, le compte et
  * l'heure, puis le détail « avant → après ».
  */
 
@@ -107,9 +108,9 @@ const TYPE_ICONS = {
 };
 const FILE_ICONS = { image: IconCamera, pdf: IconFileText, excel: IconFileSheet };
 const STATUS = {
-  present: ['success', 'session.present'],
-  absent: ['destructive', 'session.absent'],
-  excused: ['warning', 'session.excused'],
+  present: ['', 'session.present'],
+  absent: ['text-destructive', 'session.absent'],
+  excused: ['text-warning', 'session.excused'],
 };
 // Above this many rows a line folds, keeping the first ones
 const FOLD_AT = 6;
@@ -151,10 +152,11 @@ function Change({ from, to }) {
   );
 }
 
-function StatusValue({ status, badge }) {
+// `now`: what it became — an absence and an excuse carry their colour, what it was stays quiet
+function StatusValue({ status, now }) {
   const { t } = useTranslation();
-  const [variant, key] = STATUS[status] || ['outline', 'session.unmarked'];
-  return badge ? <Badge variant={variant}>{t(key)}</Badge> : <span>{t(key)}</span>;
+  const [ink, key] = STATUS[status] || ['', 'session.unmarked'];
+  return <span className={now ? ink : undefined}>{t(key)}</span>;
 }
 
 // A field of the séance as it reads on its page
@@ -230,7 +232,7 @@ function HistoryRow({ r, type, mixed, kind }) {
             to={r.to ? t(`followup.reason.${r.to}`) : t('history.none')}
           />
         ) : (
-          <Change from={<StatusValue status={r.from} />} to={<StatusValue status={r.to} badge />} />
+          <Change from={<StatusValue status={r.from} />} to={<StatusValue status={r.to} now />} />
         );
       break;
     case 'counts':
@@ -249,20 +251,25 @@ function HistoryRow({ r, type, mixed, kind }) {
     case 'animators':
       subject = <bdi>{s.name || unknown}</bdi>;
       if (kind === 'leaders')
-        change = <Change from={<StatusValue status={r.from?.status} />} to={<StatusValue status={r.to?.status} badge />} />;
+        change = <Change from={<StatusValue status={r.from?.status} />} to={<StatusValue status={r.to?.status} now />} />;
       else if (added(r))
         change = (
           <Change
             from={t('history.none')}
             to={
-              <span className="inline-flex flex-wrap items-center gap-1.5">
+              <>
                 {t('session.helper')}
-                {r.to.status && <StatusValue status={r.to.status} badge />}
-              </span>
+                {r.to.status && (
+                  <>
+                    <Sep />
+                    <StatusValue status={r.to.status} now />
+                  </>
+                )}
+              </>
             }
           />
         );
-      else if (!gone) change = <Change from={<StatusValue status={r.from.status} />} to={<StatusValue status={r.to.status} badge />} />;
+      else if (!gone) change = <Change from={<StatusValue status={r.from.status} />} to={<StatusValue status={r.to.status} now />} />;
       break;
     case 'files': {
       const Icon = FILE_ICONS[s.kind] || IconFileText;
@@ -297,7 +304,7 @@ function HistoryRow({ r, type, mixed, kind }) {
       subject = <bdi>{s.name || unknown}</bdi>;
       change = (
         <span className="tabular-nums">
-          {fmtDueMonth(s.month, lng, 'long')} {s.month.slice(0, 4)} · <bdi>{fmtAmount(r.to ?? r.from)}</bdi>
+          {fmtDueMonth(s.month, lng, 'long')} {s.month.slice(0, 4)}<Sep /><bdi>{fmtAmount(r.to ?? r.from)}</bdi>
         </span>
       );
       break;
@@ -319,12 +326,12 @@ function HistoryRow({ r, type, mixed, kind }) {
         {(change || mark) && (
           <span className={cn('ms-auto inline-flex flex-wrap items-center gap-x-2 gap-y-0.5', gone && 'text-muted-foreground')}>
             {change && <span className={cn(gone && 'line-through decoration-muted-foreground/60')}>{change}</span>}
-            {mark && <span className="text-xs text-muted-foreground">{mark}</span>}
+            {mark && <span className="text-muted-foreground">{mark}</span>}
           </span>
         )}
       </div>
       {notes.map(([label, value], i) => (
-        <p key={i} className="mt-0.5 text-xs text-muted-foreground">
+        <p key={i} className="mt-0.5 text-[0.8125rem] text-muted-foreground">
           {label && t('history.noteLabel', { label })}
           {value}
         </p>
@@ -344,34 +351,35 @@ function HistoryItem({ item, kind }) {
   const mixed = rows.some(added) && rows.some(removed);
   const count = itemCount(item);
   return (
-    <li className="flex gap-3 px-4 py-3 sm:px-5">
+    <li className={cn(ITEM_LINE, 'flex gap-3 px-4 py-3.5 sm:px-5')}>
       <span
         aria-hidden="true"
-        className={cn(
-          'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full',
-          item.type === 'created' ? 'bg-primary-soft text-primary' : 'bg-secondary text-muted-foreground'
-        )}
+        className="flex size-10.5 shrink-0 items-center justify-center rounded-[0.8125rem] bg-field text-muted-foreground"
       >
-        <Icon className="h-4 w-4" />
+        <Icon className="size-5" />
       </span>
       {/* A readable measure on wide screens: a value 900px away from its name loses it */}
       <div className="min-w-0 flex-1 sm:max-w-2xl">
-        <div className="flex items-baseline gap-2">
-          {/* Who: the account, as the admin named it */}
-          <p className="min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere]">
-            <bdi>{item.actor || t('history.unknown')}</bdi>
-          </p>
-          <time dateTime={d.toISOString()} className="shrink-0 text-xs tabular-nums text-muted-foreground">
-            {fmtClock(d, i18n.language)}
-          </time>
-        </div>
-        <p className="text-sm text-muted-foreground">
+        {/* What first: in one evening the same قائد signs ten lines, and what he did is
+            what tells them apart */}
+        <p className="text-[1.0625rem] leading-snug font-medium sm:text-[0.9375rem]">
           {itemLabel(item, t, kind)}
-          {count > 1 && <span className="tabular-nums"> · {count}</span>}
+          {count > 1 && <span className="font-normal tabular-nums text-muted-foreground"><Sep />{count}</span>}
         </p>
-        {item.vague && <p className="mt-1 text-xs text-muted-foreground">{t('history.noDetail')}</p>}
+        <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+          <MetaParts
+            parts={[
+              // The account, as the admin named it
+              <span className="text-foreground">{item.actor || t('history.unknown')}</span>,
+              <time dateTime={d.toISOString()} className="tabular-nums">
+                {fmtClock(d, i18n.language)}
+              </time>,
+            ]}
+          />
+        </p>
+        {item.vague && <p className="mt-1.5 text-[0.8125rem] text-muted-foreground">{t('history.noDetail')}</p>}
         {shown.length > 0 && (
-          <ul className="mt-2 space-y-1.5 border-s-2 border-border ps-3">
+          <ul className="mt-2 space-y-1.5">
             {shown.map((r) => (
               <HistoryRow key={r.key} r={r} type={item.type} mixed={mixed} kind={kind} />
             ))}
@@ -382,7 +390,7 @@ function HistoryItem({ item, kind }) {
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
-            className="focus-ring -ms-1 mt-1 inline-flex min-h-11 items-center rounded px-1 text-xs font-medium text-primary hover:underline sm:min-h-9"
+            className="focus-ring -ms-1 mt-1 inline-flex min-h-11 cursor-pointer items-center rounded px-1 text-[0.8125rem] font-medium text-primary hover:underline sm:min-h-9"
           >
             {open ? t('history.showLess') : t('history.showAll', { count: rows.length })}
           </button>
@@ -400,10 +408,10 @@ export default function SessionHistory({ session }) {
 
   if (loading && !data)
     return (
-      <Card aria-busy="true" className="divide-y divide-border">
+      <Card aria-busy="true" className="py-2">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="flex gap-3 p-4 sm:px-5">
-            <Skeleton className="h-8 w-8 rounded-full" />
+          <div key={i} className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
+            <Skeleton className="size-10.5 rounded-[0.8125rem]" />
             <div className="flex-1 space-y-2">
               <Skeleton className="h-3.5 w-1/3" />
               <Skeleton className="h-3 w-1/2" />
@@ -434,22 +442,13 @@ export default function SessionHistory({ session }) {
   }
 
   return (
-    <Card className="overflow-hidden">
-      {days.map((day, i) => (
+    <Card className="space-y-3 pt-4 pb-3 sm:pt-5">
+      {days.map((day) => (
         <section key={day.key} aria-labelledby={`history-${day.key}`}>
-          {/* The card's own edge closes the first one at the top */}
-          <div
-            className={cn(
-              'flex items-center gap-1.5 border-b border-border bg-muted/40 px-4 py-1.5 sm:px-5',
-              i > 0 && 'border-t'
-            )}
-          >
-            <IconCalendar aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
-            <h3 id={`history-${day.key}`} className="text-xs font-semibold text-muted-foreground">
-              {day.label}
-            </h3>
-          </div>
-          <ol className="divide-y divide-border">
+          <h3 id={`history-${day.key}`} className="px-4 text-sm font-semibold first-letter:uppercase sm:px-5">
+            {day.label}
+          </h3>
+          <ol className="[--line-start:4.375rem] sm:[--line-start:4.625rem]">
             {day.items.map((item, i) => (
               <HistoryItem key={`${item.at}-${item.type}-${i}`} item={item} kind={session.kind} />
             ))}
@@ -457,7 +456,7 @@ export default function SessionHistory({ session }) {
         </section>
       ))}
       {!knownCreation && (
-        <p className="border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-5">{t('history.beforeTracking')}</p>
+        <p className="px-4 pb-1 text-[0.8125rem] text-muted-foreground sm:px-5">{t('history.beforeTracking')}</p>
       )}
     </Card>
   );

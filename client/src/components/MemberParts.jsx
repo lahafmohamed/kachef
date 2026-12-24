@@ -23,14 +23,14 @@ export function RateValue({ rate, className }) {
   );
 }
 
-// Shape carries the status, colour only repeats it: dot = present, ring = absent,
-// diamond = excused. Readable in grayscale and by the colour-blind.
+// A row of small lights: lit = present, out = absent, a hollow ring = excused. Told apart
+// by how dark they are and by their shape, so greyscale and colour-blind eyes read them.
 const MARK = {
-  present: 'rounded-full bg-success',
-  absent: 'rounded-full ring-[1.5px] ring-inset ring-destructive/80',
-  excused: 'rotate-45 scale-[0.8] rounded-[1px] bg-warning',
+  present: 'rounded-full bg-primary',
+  absent: 'rounded-full bg-[#cfdadd] dark:bg-[#33454e]',
+  excused: 'rounded-full ring-[1.5px] ring-inset ring-primary',
 };
-const MARK_SIZE = { sm: 'h-2 w-2', md: 'h-2.5 w-2.5' };
+const MARK_SIZE = { sm: 'size-[7px]', md: 'size-2.5' };
 const STATUS_KEY = { present: 'session.present', absent: 'session.absent', excused: 'session.excused' };
 
 /**
@@ -55,7 +55,7 @@ export function AttendanceStrip({ recent, size = 'sm', className }) {
       role="img"
       aria-label={t('member.recentAria', { count: recent.length, summary })}
       title={recent.map((r) => `${fmtDate(r.date)} · ${t(STATUS_KEY[r.status])}`).join('\n')}
-      className={cn('inline-flex items-center', size === 'md' ? 'gap-1' : 'gap-[3px]', className)}
+      className={cn('inline-flex items-center gap-1', className)}
     >
       {[...recent].reverse().map((r, i) => (
         <span key={i} className={cn('shrink-0', MARK_SIZE[size], MARK[r.status])} />
@@ -72,7 +72,7 @@ export function CodeTag({ code, className }) {
     <bdi
       dir="ltr"
       title={t('common.code')}
-      className={cn('font-mono text-xs font-medium tabular-nums tracking-wide text-muted-foreground', className)}
+      className={cn('text-xs tabular-nums text-muted-foreground', className)}
     >
       {code}
     </bdi>
@@ -116,7 +116,7 @@ export function WhatsAppTile({ href, label }) {
       rel="noopener noreferrer"
       aria-label={label}
       title={label}
-      className="focus-ring flex min-h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-whatsapp shadow-xs transition-colors hover:border-whatsapp/40 hover:bg-whatsapp/10"
+      className="focus-ring flex min-h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-field text-whatsapp transition-colors hover:bg-whatsapp/15"
     >
       <IconWhatsApp className="h-5 w-5" />
     </a>
@@ -205,27 +205,40 @@ export function UnderlineTabs({ items, value, onChange, label, idPrefix, panelId
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of tab
 
   // Sideways only: a tab row below the fold must not drag the page down to itself.
-  // Re-run when tabs arrive — ones loaded after mount can push the chosen one out.
+  // Re-run when tabs arrive, then when their counts do — both can push the chosen one out.
   useEffect(() => {
     const el = refs.current[value];
     const box = el?.parentElement?.getBoundingClientRect();
     if (box && box.top >= 0 && box.bottom <= window.innerHeight)
       el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [value, items.length]);
+  }, [value, items.length, items[0]?.count == null]);
 
   // After a tap (never on mount or a programmatic change), once the new panel is
   // laid out: a row low on the screen, or scrolled past over a long panel, is lined
-  // up under the app bar so the panel reads from its start. No app bar from lg up
-  // (its bottom reads 0), and there the page stays put.
+  // up with the top of the phone's screen so the panel reads from its start. From lg up
+  // the page stays put.
   useEffect(() => {
     if (!picked.current) return;
     picked.current = false;
-    const under = document.querySelector('[data-app-bar]')?.getBoundingClientRect().bottom;
-    if (!under) return;
+    if (window.matchMedia('(min-width: 1024px)').matches) return;
+    const under = 0;
     const top = anchorRef.current.getBoundingClientRect().top;
     if (top < under - 1 || top > window.innerHeight * 0.45)
       window.scrollTo({ top: window.scrollY + top - under });
   }, [value]);
+
+  // Its ground comes only once the page slides under it: at rest, over the sky, it showed as
+  // a flat band. The margin is where the row sticks (the notch counted), a pixel more
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    if (!sticky) return;
+    const top = Math.round(parseFloat(getComputedStyle(listRef.current).top) || 0) + 1;
+    const watch = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.top < top), {
+      rootMargin: `-${top}px 0px 0px 0px`,
+    });
+    watch.observe(anchorRef.current);
+    return () => watch.disconnect();
+  }, [sticky]);
 
   function pick(id) {
     picked.current = true;
@@ -261,12 +274,13 @@ export function UnderlineTabs({ items, value, onChange, label, idPrefix, panelId
           'relative',
           // The base line is an inset shadow, not a border the tabs overlap with -mb-px:
           // that pixel hung below the row and made it scroll up and down by one
-          'no-scrollbar -mx-4 flex gap-1 overflow-x-auto px-4 shadow-[inset_0_-1px_0_var(--border)] sm:mx-0 sm:px-0',
-          // 1px under the app bar's own border, which paints over it: no seam for the
-          // content to show through. The panel under it fills the screen (index.css),
-          // so any tab can bring the row up here.
+          // scroll-px: the chosen tab stops short of the edge, so the next one shows it is there
+          'no-scrollbar -mx-4 flex scroll-px-10 gap-1 overflow-x-auto px-4 shadow-[inset_0_-1px_0_var(--border)] sm:mx-0 sm:px-0',
+          // The panel under it fills the screen (index.css), so any tab can bring the row
+          // up here.
           sticky &&
-            'max-lg:sticky max-lg:top-[calc(var(--header-h)+env(safe-area-inset-top,0px))] max-lg:z-20 max-lg:bg-background',
+            'max-lg:sticky max-lg:top-[calc(var(--header-h)+env(safe-area-inset-top,0px))] max-lg:z-20',
+          stuck && 'max-lg:bg-(--tabs-ground,var(--background))',
           className
         )}
       >
@@ -284,20 +298,16 @@ export function UnderlineTabs({ items, value, onChange, label, idPrefix, panelId
               tabIndex={on ? 0 : -1}
               onClick={() => pick(x.id)}
               className={cn(
-                'focus-ring inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-t-lg border-b-2 px-3 text-sm font-medium transition-colors sm:px-4',
+                'focus-ring inline-flex min-h-12 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-t-lg border-b-2 px-2.5 text-[0.9375rem] font-medium transition-colors sm:px-3 sm:text-sm',
                 // The tab keeps its own line until the travelling one is placed
-                on && !line ? 'border-primary' : 'border-transparent',
-                on ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+                on && !line ? 'border-foreground' : 'border-transparent',
+                on ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'
               )}
             >
               {x.label}
               {x.count != null && (
                 <span
-                  className={cn(
-                    'min-w-6 rounded-full px-1.5 py-px text-center text-xs font-medium tabular-nums',
-                    on ? 'bg-primary-soft text-primary' : 'bg-secondary text-muted-foreground',
-                    !on && x.count === 0 && 'opacity-60'
-                  )}
+                  className="text-[0.8125rem] font-medium tabular-nums"
                 >
                   {x.count}
                 </span>
@@ -309,7 +319,7 @@ export function UnderlineTabs({ items, value, onChange, label, idPrefix, panelId
           <span
             aria-hidden="true"
             className={cn(
-              'pointer-events-none absolute bottom-0 left-0 h-0.5 w-px origin-left bg-primary',
+              'pointer-events-none absolute bottom-0 left-0 h-0.5 w-px origin-left bg-foreground',
               ready && 'transition-transform duration-300 ease-(--ease-out-soft) motion-reduce:transition-none'
             )}
             style={{ transform: `translateX(${line.x}px) scaleX(${line.w})` }}
@@ -317,5 +327,39 @@ export function UnderlineTabs({ items, value, onChange, label, idPrefix, panelId
         )}
       </div>
     </>
+  );
+}
+
+/** Label over value; a field nobody filled in says so instead of vanishing. */
+export function Fact({ label, children }) {
+  const empty = children == null || children === '' || children === false;
+  return (
+    <div className="min-w-0">
+      <dt className="text-[0.8125rem] text-muted-foreground">{label}</dt>
+      <dd className={cn('mt-0.5 text-[0.9375rem] leading-snug break-words', empty ? 'text-muted-foreground' : 'font-medium')}>
+        {empty ? '—' : children}
+      </dd>
+    </div>
+  );
+}
+
+// A group of the file, told from the next one by air alone. From tablet up its name stands
+// in the margin: the facts then share the width instead of floating across it
+export function FileGroup({ title, children }) {
+  return (
+    <section className="gap-x-6 px-4 py-3.5 sm:grid sm:grid-cols-[11rem_minmax(0,1fr)] sm:px-5 sm:py-4">
+      <h3 className="mb-3 text-[1.0625rem] font-semibold leading-snug sm:mb-0 sm:text-[0.9375rem]">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+// Two columns from the phone up: short facts one under the other made a phone scroll
+// a whole screen per group; a long address wraps inside its column
+export function FactGroup({ title, children }) {
+  return (
+    <FileGroup title={title}>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:gap-x-6">{children}</dl>
+    </FileGroup>
   );
 }

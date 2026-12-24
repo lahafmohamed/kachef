@@ -15,35 +15,38 @@ import SectionField from '../components/SectionField';
 import SearchInput from '../components/SearchInput';
 import { nameMatches } from '../lib/nameSearch';
 import {
-  Badge,
+  Avatar,
   Button,
-  Card,
-  CardContent,
+  ChoiceChip,
   Dialog,
+  ENTRY_LINE,
+  ENTRY_TAP,
   EmptyState,
   ErrorState,
+  HeaderAction,
+  ITEM_LINE,
   Input,
   Label,
+  MetaParts,
   PageHeader,
+  PageSheet,
   SegmentedControl,
   Skeleton,
   cn,
   useConfirm,
   useToast,
   IconAlert,
-  IconCheck,
   IconEye,
   IconKey,
-  IconPencil,
+  IconMore,
   IconPlus,
   IconRefresh,
-  IconShield,
-  IconSwap,
   IconTrash,
   IconTrendingUp,
   IconUserCheck,
   IconUsers,
 } from '../components/ui';
+import { Popover, PopoverContent, PopoverTrigger } from '../components/shadcn/popover';
 
 const EMPTY_USER = {
   username: '',
@@ -59,8 +62,6 @@ const EMPTY_USER = {
 
 // The server sends perms normalized to the granular array; null = full access
 const normalizePerms = (p) => (p ? p.filter((k) => ALL_PERM_KEYS.includes(k)) : [...ALL_PERM_KEYS]);
-
-const initials = (u) => (u.display_name || u.username || '').trim().slice(0, 2).toUpperCase();
 
 /**
  * Login-name field: proposed by the server from the display name (transliterated,
@@ -133,8 +134,8 @@ function UsernameField({ form, setForm, isEdit, exceptId, original }) {
           }}
           aria-label={t('admin.usernameRegenerate')}
           title={t('admin.usernameRegenerate')}
-          // The full-width field beside it squeezed it to 38px on a phone
-          className="shrink-0"
+          // The full-width field beside it squeezed it to 38px on a phone; beyond, its height
+          className="shrink-0 sm:size-10"
         >
           {!busy && <IconRefresh />}
         </Button>
@@ -243,41 +244,55 @@ function UserForm({ initial, branches, isSelf, setSaving, setError, onSaved, onC
   }
 
   return (
-    <form id="user-form" onSubmit={submit} className="space-y-5">
+    <form
+      id="user-form"
+      onSubmit={submit}
+      className="space-y-7 [&>section+section]:border-t [&>section+section]:border-border [&>section+section]:pt-6"
+    >
       {/* ---------- Who: the name, the login, the password ---------- */}
-      <div className="space-y-1.5">
-        <Label htmlFor="u_display">{t('admin.displayName')}</Label>
-        <Input
-          id="u_display"
-          required
-          autoComplete="off"
-          value={form.display_name || ''}
-          onChange={(e) => setForm((f) => ({ ...f, display_name: e.target.value }))}
-        />
-        <p className="text-xs text-muted-foreground">{t('admin.displayNameHint')}</p>
-      </div>
-
-      <UsernameField form={form} setForm={setForm} isEdit={isEdit} exceptId={initial.id} original={initial.username} />
-
-      {isEdit ? (
-        !isSelf && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
-            <span className="text-sm">{t('auth.password')}</span>
-            <Button variant="outline" size="sm" loading={resetting} onClick={resetPassword}>
-              <IconKey />
-              {t('admin.resetPassword')}
-            </Button>
+      <section aria-labelledby="u_who" className="space-y-4">
+        <h3 id="u_who" className="text-base font-semibold text-foreground">
+          {t('member.sectionIdentity')}
+        </h3>
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="u_display">{t('admin.displayName')}</Label>
+            <Input
+              id="u_display"
+              required
+              autoComplete="off"
+              value={form.display_name || ''}
+              onChange={(e) => setForm((f) => ({ ...f, display_name: e.target.value }))}
+            />
+            <p className="text-xs text-muted-foreground">{t('admin.displayNameHint')}</p>
           </div>
-        )
-      ) : (
-        <p className="flex items-start gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          <IconKey className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          {t('admin.passwordGenerated')}
-        </p>
-      )}
+
+          <UsernameField form={form} setForm={setForm} isEdit={isEdit} exceptId={initial.id} original={initial.username} />
+        </div>
+
+        {isEdit ? (
+          !isSelf && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-field py-2.5 ps-4 pe-2.5">
+              <span className="text-sm font-medium">{t('auth.password')}</span>
+              <Button variant="outline" size="sm" loading={resetting} onClick={resetPassword}>
+                {!resetting && <IconKey />}
+                {t('admin.resetPassword')}
+              </Button>
+            </div>
+          )
+        ) : (
+          <p className="flex items-start gap-2.5 rounded-xl bg-field px-3.5 py-3 text-[0.8125rem] leading-snug text-muted-foreground">
+            <IconKey className="mt-px size-4 shrink-0 text-primary" />
+            {t('admin.passwordGenerated')}
+          </p>
+        )}
+      </section>
 
       {/* ---------- What the account reaches: its role, قسم and فرق ---------- */}
-      <div className="space-y-5 border-t border-border pt-5">
+      <section aria-labelledby="u_reach" className="space-y-4">
+        <h3 id="u_reach" className="text-base font-semibold text-foreground">
+          {t('admin.reachTitle')}
+        </h3>
         <div className="space-y-1.5">
           <Label>{t('admin.role')}</Label>
           {/* Two choices, side by side like the قسم under it. An admin cannot demote
@@ -308,12 +323,12 @@ function UserForm({ initial, branches, isSelf, setSaving, setError, onSaved, onC
         )}
 
         {form.role === 'user' && (
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <Label>{t('admin.allowedBranches')}</Label>
             {/* A قسم without فرق yet (the girls' one, at first): say so, instead of a
                 label over nothing and a hint about ticks there are none of */}
             {visibleBranches.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+              <p className="rounded-xl bg-field px-3.5 py-3 text-[0.8125rem] leading-snug text-muted-foreground">
                 {t('admin.noBranchesInSection')}
               </p>
             ) : (
@@ -323,25 +338,11 @@ function UserForm({ initial, branches, isSelf, setSaving, setError, onSaved, onC
                   {visibleBranches.map((b) => {
                     const on = form.branches.includes(b.id);
                     return (
-                      <button
-                        key={b.id}
-                        type="button"
-                        aria-pressed={on}
-                        onClick={() => toggleBranch(b.id)}
-                        className={cn(
-                          'focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-[color,background-color,border-color,scale] active:scale-[0.97] sm:min-h-9',
-                          on
-                            ? 'border-primary bg-primary-soft font-medium text-primary'
-                            : 'border-input bg-card text-muted-foreground hover:bg-accent'
-                        )}
-                      >
-                        <IconSwap on={on} onIcon={<IconCheck className="h-3.5 w-3.5" />} className="h-3.5 w-3.5" collapse />
+                      <ChoiceChip key={b.id} on={on} onClick={() => toggleBranch(b.id)}>
                         {branchName(b, i18n.language)}
                         {/* Both أقسام listed together: say which one each فرقة belongs to */}
-                        {!form.section && (
-                          <span className="text-xs text-muted-foreground">· {t(`section.${b.section}`)}</span>
-                        )}
-                      </button>
+                        {!form.section && <span className="text-[0.8125rem] font-normal">· {t(`section.${b.section}`)}</span>}
+                      </ChoiceChip>
                     );
                   })}
                 </div>
@@ -350,190 +351,219 @@ function UserForm({ initial, branches, isSelf, setSaving, setError, onSaved, onC
             )}
           </div>
         )}
-      </div>
+      </section>
 
       {/* ---------- What the account may do, page by page ---------- */}
-      {form.role === 'user' && <PermsEditor perms={form.perms} onChange={(perms) => setForm((f) => ({ ...f, perms }))} />}
+      {form.role === 'user' && (
+        <PermsEditor
+          perms={form.perms}
+          onChange={(perms) => setForm((f) => ({ ...f, perms }))}
+          // A new account holds nothing yet: there is nothing to tell apart
+          saved={isEdit ? initial.perms : undefined}
+        />
+      )}
     </form>
   );
 }
 
-/**
- * One account. Phones: name and actions on the first line, the badges under the name.
- * From sm up: the badges move inline, between the name and the actions.
- */
 // I4: what the account's فرق are against the قائد's تشكيلة. 'ok' / 'all' / 'amana' say nothing.
 const TACHKILA_ALERTS = ['drift', 'absent', 'archived'];
 
-function UserRow({ u, me, nameOf, onEdit, onViewAs, onDeactivate, onReactivate, onDelete, onAlign, aligning }) {
+// A number inside a sentence that mixes both scripts: isolated, or «2025-2026» after an
+// Arabic word reads «2026-2025» on the French page
+const isolated = (v) => `\u2066${v}\u2069`;
+
+/**
+ * What else an account allows, besides opening it: one button at the end of its line,
+ * instead of three icons whose meaning had to be guessed.
+ */
+function AccountMenu({ u, name, isSelf, onViewAs, onDeactivate, onReactivate, onDelete, onAlign, aligning }) {
   const { t } = useTranslation();
-  const isSelf = u.id === me.id;
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
   // «Voir en tant que»: any active account but an admin's — nothing to learn from looking at yourself
   const canView = u.active && u.role !== 'admin' && !isSelf;
-  // The icon buttons say what they do; this tells a screen reader whose account it is
-  const nameId = `user-${u.id}-name`;
+  const items = [
+    !u.active && { icon: <IconUserCheck />, label: t('admin.reactivate'), onSelect: onReactivate },
+    canView && { icon: <IconEye />, label: t('admin.viewAs.action'), title: t('admin.viewAs.hint'), onSelect: onViewAs },
+    u.active &&
+      u.tachkila_status === 'drift' && { icon: <IconRefresh />, label: t('admin.tachkila.align'), onSelect: onAlign },
+    {
+      icon: <IconTrash />,
+      label: t(u.active ? 'admin.deactivate' : 'admin.deletePermanently'),
+      danger: true,
+      disabled: isSelf,
+      // Why it is greyed out, where a phone can read it
+      hint: isSelf && t('admin.cannotDeleteSelf'),
+      onSelect: u.active ? onDeactivate : onDelete,
+    },
+  ].filter(Boolean);
+  const label = `${t('common.actions')} — ${name}`;
   return (
-    <li
-      className={cn(
-        'grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_auto] sm:px-5',
-        !u.active && 'opacity-70'
-      )}
-    >
-      <span
-        aria-hidden="true"
-        className="row-span-2 flex h-10 w-10 shrink-0 items-center justify-center self-start rounded-full bg-secondary text-sm font-semibold text-secondary-foreground sm:row-span-1 sm:self-center"
-      >
-        {initials(u)}
-      </span>
-      <div className="min-w-0">
-        {/* A long name truncates; «(vous)» stays whole beside it. dir=auto: a Latin
-            name in Arabic keeps its start and loses its end, not the other way round */}
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span id={nameId} dir="auto" className="line-clamp-2 min-w-0 font-medium sm:block sm:truncate">
-            {u.display_name || u.username}
-          </span>
-          {isSelf && <span className="shrink-0 text-xs text-muted-foreground">{t('admin.you')}</span>}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-          <span className="font-mono" dir="ltr">
-            {u.username}
-          </span>
-          {u.username_legacy && (
-            <span className="inline-flex items-center gap-1 text-warning" title={t('admin.usernameLegacyHint')}>
-              <IconAlert className="h-3 w-3" />
-              {t('admin.usernameLegacy')}
-            </span>
-          )}
-          {u.leader_name && (
-            <span className="inline-flex items-center gap-1" title={t('admin.linkedLeader')}>
-              <IconKey className="h-3 w-3" />
-              {u.leader_name}
-            </span>
-          )}
-        </div>
-        {/* The فرق his تشكيلة gives him, next to the button that copies them over */}
-        {u.active && u.tachkila_status === 'drift' && (
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <span>
-              {t('admin.tachkila.inTachkila', { year: u.tachkila_year })}:{' '}
-              <span className="font-medium text-foreground">{u.assignment_branch_ids.map(nameOf).join('، ')}</span>
-            </span>
-            <Button size="sm" variant="outline" loading={aligning} onClick={() => onAlign(u)}>
-              <IconRefresh />
-              {t('admin.tachkila.align')}
-            </Button>
-          </div>
-        )}
-      </div>
-      {/* Phones: under the name and the actions both — the badges get the full width */}
-      <div className="col-span-2 col-start-2 row-start-2 flex flex-wrap items-center gap-1.5 sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:justify-end">
-        {!u.active && <Badge variant="destructive">{t('admin.inactive')}</Badge>}
-        {u.active && TACHKILA_ALERTS.includes(u.tachkila_status) && (
-          <Badge
-            variant="warning"
-            title={t(`admin.tachkila.${u.tachkila_status}Hint`, { year: u.tachkila_year })}
-          >
-            <IconAlert className="h-3 w-3" />
-            {t(`admin.tachkila.${u.tachkila_status}`)}
-          </Badge>
-        )}
-        {u.role === 'admin' ? (
-          <Badge variant="warning">
-            <IconShield className="h-3 w-3" />
-            {t('admin.roleAdmin')}
-          </Badge>
-        ) : (
-          <>
-            <Badge variant={isFeminine(u.section) ? 'info' : 'outline'}>
-              {t(u.section ? `section.name${u.section}` : 'section.both')}
-            </Badge>
-            {u.branches === null ? (
-              <Badge variant="outline">{t('admin.allBranches')}</Badge>
-            ) : (
-              u.branches.map((id) => <Badge key={id}>{nameOf(id)}</Badge>)
-            )}
-            {u.perms !== null && <Badge variant="secondary">{t('admin.customPerms')}</Badge>}
-          </>
-        )}
-        {u.active && u.must_change_password && (
-          <Badge variant="info" title={t('admin.tempPasswordHint')}>
-            {t('admin.tempPassword')}
-          </Badge>
-        )}
-      </div>
-      <div className="col-start-3 row-start-1 flex gap-0.5 sm:col-start-4">
-        {!u.active && (
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => onReactivate(u)}
-            aria-label={t('admin.reactivate')}
-            aria-describedby={nameId}
-            title={t('admin.reactivate')}
-          >
-            <IconUserCheck className="text-success" />
-          </Button>
-        )}
-        {canView && (
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => onViewAs(u)}
-            aria-label={t('admin.viewAs.action')}
-            aria-describedby={nameId}
-            title={t('admin.viewAs.hint')}
-          >
-            <IconEye />
-          </Button>
-        )}
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         <Button
+          ref={triggerRef}
           variant="ghost"
           size="icon"
-          onClick={() => onEdit(u)}
-          aria-label={t('common.edit')}
-          aria-describedby={nameId}
-          title={t('common.edit')}
+          loading={aligning}
+          aria-label={label}
+          title={label}
+          className="shrink-0 text-muted-foreground"
         >
-          <IconPencil />
+          {!aligning && <IconMore className="size-5" />}
         </Button>
-        <Button
-          variant="destructive-ghost"
-          size="icon"
-          disabled={isSelf}
-          onClick={() => (u.active ? onDeactivate(u) : onDelete(u))}
-          aria-label={t(u.active ? 'admin.deactivate' : 'admin.deletePermanently')}
-          aria-describedby={nameId}
-          title={t(u.active ? 'admin.deactivate' : 'admin.deletePermanently')}
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 p-1.5">
+        {items.map((it) => (
+          <button
+            key={it.label}
+            type="button"
+            disabled={it.disabled}
+            title={it.title}
+            onClick={() => {
+              // The question that opens hands the focus back to whatever holds it now, and
+              // this item is about to go
+              triggerRef.current?.focus();
+              setOpen(false);
+              it.onSelect(u);
+            }}
+            className={cn(
+              'focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-start text-[0.9375rem] font-medium leading-snug transition-colors disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent sm:text-sm',
+              it.danger ? 'text-destructive hover:bg-destructive-soft' : 'hover:bg-accent hover:text-accent-foreground'
+            )}
+          >
+            <span aria-hidden="true" className="flex shrink-0 [&>svg]:size-4.5">
+              {it.icon}
+            </span>
+            <span className="min-w-0">
+              {it.label}
+              {it.hint && <span className="mt-0.5 block text-[0.8125rem] font-normal">{it.hint}</span>}
+            </span>
+          </button>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * One account: who, then what it sees. The whole line opens it. Phones: one under the
+ * other; on a wide sheet, side by side.
+ */
+function UserRow({ u, me, namesOf, onEdit, ...menu }) {
+  const { t } = useTranslation();
+  const isSelf = u.id === me.id;
+  const name = u.display_name || u.username;
+  // The line's button says what it does and to whom; this tells a screen reader the rest
+  const detailsId = `user-${u.id}-details`;
+  const alert = u.active && TACHKILA_ALERTS.includes(u.tachkila_status) ? u.tachkila_status : null;
+  return (
+    <li className={cn(ITEM_LINE, 'flex items-center pe-1.5 @2xl:pe-2.5')}>
+      <button
+        type="button"
+        onClick={() => onEdit(u)}
+        aria-label={`${t('common.edit')} — ${name}`}
+        aria-describedby={detailsId}
+        className={cn(ENTRY_LINE, ENTRY_TAP, 'group min-h-16')}
+      >
+        <Avatar name={name} className={cn('size-10.5 self-start', !u.active && 'opacity-60 grayscale')} />
+        <span
+          id={detailsId}
+          className="min-w-0 flex-1 text-[0.8125rem] leading-snug text-muted-foreground @2xl:grid @2xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] @2xl:items-center @2xl:gap-x-5"
         >
-          <IconTrash />
-        </Button>
-      </div>
+          <span className="block min-w-0">
+            <span
+              className={cn(
+                'block text-[1.0625rem] font-medium leading-snug [overflow-wrap:anywhere] group-hover:text-primary @2xl:text-[0.9375rem]',
+                u.active ? 'text-foreground' : 'text-muted-foreground'
+              )}
+            >
+              <bdi>{name}</bdi>
+              {isSelf && <span className="text-[0.8125rem] font-normal text-muted-foreground"> {t('admin.you')}</span>}
+            </span>
+            <span className="mt-0.5 block">
+              <MetaParts
+                parts={[
+                  <span dir="ltr">{u.username}</span>,
+                  // The قائد it belongs to; his name is not said twice when the account goes by it
+                  u.leader_name && (
+                    <span title={t('admin.linkedLeader')}>
+                      {u.leader_name === name ? t('admin.linkedLeader') : u.leader_name}
+                    </span>
+                  ),
+                  u.username_legacy && (
+                    <span className="font-semibold text-warning" title={t('admin.usernameLegacyHint')}>
+                      {t('admin.usernameLegacy')}
+                    </span>
+                  ),
+                ]}
+              />
+            </span>
+          </span>
+          <span className="mt-0.5 block min-w-0 @2xl:mt-0">
+            <span className="block">
+              <MetaParts
+                parts={[
+                  ...(u.role === 'admin'
+                    ? [<span className="font-semibold text-info">{t('admin.roleAdmin')}</span>]
+                    : [
+                        t(u.section ? `section.${u.section}` : 'section.both'),
+                        u.branches === null ? t('admin.allBranches') : namesOf(u.branches),
+                        // How many, rather than «Droits personnalisés» on nearly every line
+                        u.perms === null ? (
+                          t('leader.preset_full')
+                        ) : (
+                          <span title={t('admin.customPerms')}>
+                            {t('admin.rightsOf', { count: u.perms.length, total: ALL_PERM_KEYS.length })}
+                          </span>
+                        ),
+                      ]),
+                  u.active && u.must_change_password && (
+                    <span title={t('admin.tempPasswordHint')}>{t('admin.tempPassword')}</span>
+                  ),
+                ]}
+              />
+            </span>
+            {alert && (
+              <span
+                className="mt-0.5 block font-semibold text-warning"
+                title={t(`admin.tachkila.${alert}Hint`, { year: isolated(u.tachkila_year) })}
+              >
+                {t(`admin.tachkila.${alert}`)}
+              </span>
+            )}
+            {/* The فرق his تشكيلة gives him: what «Aligner» (the menu) copies over */}
+            {alert === 'drift' && (
+              <span className="block">
+                {t('admin.tachkila.inTachkila', { year: isolated(u.tachkila_year) })}:{' '}
+                <bdi className="font-medium text-foreground">{namesOf(u.assignment_branch_ids)}</bdi>
+              </span>
+            )}
+          </span>
+        </span>
+      </button>
+      <AccountMenu u={u} name={name} isSelf={isSelf} {...menu} />
     </li>
   );
 }
 
-/** The accounts card while it loads: same rows, so nothing jumps when they arrive. */
+/** The accounts while they load: same rows, so nothing jumps when they arrive. */
 function UsersSkeleton() {
   return (
-    <Card aria-busy="true" aria-live="polite">
-      <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-        <div className="divide-y divide-border">
-          {Array.from({ length: 3 }, (_, i) => (
-            <div key={i} className="flex items-start gap-3 px-4 py-3 sm:items-center sm:px-5">
-              <Skeleton className="h-10 w-10 shrink-0 rounded-full" />
-              <div className="min-w-0 flex-1 space-y-2">
-                <Skeleton className="h-3.5 w-2/5" />
-                <Skeleton className="h-3 w-1/4" />
-                {/* Phones: the badges sit under the name */}
-                <Skeleton className="h-5 w-24 rounded-full sm:hidden" />
-              </div>
-              <Skeleton className="hidden h-5 w-20 rounded-full sm:block" />
-              <Skeleton className="h-10 w-24 shrink-0 sm:h-8 sm:w-20" />
+    <PageSheet className="pt-2" aria-busy="true" aria-live="polite">
+      <div aria-hidden="true" className="divide-y divide-border">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} className="flex items-center gap-3 px-4 py-3 sm:px-5">
+            <Skeleton className="size-10.5 rounded-full" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-3.5 w-2/5" />
+              <Skeleton className="h-3 w-1/4" />
             </div>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+          </div>
+        ))}
+      </div>
+    </PageSheet>
   );
 }
 
@@ -586,6 +616,11 @@ export default function Admin() {
   const nameOf = (id) => {
     const b = branchList.find((x) => x.id === id);
     return b ? branchName(b, i18n.language) : id;
+  };
+  // An Arabic comma between Arabic names, on the French page too
+  const namesOf = (ids) => {
+    const names = ids.map(nameOf);
+    return names.join(names.some((n) => /[\u0600-\u06FF]/.test(n)) ? '، ' : ', ');
   };
   const label = (u) => u.display_name || u.username;
   const drifted = activeUsers.filter((u) => u.tachkila_status === 'drift');
@@ -711,7 +746,7 @@ export default function Admin() {
 
   const rowProps = {
     me,
-    nameOf,
+    namesOf,
     onEdit: edit,
     onViewAs: view_as,
     onDeactivate: deactivate,
@@ -721,40 +756,55 @@ export default function Admin() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5 sm:space-y-4">
       {/* The header stays while the list loads or fails; a form opened before the
           فرق arrive would offer none, so the button waits for them */}
-      <PageHeader title={t('admin.title')} description={t('admin.subtitle')}>
-        <Button variant="outline" onClick={() => navigate('/admin/activity')}>
-          <IconTrendingUp />
-          {t('activity.title')}
-        </Button>
-        <Button
-          variant="brand"
+      <PageHeader
+        beside
+        title={t('admin.title')}
+        description={
+          loading || failed ? (
+            t('admin.subtitle')
+          ) : (
+            <MetaParts
+              parts={[
+                t('admin.accountCount', { count: activeUsers.length }),
+                inactiveUsers.length > 0 && t('admin.inactiveCount', { count: inactiveUsers.length }),
+              ]}
+            />
+          )
+        }
+      >
+        <HeaderAction icon={<IconTrendingUp />} label={t('activity.title')} onClick={() => navigate('/admin/activity')} />
+        <HeaderAction
+          variant="default"
+          icon={<IconPlus strokeWidth={2.25} />}
+          label={t('admin.addUser')}
           disabled={loading || !!failed}
           onClick={() => openForm({ ...EMPTY_USER, section: view || 'M' })}
-        >
-          <IconPlus />
-          {t('admin.addUser')}
-        </Button>
+        />
       </PageHeader>
 
       {/* I4: accounts whose فرق no longer match the التشكيلة — wrong access, wrong notifications */}
       {!loading && !failed && (drifted.length > 0 || outOfTachkila.length > 0) && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center gap-3 rounded-xl border border-warning-line bg-warning-soft px-4 py-3"
-        >
-          <IconAlert className="h-5 w-5 shrink-0 text-warning" />
+        <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl bg-warning-soft px-4 py-3.5 sm:px-5">
+          <IconAlert className="size-5 shrink-0 self-start text-warning" />
           <div className="min-w-48 flex-1">
-            <p className="text-sm font-medium">{t('admin.tachkila.alertTitle')}</p>
-            <p className="text-xs text-muted-foreground">
-              {t('admin.tachkila.alertBody', { drift: drifted.length, other: outOfTachkila.length })}
+            <p className="text-[0.9375rem] font-semibold leading-snug">{t('admin.tachkila.alertTitle')}</p>
+            <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+              {t('admin.tachkila.alertBody', { drift: isolated(drifted.length), other: isolated(outOfTachkila.length) })}
             </p>
           </div>
           {drifted.length > 0 && (
-            <Button size="sm" variant="outline" loading={aligning === 'all'} onClick={() => align(null)}>
-              <IconRefresh />
+            <Button
+              size="sm"
+              variant="outline"
+              loading={aligning === 'all'}
+              onClick={() => align(null)}
+              // Phones: under the words, not under the icon
+              className="max-sm:ms-9"
+            >
+              {aligning !== 'all' && <IconRefresh />}
               {t('admin.tachkila.alignAll', { count: drifted.length })}
             </Button>
           )}
@@ -762,7 +812,7 @@ export default function Admin() {
       )}
 
       {!loading && !failed && searchable && (
-        <SearchInput value={query} onChange={setQuery} placeholder={t('admin.searchAccounts')} className="max-w-md" />
+        <SearchInput value={query} onChange={setQuery} placeholder={t('admin.searchBy')} />
       )}
 
       {loading ? (
@@ -770,51 +820,45 @@ export default function Admin() {
       ) : failed ? (
         <ErrorState message={t('error.loadFailed')} onRetry={retry} retryLabel={t('error.retry')} />
       ) : (
-        <Card>
-          <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-            {q && shownActive.length === 0 && shownInactive.length === 0 ? (
-              <EmptyState
-                icon={<IconUsers className="h-6 w-6" />}
-                title={t('common.noResults')}
-                action={
-                  <Button variant="outline" onClick={() => setQuery('')}>
-                    {t('common.clearFilters')}
-                  </Button>
-                }
-              />
-            ) : activeUsers.length === 0 ? (
-              <EmptyState icon={<IconUsers className="h-6 w-6" />} title={t('admin.noUsers')} />
-            ) : shownActive.length === 0 ? (
-              <p className="px-5 py-4 text-sm text-muted-foreground">{t('admin.searchOnlyInactive')}</p>
-            ) : (
-              <ul className="divide-y divide-border">
-                {shownActive.map((u) => (
-                  <UserRow key={u.id} u={u} {...rowProps} aligning={aligning === u.id} />
-                ))}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
-      )}
+        <PageSheet className="@container relative overflow-hidden pt-1.5">
+          {q && shownActive.length === 0 && shownInactive.length === 0 ? (
+            <EmptyState
+              icon={<IconUsers className="h-6 w-6" />}
+              title={t('common.noResults')}
+              action={
+                <Button variant="outline" onClick={() => setQuery('')}>
+                  {t('common.clearFilters')}
+                </Button>
+              }
+            />
+          ) : activeUsers.length === 0 ? (
+            <EmptyState icon={<IconUsers className="h-6 w-6" />} title={t('admin.noUsers')} />
+          ) : shownActive.length === 0 ? (
+            <p className="px-4 py-4 text-sm text-muted-foreground sm:px-5">{t('admin.searchOnlyInactive')}</p>
+          ) : (
+            <ul className="[--line-start:4.375rem] sm:[--line-start:4.625rem]">
+              {shownActive.map((u) => (
+                <UserRow key={u.id} u={u} {...rowProps} aligning={aligning === u.id} />
+              ))}
+            </ul>
+          )}
 
-      {!loading && !failed && shownInactive.length > 0 && (
-        <section className="space-y-2">
-          <div className="px-1">
-            <h2 className="text-sm font-semibold text-muted-foreground">
-              {t('admin.inactiveSection')} ({shownInactive.length})
-            </h2>
-            <p className="text-xs text-muted-foreground">{t('admin.inactiveHint')}</p>
-          </div>
-          <Card>
-            <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-              <ul className="divide-y divide-border">
+          {shownInactive.length > 0 && (
+            <section aria-labelledby="users-inactive" className="border-t border-border">
+              <div className="px-4 pt-5 pb-1.5 sm:px-5">
+                <h2 id="users-inactive" className="text-sm font-semibold">
+                  {t('admin.inactiveSection')} ({shownInactive.length})
+                </h2>
+                <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">{t('admin.inactiveHint')}</p>
+              </div>
+              <ul className="[--line-start:4.375rem] sm:[--line-start:4.625rem]">
                 {shownInactive.map((u) => (
                   <UserRow key={u.id} u={u} {...rowProps} />
                 ))}
               </ul>
-            </CardContent>
-          </Card>
-        </section>
+            </section>
+          )}
+        </PageSheet>
       )}
 
       {/* Wide enough for the rights in two columns; save stays pinned under the
@@ -823,7 +867,8 @@ export default function Admin() {
       <Dialog
         open={!!editing}
         onClose={() => setEditing(null)}
-        title={editing?.id ? `${t('admin.editUser')} — ${label(editing)}` : t('admin.addUser')}
+        title={t(editing?.id ? 'admin.editUser' : 'admin.addUser')}
+        description={editing?.id ? <bdi>{label(editing)}</bdi> : undefined}
         size="lg"
         autoFocus={!editing?.id}
         footer={

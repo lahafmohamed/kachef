@@ -83,7 +83,7 @@ function Field({ id, label, className, children }) {
 function Section({ title, children }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className="space-y-3">
+    <section aria-labelledby={id} className="space-y-4">
       <h3 id={id} className="text-base font-semibold text-foreground">
         {title}
       </h3>
@@ -275,7 +275,7 @@ function MemberFormBody({ formId, member, defaults, setSaving, onSaved }) {
   );
 
   return (
-    <form id={formId} onSubmit={submit} className="space-y-6 [&>section+section]:border-t [&>section+section]:border-border [&>section+section]:pt-5">
+    <form id={formId} onSubmit={submit} className="space-y-7 [&>section+section]:border-t [&>section+section]:border-border [&>section+section]:pt-6">
       <Section title={t('member.sectionIdentity')}>
         <PhotoPicker
           value={form.photo}
@@ -285,7 +285,7 @@ function MemberFormBody({ formId, member, defaults, setSaving, onSaved }) {
 
         {/* Order of the الاسم الثلاثي, as it reads everywhere else. grid-cols-1 on phones:
             an implicit column grows to a long picked value and widens the sheet */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-3">
           <Field id="first_name" label={t('member.firstName')}>
             <Input id="first_name" required autoComplete="off" value={form.first_name} onChange={set('first_name')} />
           </Field>
@@ -297,7 +297,7 @@ function MemberFormBody({ formId, member, defaults, setSaving, onSaved }) {
           </Field>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             {/* Label, not a block span: the same inline line box as its neighbours' labels */}
             <Label>{t('member.sex')}</Label>
@@ -336,7 +336,7 @@ function MemberFormBody({ formId, member, defaults, setSaving, onSaved }) {
       </Section>
 
       <Section title={t('member.sectionEnrolment')}>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           <Field id="branch_id" label={t('member.branch')}>
             <Select id="branch_id" required value={form.branch_id} onChange={setBranch}>
               {branchList.map((b) => (
@@ -404,7 +404,7 @@ function MemberFormBody({ formId, member, defaults, setSaving, onSaved }) {
       </Section>
 
       <Section title={t(canContact ? 'member.sectionFamily' : 'member.sectionFamilyNoContact')}>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           <Field id="mother_name" label={t('member.motherName')} className="sm:col-span-2">
             <Input id="mother_name" autoComplete="off" value={form.mother_name || ''} onChange={set('mother_name')} />
           </Field>
@@ -428,7 +428,7 @@ function MemberFormBody({ formId, member, defaults, setSaving, onSaved }) {
           would split its people across two filters. A missing value is added from
           here — it joins the list, so the next تسجيل finds it ready. */}
       <Section title={t(canContact ? 'member.sectionHome' : 'member.school')}>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           {canContact && (
             <>
               <Field id="address_abidjan" label={t('member.addressAbidjan')}>

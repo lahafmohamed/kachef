@@ -65,22 +65,29 @@ export default function DateRangePicker({ value, onChange, className, block = fa
     <div className={cn('flex items-center gap-1', className)}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button
-            variant="outline"
-            // block: fills its column at every width (a form grid), not only on phones
-            className={cn('w-full justify-start gap-2 font-normal', !block && 'sm:w-auto', !hasRange && 'text-muted-foreground')}
+          {/* A filter among the others (FilterSelect): it floats on the ground, and takes the
+              edge of a field in a window (index.css, --float-edge) */}
+          <button
+            type="button"
+            className={cn(
+              'focus-ring flex h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-(color:--float-edge,transparent) bg-card px-3.5 text-sm shadow-[var(--float-lift,var(--shadow-sm))] transition-colors hover:bg-accent/40 sm:h-10',
+              // block: fills its column at every width (a form grid), not only on phones
+              !block && 'sm:w-auto',
+              !hasRange && 'text-muted-foreground'
+            )}
             aria-label={`${t('session.dateRange')}: ${label}`}
           >
-            <IconCalendar />
+            <IconCalendar className="shrink-0 text-muted-foreground" />
             <span className="truncate" dir={hasRange ? 'ltr' : undefined}>
               {label}
             </span>
-          </Button>
+          </button>
         </PopoverTrigger>
-        <PopoverContent aria-label={t('session.dateRange')} className="p-0">
-          <div className="flex flex-wrap gap-1.5 border-b border-border p-2">
+        {/* Wide enough, and the buttons tight enough, for the three presets to hold on one line */}
+        <PopoverContent aria-label={t('session.dateRange')} className="w-83">
+          <div className="flex flex-wrap gap-1">
             {presets.map((p) => (
-              <Button key={p.key} variant="secondary" size="sm" onClick={() => preset(p.from, p.to)}>
+              <Button key={p.key} variant="secondary" size="sm" className="px-2.5 sm:px-2.5" onClick={() => preset(p.from, p.to)}>
                 {t(`session.${p.key}`)}
               </Button>
             ))}
@@ -98,10 +105,10 @@ export default function DateRangePicker({ value, onChange, className, block = fa
             )}
           </div>
           {/* Month picker — "show me every نشاط of June" is one click, not two dates */}
-          <div className="space-y-2 border-b border-border p-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted-foreground">{t('session.byMonth')}</span>
-              <div className="flex items-center gap-1">
+          <div className="pt-2">
+            <div className="flex items-center justify-between gap-2 ps-2.5">
+              <span className="text-[0.8125rem] font-medium text-muted-foreground">{t('session.byMonth')}</span>
+              <div className="flex items-center">
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -110,7 +117,7 @@ export default function DateRangePicker({ value, onChange, className, block = fa
                 >
                   <IconArrow className="rotate-180 rtl:rotate-0" />
                 </Button>
-                <span className="tabular-nums text-sm font-semibold" dir="ltr">
+                <span className="text-[0.9375rem] font-semibold tabular-nums" dir="ltr">
                   {year}
                 </span>
                 <Button
@@ -123,28 +130,36 @@ export default function DateRangePicker({ value, onChange, className, block = fa
                 </Button>
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-1 sm:grid-cols-4">
+            <div className="grid grid-cols-4 gap-1">
               {Array.from({ length: 12 }, (_, m) => {
                 const from = toISO(monthStart(year, m));
                 const to = toISO(monthEnd(year, m));
                 const active = value.from === from && value.to === to;
                 return (
-                  <Button
+                  // Same month as in the annual plan: ink once chosen, a small sun on this one
+                  <button
                     key={m}
-                    variant={active ? 'brand' : 'ghost'}
-                    size="sm"
-                    className="px-1"
+                    type="button"
+                    className={cn(
+                      'focus-ring flex h-11 cursor-pointer items-center justify-center rounded-lg px-1 text-[0.8125rem] font-medium transition-colors sm:h-9',
+                      active ? 'bg-foreground text-background' : 'hover:bg-accent'
+                    )}
                     aria-pressed={active}
                     onClick={() => preset(monthStart(year, m), monthEnd(year, m))}
                   >
-                    {monthNames[m]}
-                  </Button>
+                    <span className="relative">
+                      {monthNames[m]}
+                      {from.slice(0, 7) === toISO(new Date()).slice(0, 7) && (
+                        <span aria-hidden="true" className="absolute -end-2 top-0 size-1.5 rounded-full bg-sun" />
+                      )}
+                    </span>
+                  </button>
                 );
               })}
             </div>
           </div>
-          <div className="p-2 sm:p-3">
-            <Suspense fallback={<Skeleton className="h-72 w-full min-w-60" />}>
+          <div className="mt-2 border-t border-border pt-1.5">
+            <Suspense fallback={<Skeleton className="mt-2 h-72 w-full" />}>
               <CalendarPanel
                 mode="range"
                 isAr={isAr}

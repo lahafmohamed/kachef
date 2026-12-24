@@ -27,8 +27,18 @@ export default function FilterSelect({
   return (
     <Select value={value === '' ? ALL : String(value)} onValueChange={(v) => onChange(v === ALL ? '' : v)}>
       {/* «All» reads as the resting state, muted like SearchSelect's and DateRangePicker's,
-          so only a filter actually in use stands out in the row */}
-      <SelectTrigger className={cn(value === '' && 'text-muted-foreground', className)} aria-label={ariaLabel} icon={icon}>
+          so only a filter actually in use stands out in the row. On the ground the field
+          floats without an edge; on a white sheet it would vanish, so there it has one
+          (index.css, --float-edge). */}
+      <SelectTrigger
+        className={cn(
+          'border-(color:--float-edge,transparent) shadow-[var(--float-lift,var(--shadow-sm))]',
+          value === '' && 'text-muted-foreground',
+          className
+        )}
+        aria-label={ariaLabel}
+        icon={icon}
+      >
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>

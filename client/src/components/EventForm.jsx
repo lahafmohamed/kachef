@@ -8,22 +8,13 @@ import { useSection } from '../section';
 import { branchName, memberName, todayISO } from '../utils';
 import { EVENT_KINDS, chiefLabel } from '../lib/events';
 import AmountInput from './AmountInput';
+import { FormFooter } from './CampSafety';
 import DatePicker from './DatePicker';
 import SearchSelect from './SearchSelect';
 import SectionField from './SectionField';
-import {
-  Button,
-  Dialog,
-  ErrorState,
-  IconCheck,
-  IconSwap,
-  Input,
-  Label,
-  SegmentedControl,
-  Skeleton,
-  Textarea,
-  cn,
-} from './ui';
+import { ChoiceChip, Dialog, ErrorState, Input, Label, SegmentedControl, Skeleton, Textarea, cn } from './ui';
+
+const HINT = 'text-[0.8125rem] leading-snug text-muted-foreground';
 
 const emptyEvent = () => ({
   kind: 'camp',
@@ -62,26 +53,6 @@ const ERRORS = {
   'invalid dates': 'event.errDates',
   forbidden: 'event.errForbiddenBranch',
 };
-
-// A فرقة or a طليعة to tick: the check slides in when picked
-function ToggleChip({ on, onClick, children }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={onClick}
-      className={cn(
-        'focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-[color,background-color,border-color,scale] active:scale-[0.97] sm:min-h-9',
-        on
-          ? 'border-primary bg-primary-soft font-medium text-primary'
-          : 'border-input bg-card text-muted-foreground hover:bg-accent'
-      )}
-    >
-      <IconSwap on={on} onIcon={<IconCheck className="h-3.5 w-3.5" />} className="h-3.5 w-3.5" collapse />
-      {children}
-    </button>
-  );
-}
 
 /**
  * المخيم أو الدورة: إنشاء (initial = null) أو تعديل، في نافذة أزرارها ثابتة أسفلها —
@@ -199,25 +170,10 @@ export default function EventFormDialog({ open, initial, onClose, onSaved }) {
     <Dialog
       open={open}
       onClose={onClose}
-      title={initial ? `${t('common.edit')} — ${initial.title}` : t('event.new')}
+      title={t(initial ? 'common.edit' : 'event.new')}
+      description={initial && <bdi>{initial.title}</bdi>}
       size="lg"
-      footer={
-        <div className="space-y-2">
-          {error && (
-            <p role="alert" className="text-sm font-medium text-destructive">
-              {error}
-            </p>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" form="event-form" loading={saving} disabled={!!loadFailed || loadingLists}>
-              {t('common.save')}
-            </Button>
-          </div>
-        </div>
-      }
+      footer={<FormFooter form="event-form" error={error} saving={saving} disabled={!!loadFailed || loadingLists} onCancel={onClose} />}
     >
       {loadFailed ? (
         <ErrorState
@@ -229,14 +185,17 @@ export default function EventFormDialog({ open, initial, onClose, onSaved }) {
           retryLabel={t('error.retry')}
         />
       ) : (
-        // Rows as in the séance's edit dialog: what, when and where, who leads it and
-        // what it costs — then who may take part, then the plan
-        <form id="event-form" onSubmit={save} className="space-y-5">
-          {/* Both أقسام on screen: settled first, it decides which فرق and قادة follow */}
-          {!initial && !onScreen && <SectionField value={formSection} onChange={pickSection} />}
+        // What, when and where, who leads it and what it costs — then who may take part,
+        // then the plan
+        <form
+          id="event-form"
+          onSubmit={save}
+          className="space-y-7 [&>section+section]:border-t [&>section+section]:border-border [&>section+section]:pt-6"
+        >
+          <section className="space-y-4">
+            {/* Both أقسام on screen: settled first, it decides which فرق and قادة follow */}
+            {!initial && !onScreen && <SectionField value={formSection} onChange={pickSection} />}
 
-          {/* What */}
-          <div className="space-y-4">
             <div className="space-y-1.5">
               <Label>{t('event.kind')}</Label>
               <SegmentedControl
@@ -259,91 +218,83 @@ export default function EventFormDialog({ open, initial, onClose, onSaved }) {
                 onChange={set('title')}
               />
             </div>
-          </div>
 
-          {/* When and where — the two days share a row even on a phone */}
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="ev_start">{t('event.startDate')}</Label>
-              <DatePicker id="ev_start" required clearable={false} value={form.start_date} onChange={pickStart} />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="ev_end">{t('event.endDate')}</Label>
-              <DatePicker id="ev_end" required clearable={false} value={form.end_date} onChange={set('end_date')} />
-            </div>
-            <div className="col-span-2 space-y-1.5 sm:col-span-1">
-              <Label htmlFor="ev_place">{t('session.place')}</Label>
-              <Input id="ev_place" maxLength={200} autoComplete="off" value={form.place} onChange={set('place')} />
-            </div>
-          </div>
-
-          {/* Who leads it, and what it costs */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className={cn('space-y-1.5', canFees ? 'sm:col-span-2' : 'sm:col-span-3')}>
-              <Label htmlFor="ev_leader">{chiefLabel(t, form.kind, formSection)}</Label>
-              <SearchSelect
-                id="ev_leader"
-                value={form.leader_id}
-                onChange={set('leader_id')}
-                options={leaderOptions}
-                clearLabel={t('event.noLeader')}
-                placeholder={t('event.noLeader')}
-                searchPlaceholder={t('session.searchLeader')}
-                emptyLabel={t('member.noListValue')}
-                ariaLabel={chiefLabel(t, form.kind, formSection)}
-              />
-            </div>
-            {canFees && (
+            {/* The two days share a row even on a phone */}
+            <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
               <div className="space-y-1.5">
-                <Label htmlFor="ev_fee">{t('event.fee')}</Label>
-                <AmountInput
-                  id="ev_fee"
-                  placeholder={t('event.free')}
-                  value={form.fee}
-                  onChange={set('fee')}
-                />
-                <p className="text-xs text-muted-foreground">{t('event.feeHint')}</p>
-                {/* A new fee changes at once what everyone on the standard amount owes,
-                    those who already paid included: said before saving, not discovered after */}
-                {feeChangeCount > 0 && (
-                  <p role="status" className="text-xs font-medium text-warning">
-                    {t('event.feeChangeWarn', { count: feeChangeCount })}
-                  </p>
-                )}
+                <Label htmlFor="ev_start">{t('event.startDate')}</Label>
+                <DatePicker id="ev_start" required clearable={false} value={form.start_date} onChange={pickStart} />
               </div>
-            )}
-          </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ev_end">{t('event.endDate')}</Label>
+                <DatePicker id="ev_end" required clearable={false} value={form.end_date} onChange={set('end_date')} />
+              </div>
+              <div className="col-span-2 space-y-1.5 sm:col-span-1">
+                <Label htmlFor="ev_place">{t('session.place')}</Label>
+                <Input id="ev_place" maxLength={200} autoComplete="off" value={form.place} onChange={set('place')} />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-3">
+              <div className={cn('space-y-1.5', canFees ? 'sm:col-span-2' : 'sm:col-span-3')}>
+                <Label htmlFor="ev_leader">{chiefLabel(t, form.kind, formSection)}</Label>
+                <SearchSelect
+                  id="ev_leader"
+                  value={form.leader_id}
+                  onChange={set('leader_id')}
+                  options={leaderOptions}
+                  clearLabel={t('event.noLeader')}
+                  placeholder={t('event.noLeader')}
+                  searchPlaceholder={t('session.searchLeader')}
+                  emptyLabel={t('member.noListValue')}
+                  ariaLabel={chiefLabel(t, form.kind, formSection)}
+                />
+              </div>
+              {canFees && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="ev_fee">{t('event.fee')}</Label>
+                  <AmountInput id="ev_fee" placeholder={t('event.free')} value={form.fee} onChange={set('fee')} />
+                  <p className={HINT}>{t('event.feeHint')}</p>
+                </div>
+              )}
+              {/* A new fee changes at once what everyone on the standard amount owes,
+                  those who already paid included: said before saving, not discovered after */}
+              {canFees && feeChangeCount > 0 && (
+                <p role="status" className="text-[0.8125rem] leading-snug font-medium text-warning sm:col-span-3">
+                  {t('event.feeChangeWarn', { count: feeChangeCount })}
+                </p>
+              )}
+            </div>
+          </section>
 
           {/* Who may take part: the فرق, then the طلائع of those split into some */}
           {!branches.data && (
-            <div className="space-y-1.5 border-t border-border pt-5" aria-busy="true">
-              <Skeleton className="h-4 w-32" />
+            <section className="space-y-3" aria-busy="true">
+              <Skeleton className="h-5 w-40" />
               <div className="flex flex-wrap gap-2">
                 {[0, 1, 2, 3].map((i) => (
-                  <Skeleton key={i} className="h-11 w-24 rounded-full sm:h-9" />
+                  <Skeleton key={i} className="h-11 w-24 rounded-xl sm:h-9.5" />
                 ))}
               </div>
-            </div>
+            </section>
           )}
           {sectionBranches.length > 0 && (
-            <div className="space-y-4 border-t border-border pt-5">
-              <div className="space-y-1.5">
-                <Label>{t('event.branches')}</Label>
+            <section className="space-y-5">
+              <div className="space-y-3">
+                <h3 className="text-base font-semibold">{t('event.branches')}</h3>
                 <div className="flex flex-wrap gap-2" role="group" aria-label={t('event.branches')}>
                   {sectionBranches.map((b) => (
-                    <ToggleChip key={b.id} on={form.branch_ids.includes(b.id)} onClick={() => toggleBranch(b.id)}>
-                      {branchName(b, i18n.language)}
-                    </ToggleChip>
+                    <ChoiceChip key={b.id} on={form.branch_ids.includes(b.id)} onClick={() => toggleBranch(b.id)}>
+                      <bdi>{branchName(b, i18n.language)}</bdi>
+                    </ChoiceChip>
                   ))}
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {form.branch_ids.length ? t('event.branchesHint') : t('event.wholeGroupHint')}
-                </p>
+                <p className={HINT}>{form.branch_ids.length ? t('event.branchesHint') : t('event.wholeGroupHint')}</p>
               </div>
 
               {/* الطلائع: تظهر لكل فرقة مختارة قُسِّمت إليها. لا اختيار = الفرقة كاملةً. */}
               {groupedBranches.length > 0 && (
-                <div className="space-y-1.5">
+                <div className="space-y-3">
                   <Label>{t('event.groups')}</Label>
                   {/* Each فرقة's name over its طلائع on a phone; from sm up beside them, in
                       a column as wide as the longest name so the chips line up */}
@@ -356,8 +307,8 @@ export default function EventFormDialog({ open, initial, onClose, onSaved }) {
                     {groupedBranches.map((b) => (
                       <div key={b.id} className="flex flex-col gap-1.5 sm:contents">
                         {labelGroups && (
-                          <span className="text-xs text-muted-foreground sm:flex sm:min-h-9 sm:items-center">
-                            {branchName(b, i18n.language)}
+                          <span className="text-[0.8125rem] text-muted-foreground sm:flex sm:min-h-9.5 sm:items-center">
+                            <bdi>{branchName(b, i18n.language)}</bdi>
                           </span>
                         )}
                         <div
@@ -366,35 +317,37 @@ export default function EventFormDialog({ open, initial, onClose, onSaved }) {
                           aria-label={`${t('event.groups')} — ${branchName(b, i18n.language)}`}
                         >
                           {b.groups.map((g) => (
-                            <ToggleChip key={g.id} on={form.group_ids.includes(g.id)} onClick={() => toggleGroup(g.id)}>
-                              {g.name}
-                              <span className="text-xs tabular-nums">{g.member_count}</span>
-                            </ToggleChip>
+                            <ChoiceChip key={g.id} on={form.group_ids.includes(g.id)} onClick={() => toggleGroup(g.id)}>
+                              <bdi>{g.name}</bdi>
+                              <span className="text-[0.8125rem] tabular-nums">{g.member_count}</span>
+                            </ChoiceChip>
                           ))}
                         </div>
                       </div>
                     ))}
                   </div>
-                  <p className="text-xs text-muted-foreground">{t('event.groupsHint')}</p>
+                  <p className={HINT}>{t('event.groupsHint')}</p>
                 </div>
               )}
-            </div>
+            </section>
           )}
 
           {/* Empty, the plan keeps the page's direction: «auto» on nothing reads as LTR
               and set the Arabic hint against the left edge */}
-          <div className="space-y-1.5 border-t border-border pt-5">
-            <Label htmlFor="ev_plan">{t('event.plan')}</Label>
+          <section className="space-y-3">
+            <Label htmlFor="ev_plan" className="text-base font-semibold">
+              {t('event.plan')}
+            </Label>
             <Textarea
               id="ev_plan"
-              dir={form.plan ? 'auto' : undefined}
+              dir="auto"
               rows={4}
               maxLength={10000}
               placeholder={t('event.planHint')}
               value={form.plan}
               onChange={set('plan')}
             />
-          </div>
+          </section>
         </form>
       )}
     </Dialog>

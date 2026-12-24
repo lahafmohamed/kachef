@@ -11,10 +11,13 @@ import {
   Button,
   Dialog,
   ErrorState,
+  ITEM_LINE,
   Input,
   Label,
+  MetaParts,
   Select,
   Skeleton,
+  cn,
   useConfirm,
   useToast,
   IconAlert,
@@ -27,15 +30,21 @@ export const LEAD_ROLES = ['arif_awwal', 'arif'];
 
 export const respLabel = (t, r) => (r.role === 'other' ? r.label : t(`resp.role.${r.role}`));
 
-// The badge that says a عنصر's role, wherever his name is listed
+// The badge that says a عنصر's role, wherever his name is listed. Two roles share it: a line
+// carries one badge, not a row of them
 export function RoleBadges({ items, className }) {
   const { t } = useTranslation();
   if (!items?.length) return null;
-  return items.map((r, i) => (
-    <Badge key={`${r.role}-${r.label || ''}-${i}`} variant={r.role === 'other' ? 'outline' : 'info'} className={className}>
-      {respLabel(t, r)}
+  return (
+    <Badge
+      variant={items.some((r) => r.role !== 'other') ? 'info' : 'outline'}
+      className={cn('whitespace-normal', className)}
+    >
+      <span>
+        <MetaParts parts={items.map((r) => respLabel(t, r))} />
+      </span>
     </Badge>
-  ));
+  );
 }
 
 /**
@@ -44,9 +53,11 @@ export function RoleBadges({ items, className }) {
  */
 export function staffingLines(t, s) {
   if (!s) return [];
-  const names = (list) => list.map((g) => `${g.name} (${g.count})`).join(t('member.listSep'));
+  // Isolated (U+2068…U+2069): Arabic names in a French line keep their order and their counts
+  const name = (g) => `\u2068${g.name}\u2069`;
+  const names = (list) => list.map((g) => `${name(g)} (${g.count})`).join(t('member.listSep'));
   const lines = [];
-  if (s.no_lead.length) lines.push(t('resp.alertNoLead', { names: s.no_lead.map((g) => g.name).join(t('member.listSep')) }));
+  if (s.no_lead.length) lines.push(t('resp.alertNoLead', { names: s.no_lead.map(name).join(t('member.listSep')) }));
   if (s.small.length) lines.push(t('resp.alertSmall', { min: s.limits.group_min, names: names(s.small) }));
   if (s.large.length) lines.push(t('resp.alertLarge', { max: s.limits.group_max, names: names(s.large) }));
   if (s.over_unit) lines.push(t('resp.alertUnit', { count: s.active, max: s.limits.unit_max }));
@@ -59,31 +70,33 @@ export function StaffingAlerts({ staffing, canEdit, onLimits }) {
   const lines = staffingLines(t, staffing);
   if (!staffing) return null;
   return (
-    <div className="flex flex-wrap items-start gap-x-3 gap-y-2 border-b border-border bg-warning/5 px-4 py-3 sm:px-5">
-      <div className="min-w-0 flex-1 space-y-1">
-        {lines.length ? (
-          lines.map((l) => (
-            <p key={l} className="flex items-start gap-2 text-sm">
-              <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-              <span className="min-w-0">{l}</span>
-            </p>
-          ))
-        ) : (
-          <p className="text-sm text-muted-foreground">{t('resp.alertNone')}</p>
+    <div className={cn('flex items-start gap-2.5', lines.length > 0 && 'rounded-xl bg-warning-soft px-4 py-3')}>
+      {lines.length > 0 && <IconAlert className="mt-0.5 size-4 shrink-0 text-warning" />}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4">
+        <div className="min-w-52 flex-1 space-y-1 text-[0.8125rem] leading-snug text-muted-foreground">
+          {lines.length ? (
+            lines.map((l) => (
+              <p key={l} className="text-foreground">
+                {l}
+              </p>
+            ))
+          ) : (
+            <p>{t('resp.alertNone')}</p>
+          )}
+          <p className="tabular-nums">
+            {t('resp.limitsLine', {
+              min: staffing.limits.group_min,
+              max: staffing.limits.group_max,
+              unit: staffing.limits.unit_max,
+            })}
+          </p>
+        </div>
+        {canEdit && (
+          <Button size="sm" variant="ghost" className="-mx-3 shrink-0 text-primary" onClick={onLimits}>
+            {t('resp.limitsEdit')}
+          </Button>
         )}
-        <p className="text-xs tabular-nums text-muted-foreground">
-          {t('resp.limitsLine', {
-            min: staffing.limits.group_min,
-            max: staffing.limits.group_max,
-            unit: staffing.limits.unit_max,
-          })}
-        </p>
       </div>
-      {canEdit && (
-        <Button size="sm" variant="ghost" className="shrink-0" onClick={onLimits}>
-          {t('resp.limitsEdit')}
-        </Button>
-      )}
     </div>
   );
 }
@@ -132,22 +145,34 @@ export function LimitsDialog({ branchId, limits, open, onClose, onSaved }) {
   );
 
   return (
-    <Dialog open={open} onClose={onClose} title={t('resp.limitsTitle')} description={t('resp.limitsHint')} size="sm">
-      <form onSubmit={save} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={t('resp.limitsTitle')}
+      description={t('resp.limitsHint')}
+      footer={
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <Button variant="outline" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" form="group-limits-form" loading={saving}>
+            {t('common.save')}
+          </Button>
+        </div>
+      }
+    >
+      <form id="group-limits-form" onSubmit={save} className="space-y-4">
+        {/* items-end: a label that wraps does not push its field below its neighbour's */}
+        <div className="grid grid-cols-2 items-end gap-x-3 gap-y-4">
           {field('group_min', t('resp.groupMin'), 99)}
           {field('group_max', t('resp.groupMax'), 99)}
         </div>
         {field('unit_max', t('resp.unitMax'), 999)}
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button type="button" variant="outline" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button type="submit" variant="brand" loading={saving}>
-            {t('common.save')}
-          </Button>
-        </div>
+        {error && (
+          <p role="alert" className="text-sm font-medium text-destructive">
+            {error}
+          </p>
+        )}
       </form>
     </Dialog>
   );
@@ -249,23 +274,27 @@ export function ResponsibilitiesDialog({ branchId, group, members, canEdit, onCl
   }
 
   const row = (r, past = false) => (
-    <li key={r.id} className="flex items-center gap-3 py-2">
-      <Avatar photo={r.photo} name={avatarName(r)} className="h-8 w-8" />
+    <li key={r.id} className={cn(ITEM_LINE, 'flex min-h-14 items-center gap-3 px-4 py-2 sm:px-5')}>
+      <Avatar photo={r.photo} name={avatarName(r)} />
       <div className="min-w-0 flex-1">
-        <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-          <bdi className="truncate font-medium">{memberName(r)}</bdi>
-          <Badge variant={past ? 'outline' : r.role === 'other' ? 'outline' : 'info'}>{respLabel(t, r)}</Badge>
+        <p className="text-[1.0625rem] font-medium leading-snug sm:text-[0.9375rem]">
+          <bdi>{memberName(r)}</bdi>
         </p>
-        <p className="text-xs tabular-nums text-muted-foreground">
-          {past
-            ? t('resp.period', { from: fmtDate(r.start_date), to: fmtDate(r.end_date) }) +
-              (r.end_reason ? ` · ${t(`resp.reason.${r.end_reason}`)}` : '')
-            : t('resp.since', { date: fmtDate(r.start_date) })}
+        <p className="mt-0.5 text-[0.8125rem] leading-snug tabular-nums text-muted-foreground">
+          <MetaParts
+            parts={[
+              <span className="font-medium text-foreground">{respLabel(t, r)}</span>,
+              past
+                ? t('resp.period', { from: fmtDate(r.start_date), to: fmtDate(r.end_date) })
+                : t('resp.since', { date: fmtDate(r.start_date) }),
+              past && r.end_reason && t(`resp.reason.${r.end_reason}`),
+            ]}
+          />
         </p>
       </div>
       {canEdit &&
         (past ? (
-          <Button size="sm" variant="ghost" className="shrink-0 text-muted-foreground" onClick={() => remove(r)}>
+          <Button size="sm" variant="ghost" className="-me-3 shrink-0 text-muted-foreground" onClick={() => remove(r)}>
             {t('resp.remove')}
           </Button>
         ) : (
@@ -285,9 +314,9 @@ export function ResponsibilitiesDialog({ branchId, group, members, canEdit, onCl
       size="lg"
     >
       {res.loading ? (
-        <div className="space-y-2" aria-busy="true">
-          <Skeleton className="h-10" />
-          <Skeleton className="h-10" />
+        <div className="space-y-3" aria-busy="true">
+          <Skeleton className="h-12" />
+          <Skeleton className="h-12" />
         </div>
       ) : res.error ? (
         // Not «no responsibility»: that would tell a قائد the طليعة has no عريف when
@@ -295,25 +324,25 @@ export function ResponsibilitiesDialog({ branchId, group, members, canEdit, onCl
         <ErrorState message={t('error.loadFailed')} onRetry={() => res.reload()} retryLabel={t('error.retry')} />
       ) : (
         <div className="space-y-5">
-          <section className="space-y-1">
-            <h3 className="text-sm font-semibold">{t('resp.current')}</h3>
+          <section>
+            <h3 className="text-[1.0625rem] font-semibold">{t('resp.current')}</h3>
             {current.length === 0 ? (
-              <p className="py-1 text-sm text-muted-foreground">{t('resp.none')}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{t('resp.none')}</p>
             ) : (
-              <ul className="divide-y divide-border">
+              <ul className="-mx-4 mt-1 [--line-start:4.25rem] sm:-mx-5 sm:[--line-start:4.5rem]">
                 {current.map((r) => row(r))}
               </ul>
             )}
           </section>
 
           {canEdit && (
-            <form onSubmit={assign} className="space-y-3 rounded-lg border border-border p-3 sm:p-4">
-              <h3 className="text-sm font-semibold">{t('resp.assign')}</h3>
+            <form onSubmit={assign} className="space-y-4 border-t border-border pt-5">
+              <h3 className="text-[1.0625rem] font-semibold">{t('resp.assign')}</h3>
               {roster.length === 0 ? (
                 <p className="text-sm text-muted-foreground">{t('resp.noRoster')}</p>
               ) : (
                 <>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <Label htmlFor="resp_member">{t('resp.member')}</Label>
                       <Select id="resp_member" required value={form.member_id} onChange={set('member_id')} placeholder={t('resp.pickMember')}>
@@ -353,11 +382,15 @@ export function ResponsibilitiesDialog({ branchId, group, members, canEdit, onCl
                     </div>
                   </div>
                   {LEAD_ROLES.includes(form.role) || form.role === 'musaid' ? (
-                    <p className="text-xs leading-relaxed text-muted-foreground">{t('resp.replaceHint')}</p>
+                    <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">{t('resp.replaceHint')}</p>
                   ) : null}
-                  {error && <p className="text-sm text-destructive">{error}</p>}
+                  {error && (
+                    <p role="alert" className="text-sm font-medium text-destructive">
+                      {error}
+                    </p>
+                  )}
                   <div className="flex justify-end">
-                    <Button type="submit" variant="brand" size="sm" loading={saving} disabled={!form.member_id}>
+                    <Button type="submit" loading={saving} disabled={!form.member_id}>
                       {t('resp.assignSubmit')}
                     </Button>
                   </div>
@@ -367,9 +400,9 @@ export function ResponsibilitiesDialog({ branchId, group, members, canEdit, onCl
           )}
 
           {history.length > 0 && (
-            <section className="space-y-1">
-              <h3 className="text-sm font-semibold">{t('resp.history')}</h3>
-              <ul className="divide-y divide-border">
+            <section className="border-t border-border pt-5">
+              <h3 className="text-[1.0625rem] font-semibold">{t('resp.history')}</h3>
+              <ul className="-mx-4 mt-1 [--line-start:4.25rem] sm:-mx-5 sm:[--line-start:4.5rem]">
                 {history.map((r) => row(r, true))}
               </ul>
             </section>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, leaderFits } from '../api';
 import { displayError } from '../lib/errors';
@@ -8,7 +8,7 @@ import { branchName, fmtDate, memberName, todayISO } from '../utils';
 import DatePicker from './DatePicker';
 import SearchSelect from './SearchSelect';
 import TimePicker from './TimePicker';
-import { Button, Input, Label, Select, Textarea } from './ui';
+import { Button, cn, Dialog, ErrorState, Input, Label, Select, Textarea, IconChevronDown } from './ui';
 import { BranchRequirementGrid } from './MatalibCatalog';
 
 /**
@@ -66,23 +66,105 @@ const fromDefaults = (d) => ({
   ),
 });
 
+// What the قائد writes, in the order of the printed card
+const WRITTEN = [
+  { key: 'goals', rows: 3 },
+  { key: 'segments', rows: 6, hint: 'prep.segmentsHint' },
+  { key: 'tools', rows: 2 },
+  { key: 'notes', rows: 2 },
+];
+
 /**
  * `initial` is a card being edited (PUT); `defaults` only prefills a new one (POST).
+ * `branches`, `leaders`: the page's own fetches, so a list that failed can be asked again here.
  */
-export default function PrepCardForm({ initial, defaults, branches, leaders, onSaved, onCancel }) {
+export default function PrepCardForm({ open, onClose, initial, defaults, branches, leaders, onSaved }) {
+  const { t } = useTranslation();
+  const formId = useId();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    if (!open) return;
+    setSaving(false);
+    setError(null);
+  }, [open]);
+  const failed = branches.error || leaders.error;
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="lg"
+      title={t(initial ? 'prep.editCard' : 'prep.newCard')}
+      footer={
+        failed ? undefined : (
+          // The form runs two screens long: the refusal sits by the button that was pressed
+          <div className="space-y-2">
+            {error && (
+              <p role="alert" className="text-sm font-medium text-destructive">
+                {error}
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+              <Button variant="outline" onClick={onClose}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" form={formId} loading={saving}>
+                {t('common.save')}
+              </Button>
+            </div>
+          </div>
+        )
+      }
+    >
+      {failed ? (
+        <ErrorState
+          message={t('error.loadFailed')}
+          onRetry={() => {
+            if (branches.error) branches.reload();
+            if (leaders.error) leaders.reload();
+          }}
+          retryLabel={t('error.retry')}
+        />
+      ) : (
+        open && (
+          <PrepCardFields
+            formId={formId}
+            initial={initial}
+            defaults={defaults}
+            branchList={branches.data || []}
+            leaderList={leaders.data || []}
+            setSaving={setSaving}
+            setError={setError}
+            onSaved={onSaved}
+          />
+        )
+      )}
+    </Dialog>
+  );
+}
+
+function PrepCardFields({ formId, initial, defaults, branchList, leaderList, setSaving, setError, onSaved }) {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
   const [form, setForm] = useState(() => (initial ? fromCard(initial) : defaults ? fromDefaults(defaults) : emptyCard()));
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   // /sessions needs sessions.read, which prep.manage does not bring: without it the
   // picker keeps the card's own link and says nothing failed
   const { has } = usePerms();
   const canListSessions = has('sessions.read');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
+  // The 100-odd مطالب stay folded behind the picked ones until asked for
+  const [showMatalib, setShowMatalib] = useState(false);
+  const matalibRef = useRef(null);
 
-  const branchList = branches || [];
-  const leaderList = leaders || [];
   const selectedBranch = branchList.find((b) => b.id === Number(form.branch_id));
+  const leaderOptions = leaderList
+    .filter(
+      (l) =>
+        (l.status === 'active' && (!selectedBranch || leaderFits(l, selectedBranch.section))) ||
+        l.id === Number(form.leader_id)
+    )
+    .map((l) => ({ value: l.id, label: memberName(l) }));
 
   // أنشطة الفرقة المختارة — للربط الاختياري بالنشاط الذي حُضِّرت له البطاقة.
   // تُحمَّل عند اختيار الفرقة فقط: القائمة الكاملة طويلة بلا داعٍ.
@@ -124,6 +206,13 @@ export default function PrepCardForm({ initial, defaults, branches, leaders, onS
       ...(given ? {} : { matalib: [], session_id: '' }),
     }));
   }, [initial, branchList, form.branch_id, form.leader_id, user]);
+
+  // Opened, the section comes to the top: on a phone the grid would open below the fold
+  useEffect(() => {
+    if (!showMatalib || !matalibRef.current) return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    matalibRef.current.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+  }, [showMatalib]);
 
   // تغيير الفرقة يُسقط المطالب و النشاط المربوط: كلاهما يخصّ فرقة بعينها. و فرقة
   // من القسم الآخر تُسقط القائد أيضًا: من يعدّ البطاقة من قسم فرقتها
@@ -171,87 +260,71 @@ export default function PrepCardForm({ initial, defaults, branches, leaders, onS
   }
 
   return (
-    <form onSubmit={save} className="space-y-4">
-      <div className="space-y-1.5">
-        <Label htmlFor="pc_title">{t('session.sessionTitle')}</Label>
-        <Input
-          id="pc_title"
-          required
-          autoComplete="off"
-          value={form.title}
-          onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <form
+      id={formId}
+      onSubmit={save}
+      className="space-y-6 [&>section]:space-y-4 [&>section+section]:border-t [&>section+section]:border-border [&>section+section]:pt-6"
+    >
+      {/* What, when and where, by whom, for which نشاط */}
+      <section>
         <div className="space-y-1.5">
-          <Label htmlFor="pc_date">{t('common.date')}</Label>
-          <DatePicker
-            id="pc_date"
-            required
-            clearable={false}
-            value={form.date}
-            onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
-          />
+          <Label htmlFor="pc_title">{t('session.sessionTitle')}</Label>
+          <Input id="pc_title" required autoComplete="off" value={form.title} onChange={set('title')} />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="pc_time">{t('session.time')}</Label>
-          <TimePicker
-            id="pc_time"
-            value={form.start_time}
-            onChange={(e) => setForm((f) => ({ ...f, start_time: e.target.value }))}
-          />
+        {/* Date and time share a row even on a phone */}
+        <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)]">
+          <div className="space-y-1.5">
+            <Label htmlFor="pc_date">{t('common.date')}</Label>
+            <DatePicker id="pc_date" required clearable={false} value={form.date} onChange={set('date')} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="pc_time">{t('session.time')}</Label>
+            <TimePicker id="pc_time" value={form.start_time} onChange={set('start_time')} />
+          </div>
+          <div className="col-span-2 space-y-1.5 sm:col-span-1">
+            <Label htmlFor="pc_place">{t('session.place')}</Label>
+            <Input id="pc_place" autoComplete="off" value={form.place} onChange={set('place')} />
+          </div>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="pc_place">{t('session.place')}</Label>
-          <Input
-            id="pc_place"
-            autoComplete="off"
-            value={form.place}
-            onChange={(e) => setForm((f) => ({ ...f, place: e.target.value }))}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="pc_branch">{t('member.branch')}</Label>
-          <Select id="pc_branch" required value={form.branch_id} onChange={(e) => pickBranch(e.target.value)}>
-            {branchList.map((b) => (
-              <option key={b.id} value={b.id}>
-                {branchName(b, i18n.language)}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="space-y-1.5 sm:col-span-2">
-          <Label htmlFor="pc_leader">{t('prep.author')}</Label>
-          <Select
-            id="pc_leader"
-            required
-            value={form.leader_id}
-            onChange={(e) => setForm((f) => ({ ...f, leader_id: e.target.value }))}
-          >
-            <option value="" disabled>
-              {t('leader.selectLeader')}
-            </option>
-            {leaderList
-              .filter(
-                (l) =>
-                  (l.status === 'active' && (!selectedBranch || leaderFits(l, selectedBranch.section))) ||
-                  l.id === Number(form.leader_id)
-              )
-              .map((l) => (
-                <option key={l.id} value={l.id}>
-                  {memberName(l)}
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="pc_branch">{t('member.branch')}</Label>
+            <Select
+              id="pc_branch"
+              required
+              value={form.branch_id}
+              onChange={(e) => pickBranch(e.target.value)}
+            >
+              {branchList.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {branchName(b, i18n.language)}
                 </option>
               ))}
-          </Select>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="pc_leader">{t('prep.author')}</Label>
+            <SearchSelect
+              id="pc_leader"
+              required
+              // Not before the names are in: an id alone would be shown raw
+              value={leaderList.length ? form.leader_id : ''}
+              onChange={set('leader_id')}
+              options={leaderOptions}
+              placeholder={t('leader.selectLeader')}
+              searchPlaceholder={t('session.searchLeader')}
+              emptyLabel={t('member.noListValue')}
+              ariaLabel={t('prep.author')}
+            />
+          </div>
         </div>
-        <div className="space-y-1.5 sm:col-span-2">
+        <div className="space-y-1.5">
           <Label htmlFor="pc_session">{t('prep.session')}</Label>
           {/* اختياري: البطاقة تُكتب قبل السبت و النشاط يُنشأ بعده غالبًا، فتُربط لاحقًا */}
           <SearchSelect
             id="pc_session"
             value={form.session_id}
-            onChange={(e) => setForm((f) => ({ ...f, session_id: e.target.value }))}
+            onChange={set('session_id')}
             options={sessionOptions}
             clearLabel={t('prep.noSession')}
             placeholder={t('prep.noSession')}
@@ -270,84 +343,67 @@ export default function PrepCardForm({ initial, defaults, branches, leaders, onS
             <p className="text-xs text-muted-foreground">{t('prep.sessionHint')}</p>
           )}
         </div>
-      </div>
+      </section>
 
+      <section>
+        {WRITTEN.map(({ key, rows, hint }) => (
+          <div key={key} className="space-y-1.5">
+            <Label htmlFor={`pc_${key}`}>{t(`prep.${key}`)}</Label>
+            {/* Arabic typed on the French screen runs its own way */}
+            <Textarea
+              id={`pc_${key}`}
+              dir="auto"
+              rows={rows}
+              placeholder={hint && t(hint)}
+              value={form[key]}
+              onChange={set(key)}
+              // As tall as its text: one scroll, the dialog's
+              className="max-h-none"
+            />
+          </div>
+        ))}
+      </section>
+
+      {/* المطالب: the picked numbers in a line; the full grid opens in place, in the dialog's
+          own scroll — never a scroll box inside the scrolling dialog */}
       {selectedBranch?.total_requirements > 0 && (
-        <div className="space-y-1.5">
-          <Label>
-            {t('prep.matalib')}
-            <span className="ms-2 font-normal tabular-nums text-muted-foreground">
-              {t('session.selectedCount', { count: form.matalib.length })}
-            </span>
-          </Label>
-          <BranchRequirementGrid
-            branchId={selectedBranch.id}
-            wrapClassName="max-h-56 overflow-y-auto rounded-lg border border-border p-2"
-            total={selectedBranch.total_requirements}
-            selected={form.matalib}
-            onToggle={toggleMatlab}
-            label={t('prep.matalib')}
-          />
-        </div>
+        <section ref={matalibRef} aria-labelledby="pc_matalib_title">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <h3 id="pc_matalib_title" className="text-base font-semibold">
+                {t('prep.matalib')}
+              </h3>
+              <p className={cn('text-sm tabular-nums', !form.matalib.length && 'text-muted-foreground')}>
+                {form.matalib.length
+                  ? [...form.matalib].sort((a, b) => a - b).join(t('member.listSep'))
+                  : t('session.noMatalibPicked')}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={showMatalib}
+              aria-controls="pc_matalib"
+              onClick={() => setShowMatalib((v) => !v)}
+              className="shrink-0"
+            >
+              {t(showMatalib ? 'session.matalibDone' : 'session.matalibPick')}
+              <IconChevronDown className={cn('transition-transform', showMatalib && 'rotate-180')} />
+            </Button>
+          </div>
+          {showMatalib && (
+            <div id="pc_matalib">
+              <BranchRequirementGrid
+                branchId={selectedBranch.id}
+                total={selectedBranch.total_requirements}
+                selected={form.matalib}
+                onToggle={toggleMatlab}
+                label={t('prep.matalib')}
+              />
+            </div>
+          )}
+        </section>
       )}
-
-      <div className="space-y-1.5">
-        <Label htmlFor="pc_goals">{t('prep.goals')}</Label>
-        <Textarea
-          id="pc_goals"
-          rows={3}
-          value={form.goals}
-          onChange={(e) => setForm((f) => ({ ...f, goals: e.target.value }))}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="pc_segments">{t('prep.segments')}</Label>
-        <Textarea
-          id="pc_segments"
-          rows={6}
-          placeholder={t('prep.segmentsHint')}
-          value={form.segments}
-          onChange={(e) => setForm((f) => ({ ...f, segments: e.target.value }))}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="pc_tools">{t('prep.tools')}</Label>
-        <Textarea
-          id="pc_tools"
-          rows={2}
-          value={form.tools}
-          onChange={(e) => setForm((f) => ({ ...f, tools: e.target.value }))}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="pc_notes">{t('prep.notes')}</Label>
-        <Textarea
-          id="pc_notes"
-          rows={2}
-          value={form.notes}
-          onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-        />
-      </div>
-
-      {/* Pinned to the bottom of the dialog, like a Dialog footer: the form runs two
-          screens long, and «حفظ» had to be scrolled to. The negative offsets cancel
-          the dialog body's padding so the bar sits flush with its edges, scrolled or
-          not; the error sits with the buttons so it shows wherever the form is. */}
-      <div className="sticky -bottom-[max(1rem,env(safe-area-inset-bottom,0px))] z-10 -mx-4 -mb-[max(1rem,env(safe-area-inset-bottom,0px))] space-y-2 border-t border-border bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:-bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:-mx-5 sm:-mb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:rounded-b-2xl sm:px-5">
-        {error && (
-          <p role="alert" className="text-sm font-medium text-destructive">
-            {error}
-          </p>
-        )}
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onCancel}>
-            {t('common.cancel')}
-          </Button>
-          <Button type="submit" loading={saving}>
-            {t('common.save')}
-          </Button>
-        </div>
-      </div>
     </form>
   );
 }

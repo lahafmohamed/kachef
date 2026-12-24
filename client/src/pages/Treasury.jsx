@@ -1,5 +1,5 @@
 import { displayError } from '../lib/errors';
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
@@ -29,36 +29,33 @@ import ExportPdfButton from '../components/ExportPdfButton';
 import DuesArrearsCard from '../components/DuesArrears';
 import TreasuryEntryDialog from '../components/TreasuryEntryDialog';
 import {
-  Badge,
   Button,
   Card,
-  CardContent,
-  CardHeader,
   CardTitle,
   cn,
+  DayMark,
+  DetailSheet,
   Dialog,
   EmptyState,
   ErrorState,
+  HeaderAction,
   Input,
+  ITEM_LINE,
   Label,
+  MetaParts,
   PageHeader,
-  SegmentedControl,
   Select,
+  Sep,
+  SheetTabs,
   Skeleton,
   useConfirm,
   useToast,
-  IconCalendar,
   IconChevronDown,
-  IconCoins,
   IconHandHeart,
   IconInbox,
   IconPencil,
   IconPlus,
-  IconReceipt,
   IconScale,
-  IconShield,
-  IconUsers,
-  IconTent,
   IconTransfer,
   IconTrash,
   IconWallet,
@@ -67,113 +64,143 @@ import {
 // A deficit carries its sign: «−2 500» reads as one with or without colour
 const money = (n) => (n < 0 ? `−${fmtAmount(-n)}` : fmtAmount(n));
 
-function Figure({ label, children, className }) {
-  return (
-    <div className={cn('min-w-0 space-y-2 bg-card p-4 sm:p-5', className)}>
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      {children}
-    </div>
-  );
-}
-
-/** Where a total comes from, largest first — each line a label and its amount */
-function Breakdown({ items, empty }) {
-  if (!items.length) return <p className="text-xs text-muted-foreground">{empty}</p>;
-  return (
-    <dl className="space-y-1 text-sm">
-      {items.map((i) => (
-        <div key={i.key} className="flex items-baseline justify-between gap-3">
-          <dt className="min-w-0 text-muted-foreground">{i.label}</dt>
-          <dd className="shrink-0 font-medium tabular-nums">{fmtAmount(i.amount)}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-/**
- * A line's facts, each kept whole: the line breaks between them, never inside a short one.
- * The «·» holds on to the fact before it, so a line ends on it rather than starting with it.
- */
-function Meta({ items }) {
-  return (
-    <span className="block text-xs text-muted-foreground">
-      {items.map((m, i) => (
-        <Fragment key={i}>
-          {i > 0 && '\u00a0· '}
-          <bdi className={m.length <= 24 ? 'whitespace-nowrap' : undefined}>{m}</bdi>
-        </Fragment>
-      ))}
-    </span>
-  );
-}
-
-// In the phone's sideways row a tile is as wide as its name (up to 15rem), so «Groupe ·
-// Francophones garçons» keeps to one line instead of making every tile of the row tall
-const tileClass = (on) =>
+const chipClass = (on) =>
   cn(
-    'focus-ring flex min-w-[9rem] max-w-[15rem] flex-auto shrink-0 snap-start cursor-pointer flex-col justify-between gap-3 rounded-xl border p-3 text-start transition-[border-color,background-color,box-shadow] duration-150 sm:max-w-none',
-    on
-      ? 'border-primary bg-card shadow-sm ring-1 ring-primary'
-      : 'border-border bg-card shadow-xs hover:border-primary/35 hover:bg-accent/40'
+    'focus-ring flex min-h-14 shrink-0 snap-start cursor-pointer flex-col justify-center gap-0.5 whitespace-nowrap rounded-xl px-3.5 text-start transition-[color,background-color,scale] duration-150 active:scale-[0.97]',
+    on ? 'bg-foreground text-background' : 'bg-card/70 hover:bg-card'
   );
 
-/** One caisse in the switcher — or all of them: what is in it, and what it still owes */
-function BoxTile({ label, balance, owed, opened, selected, onSelect, t }) {
-  const ref = useRef(null);
-  // Opened on a caisse further along the row (from a فرقة's page): brought into view
-  // sideways only, never dragging the page down to it
-  useEffect(() => {
-    const box = ref.current?.getBoundingClientRect();
-    if (selected && box && box.top >= 0 && box.bottom <= window.innerHeight)
-      ref.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [selected]);
+/** One caisse in the switcher — or all of them: whose it is, what is in it, what it still owes. */
+function BoxChip({ label, balance, owed, selected, onSelect, t }) {
   return (
-    <button ref={ref} type="button" aria-pressed={selected} onClick={onSelect} className={tileClass(selected)}>
-      {/* «Groupe · Francophones garçons» wraps rather than losing whose caisse it is; the
-          row's tiles grow together, their balances still level at the bottom */}
-      <span className={cn('text-sm font-semibold text-balance wrap-break-word', selected && 'text-primary')}>
-        {label}
-      </span>
-      <span className="leading-none">
-        {opened ? (
-          <span className={cn('block text-xl font-bold leading-none tabular-nums', balance < 0 && 'text-destructive')}>
-            <span dir="ltr">{money(balance)}</span>
-          </span>
+    <button type="button" aria-pressed={selected} onClick={onSelect} className={chipClass(selected)}>
+      <bdi className="text-[0.9375rem] font-semibold leading-snug">{label}</bdi>
+      <span className={cn('text-[0.8125rem] leading-snug tabular-nums', !selected && 'text-muted-foreground')}>
+        {balance === null ? (
+          t('treasury.boxNotOpen')
         ) : (
-          <span className="block text-sm leading-none text-muted-foreground">{t('treasury.boxNotOpen')}</span>
+          <span dir="ltr" className={cn(!selected && balance < 0 && 'text-destructive')}>
+            {money(balance)}
+          </span>
         )}
         {owed > 0 && (
-          <span className="mt-1.5 block text-xs font-medium text-warning">
-            {t('treasury.owedSummary', { amount: fmtAmount(owed) })}
-          </span>
+          <>
+            <Sep />
+            <bdi className={cn('font-medium', !selected && 'text-warning')}>
+              {t('treasury.owedSummary', { amount: fmtAmount(owed) })}
+            </bdi>
+          </>
         )}
       </span>
     </button>
   );
 }
 
-// A line of the balance that the أمين المال can tap to correct a box's opening
+/**
+ * The caisses to choose from, laid out as the فرق are on their own page: all of them
+ * together, then the open ones — قسم by قسم when there are several — and those nobody has
+ * opened yet folded at the end. Slides under the thumb on a phone, wraps from tablet up.
+ */
+function BoxSwitcher({ held, balanceOf, total, owed, value, onSelect, t, lng }) {
+  const row = useRef(null);
+  const [unfolded, setUnfolded] = useState(false);
+  // Over a period, a caisse opened after it is one more that was not open
+  const isOpen = (b) => !!b.start && balanceOf(b) !== null;
+  const opened = held.filter(isOpen);
+  const closed = held.filter((b) => !isOpen(b));
+  // The caisse on screen is never the one that is hidden: a فرقة's page links to its own
+  const forced = closed.some((b) => b.key === value);
+  const manySections = new Set(held.map((b) => b.section)).size > 1;
+
+  // Opened on a caisse further along the row (from a فرقة's page): brought into view
+  // sideways only, never dragging the page down to it
+  useEffect(() => {
+    const el = row.current?.querySelector('[aria-pressed="true"]');
+    const box = el?.getBoundingClientRect();
+    if (box && box.top >= 0 && box.bottom <= window.innerHeight)
+      el.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [value]);
+
+  const chips = (list) =>
+    [...new Set(list.map((b) => b.section))].map((section) => (
+      <div key={section} role="group" aria-label={manySections ? t(`section.${section}`) : undefined} className="shrink-0 sm:shrink">
+        {manySections && (
+          // Stays at the edge while its caisses slide by: gone, it left a gap no one could explain
+          <p aria-hidden="true" className="sticky start-(--gutter) mb-1.5 w-fit px-0.5 text-xs text-muted-foreground sm:static">
+            {t(`section.${section}`)}
+          </p>
+        )}
+        <div className="flex gap-2 sm:flex-wrap">
+          {list
+            .filter((b) => b.section === section)
+            .map((b) => (
+              <BoxChip
+                key={b.key}
+                // Its قسم is written over the row: «Groupe» is enough here
+                label={boxName(b, t, lng, { short: true })}
+                balance={isOpen(b) ? balanceOf(b) : null}
+                owed={b.owed}
+                selected={b.key === value}
+                onSelect={() => onSelect(b.key)}
+                t={t}
+              />
+            ))}
+        </div>
+      </div>
+    ));
+
+  return (
+    // The scroll padding keeps the snap off the gutter: snapped to the bare edge, the
+    // first chip sat flush against the screen
+    <div
+      ref={row}
+      role="group"
+      aria-label={t('treasury.title')}
+      className="no-scrollbar relative -mx-(--gutter) flex snap-x scroll-px-(--gutter) items-end gap-x-4 gap-y-3 overflow-x-auto px-(--gutter) py-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
+    >
+      <BoxChip
+        label={t('treasury.allBoxes')}
+        balance={total}
+        owed={owed}
+        selected={!value}
+        onSelect={() => onSelect('')}
+        t={t}
+      />
+      {chips(opened)}
+      {closed.length > 0 && !forced && (
+        <button
+          type="button"
+          aria-expanded={unfolded}
+          onClick={() => setUnfolded((v) => !v)}
+          className={cn(chipClass(false), 'text-muted-foreground')}
+        >
+          <span className="text-[0.9375rem] font-medium leading-snug">{t('treasury.boxesNotOpen')}</span>
+          <span className="flex items-center gap-1 text-[0.8125rem] leading-snug tabular-nums">
+            {closed.length}
+            <IconChevronDown className={cn('size-3.5 transition-transform duration-200', unfolded && 'rotate-180')} />
+          </span>
+        </button>
+      )}
+      {(unfolded || forced) && chips(closed)}
+    </div>
+  );
+}
+
+// A line under the balance that the أمين المال can tap to correct a box's opening
 const lineButton =
-  'focus-ring -mx-2 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-start transition-colors hover:bg-accent hover:text-accent-foreground sm:min-h-8';
+  'focus-ring -mx-2 inline-flex min-h-11 items-center rounded-lg px-2 text-start transition-colors hover:bg-card/60 hover:text-foreground sm:min-h-8';
 
 /**
- * The three numbers of one caisse, or of all of them together: what is in it now, what
- * came in and what went out since it was opened. Under one box's balance, when and
- * with how much it started. Beside it, the أمين المال balances it against a count.
- * Over a period (fig.period, G2): what it held at its end, what it held when it began
- * under it, and what came in and went out in between.
+ * What the page is opened for: the one number, what the caisse on screen — or all of them
+ * together — holds now. Large and alone on the sky; beside it, the أمين المال balances it
+ * against a count, and under it only what explains it: a deficit, what is still owed, when
+ * and with how much one caisse started.
+ * Over a period (fig.period, G2): what it held at its end, and what it held when it began.
  */
-function Figures({ fig, box, name, canCount, onOpening, onCount, t }) {
+function Balance({ fig, box, name, canCount, onOpening, onCount, t }) {
   const period = fig.period;
   // The debts are today's: beside the balance of a period ended before, they would mislead
   const showOwed = fig.owed > 0 && (!period || period.closingDate === todayISO());
-  const income = INCOME_SOURCES.map((k) => ({ key: k, label: t(`treasury.in_${k}`), amount: fig.income[k] })).filter(
-    (i) => i.amount > 0
-  );
-  const spent = OUT_FIGURES.map((k) => ({ key: k, label: t(`treasury.cat_${k}`), amount: fig.expenses[k] }))
-    .filter((i) => i.amount > 0)
-    .sort((a, b) => b.amount - a.amount);
   const start = box?.start;
   const startText =
     start &&
@@ -182,39 +209,48 @@ function Figures({ fig, box, name, canCount, onOpening, onCount, t }) {
       ? t('treasury.startedWithGroup', { date: fmtDate(start.date) })
       : t('treasury.openedOn', { date: fmtDate(start.date), amount: fmtAmount(start.amount) }));
   return (
-    <Card className="grid grid-cols-1 gap-px overflow-hidden bg-border sm:grid-cols-2 lg:grid-cols-3">
-      <Figure
-        label={[period ? t('treasury.balanceOn', { date: fmtDate(period.closingDate) }) : t('treasury.balance'), name]
-          .filter(Boolean)
-          .join(' · ')}
-        className="sm:col-span-2 lg:col-span-1"
-      >
-        {/* A long balance pushes the button under it rather than past the card */}
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <p className={cn('min-w-0 text-3xl font-bold tracking-tight tabular-nums', fig.balance < 0 && 'text-destructive')}>
+    <section className="text-[0.8125rem] leading-snug">
+      {/* A long balance pushes the button under it rather than past the page */}
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+        <div className="min-w-0">
+          <p className="text-[0.9375rem] text-muted-foreground">
+            {[period ? t('treasury.balanceOn', { date: fmtDate(period.closingDate) }) : t('treasury.balance'), name]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          {/* Alone in its size: figures of their own width, or a «1» would stand off the edge */}
+          <p
+            className={cn(
+              'mt-1.5 text-[3rem] font-semibold leading-none tracking-[-0.035em] proportional-nums sm:text-[3.75rem]',
+              fig.balance < 0 && 'text-destructive'
+            )}
+          >
             <span dir="ltr">{money(fig.balance)}</span>
           </p>
-          {canCount && (
-            <Button size="sm" variant="outline" onClick={() => onCount(box)} className="shrink-0">
-              <IconScale />
-              {t('treasury.countAction')}
-            </Button>
-          )}
         </div>
-        {fig.balance < 0 && <p className="text-xs font-medium text-destructive">{t('treasury.deficit')}</p>}
+        {canCount && (
+          <Button size="sm" variant="outline" onClick={() => onCount(box)} className="shrink-0">
+            <IconScale />
+            {t('treasury.countAction')}
+          </Button>
+        )}
+      </div>
+      <div className="space-y-1 not-empty:mt-2.5">
+        {fig.balance < 0 && <p className="font-semibold text-destructive">{t('treasury.deficit')}</p>}
         {showOwed && (
-          <p className="text-xs font-medium text-warning">
-            <bdi className="whitespace-nowrap">{t('treasury.owedSummary', { amount: fmtAmount(fig.owed) })}</bdi>
-            {'\u00a0· '}
-            {/* A deficit's «−» isolated left-to-right: in Arabic it would otherwise trail the figure */}
-            <bdi className="whitespace-nowrap">
-              {t('treasury.afterOwed', { amount: `⁦${money(fig.balance - fig.owed)}⁩` })}
-            </bdi>
+          <p className="font-semibold text-warning">
+            <MetaParts
+              parts={[
+                t('treasury.owedSummary', { amount: fmtAmount(fig.owed) }),
+                // A deficit's «−» isolated left-to-right: in Arabic it would otherwise trail the figure
+                t('treasury.afterOwed', { amount: `\u2066${money(fig.balance - fig.owed)}\u2069` }),
+              ]}
+            />
           </p>
         )}
         {/* The period begun with the caisse already open: what it held the evening before */}
         {period && !period.started && period.openingDate && (
-          <p className="py-1 text-xs text-muted-foreground">
+          <p className="text-muted-foreground">
             {t('treasury.openingOn', { date: fmtDate(period.openingDate) })}{' '}
             <span dir="ltr" className="font-medium tabular-nums text-foreground">
               {money(period.opening)}
@@ -227,37 +263,124 @@ function Figures({ fig, box, name, canCount, onOpening, onCount, t }) {
               type="button"
               onClick={() => onOpening(box)}
               aria-label={`${t('treasury.editOpening')} — ${startText}`}
-              className={cn(lineButton, 'text-xs text-muted-foreground')}
+              className={cn(lineButton, 'text-muted-foreground')}
             >
-              {startText}
-              {start.inherited ? (
-                <span className="font-medium text-primary">{t('treasury.setOwnCount')}</span>
-              ) : (
-                <IconPencil className="h-3.5 w-3.5" />
-              )}
+              <span>
+                {startText}{' '}
+                {start.inherited ? (
+                  <span className="font-medium whitespace-nowrap text-primary">{t('treasury.setOwnCount')}</span>
+                ) : (
+                  <IconPencil className="ms-0.5 inline size-3.5 align-[-0.125em]" />
+                )}
+              </span>
             </button>
           ) : (
-            <p className="py-1 text-xs text-muted-foreground">{startText}</p>
+            <p className="text-muted-foreground">{startText}</p>
           ))}
-      </Figure>
-      <Figure label={t('treasury.income')}>
-        <p className="text-2xl font-bold tabular-nums">{fmtAmount(fig.income.total)}</p>
-        <Breakdown items={income} empty={t('treasury.nothingYet')} />
-      </Figure>
-      <Figure label={t('treasury.expenses')}>
-        <p className="text-2xl font-bold tabular-nums">{fmtAmount(fig.expenses.total)}</p>
-        <Breakdown items={spent} empty={t('treasury.nothingYet')} />
-      </Figure>
-    </Card>
+      </div>
+    </section>
   );
 }
 
-const ROW_BASE =
-  'focus-ring flex w-full items-center gap-3 text-start transition-colors hover:bg-accent/40 focus-visible:[outline-offset:-2px]!';
-const ROW_CLASS = `${ROW_BASE} px-4 py-3 sm:px-5`;
-// A line opened under a نشاط's: its text under the نشاط's title (past the icon), its
-// amount under the total (short of the chevron, which a phone keeps under the total)
-const NESTED_PAD = 'py-2.5 ps-16 pe-4 sm:ps-[4.25rem] sm:pe-12';
+/** What came in, or what went out: the total, then each source of it on its own line. */
+function FlowColumn({ label, total, items, empty }) {
+  return (
+    <section>
+      <div className="flex items-baseline justify-between gap-3 text-[1.0625rem] font-semibold">
+        <h2>{label}</h2>
+        <p className="shrink-0 tabular-nums">{fmtAmount(total)}</p>
+      </div>
+      {items.length === 0 ? (
+        <p className="mt-1.5 text-[0.8125rem] text-muted-foreground">{empty}</p>
+      ) : (
+        <dl className="mt-2 space-y-2 text-[0.9375rem] leading-snug sm:text-sm">
+          {items.map((i) => (
+            <div key={i.key} className="flex items-baseline justify-between gap-3">
+              <dt className="min-w-0 text-muted-foreground">{i.label}</dt>
+              <dd className="shrink-0 font-medium tabular-nums">{fmtAmount(i.amount)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The period the page reads (G2), kept in its address: everything since the opening, this
+ * month, the one before, the scout year, or two dates. It is the title of the figures and
+ * of the movements under it; beside it, the days it covers.
+ */
+function PeriodTitle({ period, from, to, patch, t }) {
+  const pick = (v) => patch({ period: v, ...(v === 'dates' ? {} : { from: '', to: '' }) });
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-x-1.5">
+        <Select
+          value={period}
+          onChange={(e) => pick(e.target.value)}
+          aria-label={t('treasury.period')}
+          className="-ms-2.5 w-auto gap-1 border-transparent bg-transparent px-2.5 font-semibold hover:border-transparent hover:bg-accent/60 sm:h-9"
+        >
+          <option value="">{t('treasury.sinceOpening')}</option>
+          <option value="month">{t('treasury.periodMonth')}</option>
+          <option value="prev">{t('treasury.periodPrev')}</option>
+          <option value="year">{t('treasury.periodYear')}</option>
+          <option value="dates">{t('treasury.periodDates')}</option>
+        </Select>
+        {period && period !== 'dates' && (
+          <p className="text-[0.8125rem] text-muted-foreground">{boxPeriodLabel({ from, to }, t)}</p>
+        )}
+      </div>
+      {period === 'dates' && (
+        <div className="mt-2 mb-6 grid grid-cols-2 gap-x-3 sm:max-w-md">
+          <div className="space-y-1.5">
+            <Label htmlFor="tr_from">{t('treasury.periodFrom')}</Label>
+            <DatePicker id="tr_from" value={from} onChange={(e) => patch({ from: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="tr_to">{t('treasury.periodTo')}</Label>
+            <DatePicker id="tr_to" value={to} onChange={(e) => patch({ to: e.target.value })} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const rowClass = 'flex min-h-15 w-full items-center gap-3 px-4 py-2.5 text-start sm:gap-4 sm:px-5';
+const rowTap = 'focus-ring cursor-pointer transition-colors hover:bg-accent/40 focus-visible:[outline-offset:-2px]!';
+const rowLines = '[--line-start:4.5rem] sm:[--line-start:5rem]';
+const rowAmount = 'shrink-0 text-[0.9375rem] font-semibold tabular-nums';
+// Where some lines unfold, the others and the month's figures leave room for the chevron: one column of amounts
+const chevronPlace = 'pe-11 sm:pe-13';
+// A line opened under its نشاط's: no day at its head, the نشاط's says it; its amount stands under the نشاط's
+const nestedClass = 'flex min-h-12 w-full items-center gap-3 rounded-xl py-2.5 ps-3.5 pe-7 text-start sm:pe-8';
+
+/** What a line says: its title, then the quiet facts that place it. */
+function RowText({ title, meta, nested }) {
+  return (
+    <span className="min-w-0 flex-1">
+      <span
+        className={cn(
+          'block font-medium leading-snug text-pretty [overflow-wrap:anywhere]',
+          nested ? 'text-[0.9375rem] sm:text-sm' : 'text-[1.0625rem] sm:text-[0.9375rem]'
+        )}
+      >
+        {/* «Groupe · Garçons»: the dot goes where the line breaks */}
+        <bdi>{(title || '').split(' · ').flatMap((s, i) => (i ? [<Sep key={i} />, s] : s))}</bdi>
+      </span>
+      {meta.some(Boolean) && (
+        <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">
+          <MetaParts parts={meta} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+// All caisses on screen: whose a line is comes first, in ink — it tells two of them apart
+const boxPart = (tag) => tag && <span className="font-medium text-foreground">{tag}</span>;
 
 /**
  * One movement: a نشاط's اشتراكات (one line per نشاط), a day of اشتراكات القادة (who
@@ -267,66 +390,33 @@ const NESTED_PAD = 'py-2.5 ps-16 pe-4 sm:ps-[4.25rem] sm:pe-12';
  * correction; the other lines lead to where they are recorded.
  * `direction` 'move': a transfer between two caisses on screen, which moves nothing.
  * `nested`: one of a نشاط's movements, opened under its line — which already says the
- * day and the نشاط, and stands for the icon. A مصروف of it still owed is one of them.
+ * day and the نشاط. A مصروف of it still owed is one of them.
+ * `repeat`: the second line of a day leaves its place empty.
+ * `folds`: other lines of the list unfold, this one leaves room for their chevron.
  */
-function JournalRow({ r, t, lng, names, tag, canEdit, canSessions, canEvents, canDues, canMembers, onEdit, nested = false }) {
+function JournalRow({ r, t, lng, names, tag, repeat, folds, canEdit, canSessions, canEvents, canDues, canMembers, onEdit, nested = false }) {
   const { title, meta, isIn, move, owed } = rowText(r, { t, lng, names, nested });
-  const Icon =
-    r.source === 'transfer'
-      ? IconTransfer
-      : r.source === 'count'
-        ? IconScale
-        : r.source === 'event'
-        ? IconTent
-        : r.source === 'session'
-        ? IconCalendar
-        : r.source === 'dues'
-          ? IconShield
-          : r.source === 'member_dues'
-            ? IconUsers
-            : !isIn
-            ? IconReceipt
-            : r.category === 'donation'
-              ? IconHandHeart
-              : IconCoins;
-  const rowClass = nested ? `${ROW_BASE} ${NESTED_PAD}` : ROW_CLASS;
   const body = (
     <>
-      {!nested && (
-        <span
-          className={cn(
-            'flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
-            isIn ? 'bg-success-soft text-success' : 'bg-muted text-muted-foreground'
-          )}
-        >
-          <Icon />
-        </span>
-      )}
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {/* Balanced when it takes two lines: no word left alone on the second */}
-          <span className="font-medium text-balance">{title}</span>
-          {tag && <Badge variant="outline">{tag}</Badge>}
-          {owed && <Badge variant="warning">{t('treasury.statusOwed')}</Badge>}
-        </span>
-        <Meta items={meta} />
-      </span>
-      <span
-        dir="ltr"
-        className={cn(
-          'shrink-0 font-semibold tabular-nums',
-          isIn && 'text-success',
-          (move || owed) && 'text-muted-foreground'
-        )}
-      >
+      {!nested && <DayMark iso={r.date} repeat={repeat} className="self-start pt-0.5" />}
+      <RowText
+        title={title}
+        nested={nested}
+        meta={[
+          boxPart(tag),
+          owed && <span className="font-semibold text-warning">{t('treasury.statusOwed')}</span>,
+          // The day is at the head of the line: the first fact would repeat it
+          ...(nested ? meta : meta.slice(1)),
+        ]}
+      />
+      {/* The sign and the colour of the amount alone say which way it went */}
+      <span dir="ltr" className={cn(rowAmount, isIn && 'text-success', (move || owed) && 'text-muted-foreground')}>
         {move ? '' : isIn ? '+' : '−'}
         {fmtAmount(r.amount)}
       </span>
-      {/* The width of a نشاط's chevron, so every amount of the journal ends on one edge;
-          a phone, where the chevron sits under the نشاط's total, keeps them for the text */}
-      {!nested && <span aria-hidden="true" className="hidden w-4 shrink-0 sm:block" />}
     </>
   );
+  const cls = nested ? nestedClass : cn(rowClass, folds && chevronPlace);
 
   if (['entry', 'transfer', 'count'].includes(r.source) && canEdit)
     return (
@@ -334,44 +424,32 @@ function JournalRow({ r, t, lng, names, tag, canEdit, canSessions, canEvents, ca
         type="button"
         onClick={() => onEdit(r)}
         aria-label={`${t('common.edit')} — ${title} ${fmtAmount(r.amount)}`}
-        className={rowClass}
+        className={cn(cls, rowTap)}
       >
         {body}
       </button>
     );
-  // Written and corrected on the camp's page, where its money is
-  if (r.source === 'event' && r.event_id && canEvents)
-    return (
-      <Link to={`/events/${r.event_id}?tab=money`} className={ROW_CLASS}>
-        {body}
-      </Link>
-    );
-  if (r.source === 'session' && canSessions)
-    return (
-      <Link to={`/sessions/${r.session_id}`} className={rowClass}>
-        {body}
-      </Link>
-    );
-  if (r.source === 'dues' && canDues)
-    return (
-      <Link to="/leaders?tab=dues" className={ROW_CLASS}>
-        {body}
-      </Link>
-    );
-  // Dues taken in a نشاط lead to it; outside one, a single عنصر's to his card
-  if (r.source === 'member_dues' && r.session_id && canSessions)
-    return (
-      <Link to={`/sessions/${r.session_id}`} className={ROW_CLASS}>
-        {body}
-      </Link>
-    );
-  if (r.source === 'member_dues' && !r.session_id && r.members.length === 1 && r.members[0].id && canMembers)
-    return (
-      <Link to={`/members/${r.members[0].id}?tab=dues`} className={ROW_CLASS}>
-        {body}
-      </Link>
-    );
-  return <div className={cn('flex items-center gap-3', nested ? NESTED_PAD : 'px-4 py-3 sm:px-5')}>{body}</div>;
+  // A camp's money is written and corrected on its page; dues taken in a نشاط lead to it,
+  // those of a single عنصر outside one to his card
+  const to =
+    r.source === 'event'
+      ? r.event_id && canEvents && `/events/${r.event_id}?tab=money`
+      : r.source === 'session' || (r.source === 'member_dues' && r.session_id)
+        ? canSessions && `/sessions/${r.session_id}`
+        : r.source === 'dues'
+          ? canDues && '/leaders?tab=dues'
+          : r.source === 'member_dues' &&
+            r.members.length === 1 &&
+            r.members[0].id &&
+            canMembers &&
+            `/members/${r.members[0].id}?tab=dues`;
+  return to ? (
+    <Link to={to} className={cn(cls, rowTap)}>
+      {body}
+    </Link>
+  ) : (
+    <div className={cls}>{body}</div>
+  );
 }
 
 /**
@@ -380,68 +458,55 @@ function JournalRow({ r, t, lng, names, tag, canEdit, canSessions, canEvents, ca
  * like any line, a مصروف still owed among them — and on the way to the نشاط.
  * `flow`: the journal shows only what came in or went out — the نشاط's share of it then.
  */
-function SessionRow({ g, flow, t, tag, canSessions, rowProps }) {
+function SessionRow({ g, flow, t, tag, repeat, canSessions, rowProps }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const tone = resultTone(g.result);
   // Shown its مصاريف only, the sum is what was spent, not a loss: it reads like the
   // journal's other مصاريف, not in the red of a deficit
   const spentOnly = flow === 'out';
-  const meta = sessionMeta(g, flow, t);
-  const chevron = cn('text-muted-foreground transition-transform duration-200', open && 'rotate-180');
+  // Without the day, which is at the head of the line, and nothing for a single movement, whose
+  // amount already says it; what is still owed, last, in amber
+  const facts = flow || g.items.length > 1 ? sessionMeta(g, flow, t).slice(1) : [];
+  if (!flow && g.owed > 0)
+    facts[facts.length - 1] = <span className="font-medium text-warning">{facts[facts.length - 1]}</span>;
   return (
     <>
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls={id} className={ROW_CLASS}>
-        <span
-          className={cn(
-            'flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
-            spentOnly || g.result === 0
-              ? 'bg-muted text-muted-foreground'
-              : g.result > 0
-                ? 'bg-success-soft text-success'
-                : 'bg-destructive-soft text-destructive'
-          )}
-        >
-          <IconCalendar />
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls={id}
+        className={cn(rowClass, rowTap)}
+      >
+        <DayMark iso={g.date} repeat={repeat} className="self-start pt-0.5" />
+        <RowText title={g.session_title} meta={[boxPart(tag), ...facts]} />
+        <span dir="ltr" title={flow ? undefined : t(tone.key)} className={cn(rowAmount, !spentOnly && tone.className)}>
+          {signed(g.result)}
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-medium text-balance">{g.session_title}</span>
-            {tag && <Badge variant="outline">{tag}</Badge>}
-          </span>
-          <Meta items={meta} />
-        </span>
-        <span className="flex shrink-0 flex-col items-end gap-0.5">
-          <span dir="ltr" className={cn('font-semibold tabular-nums', !spentOnly && tone.className)}>
-            {signed(g.result)}
-          </span>
-          {/* The word first — the colour only repeats it; filtered, the sum is no result.
-              A phone puts the chevron beside it: the total then ends on the line's edge,
-              like every other amount of the journal */}
-          <span className={cn('flex items-center gap-1', flow && 'sm:hidden')}>
-            {!flow && <span className={cn('text-xs font-medium', tone.className)}>{t(tone.key)}</span>}
-            <IconChevronDown className={cn(chevron, 'sm:hidden')} />
-          </span>
-        </span>
-        <IconChevronDown className={cn(chevron, 'hidden sm:block')} />
+        {!flow && <span className="sr-only">{t(tone.key)}</span>}
+        <IconChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-180')} />
       </button>
       {open && (
-        <div id={id} className="border-t border-border bg-muted/25">
-          <ul className="divide-y divide-border">
+        // Under the title of its نشاط; the hairlines inside then start with its own text
+        <div className="ms-(--line-start) me-4 mb-3 sm:me-5">
+          <ul id={id} className="rounded-xl bg-field [--line-start:0.875rem]">
             {g.items.map((r) => (
-              <li key={r.key}>
+              <li key={r.key} className={ITEM_LINE}>
                 <JournalRow r={r} t={t} nested {...rowProps(r)} />
               </li>
             ))}
+            {canSessions && (
+              <li className={ITEM_LINE}>
+                <Link
+                  to={`/sessions/${g.session_id}`}
+                  className={cn(nestedClass, 'focus-ring text-[0.8125rem] font-semibold text-primary hover:underline focus-visible:[outline-offset:-2px]!')}
+                >
+                  {t('treasury.openSession')}
+                </Link>
+              </li>
+            )}
           </ul>
-          {canSessions && (
-            <Link
-              to={`/sessions/${g.session_id}`}
-              className={`focus-ring flex min-h-11 items-center border-t border-border text-xs font-medium text-primary hover:underline focus-visible:[outline-offset:-2px]! ${NESTED_PAD}`}
-            >
-              {t('treasury.openSession')}
-            </Link>
-          )}
         </div>
       )}
     </>
@@ -453,73 +518,75 @@ function SessionRow({ g, flow, t, tag, canSessions, rowProps }) {
  * of their caisse until it pays them — the oldest first.
  */
 function OwedCard({ owed, total, t, tagOf, canManage, onEdit, onPay }) {
+  const thisYear = todayISO().slice(0, 4);
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          {t('treasury.owedTitle')}
-          <span className="ms-2 font-normal tabular-nums text-warning">{fmtAmount(total)}</span>
-        </CardTitle>
-        <p className="mt-1 text-sm text-muted-foreground">{t('treasury.owedSubtitle')}</p>
-      </CardHeader>
-      <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-        <ul className="divide-y divide-border border-t border-border">
-          {owed.map((x) => {
-            const tag = tagOf(x);
-            const meta = [
-              t('treasury.owedRowTo', { name: x.owed_to }),
-              fmtDate(x.spent_on),
-              t(`treasury.cat_${x.category}`),
-              x.session_title && t('treasury.forSession', { title: x.session_title }),
-            ].filter(Boolean);
-            const body = (
-              <>
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-warning-soft text-warning">
-                  <IconReceipt />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="font-medium text-balance">{x.label}</span>
-                    {tag && <Badge variant="outline">{tag}</Badge>}
-                  </span>
-                  <Meta items={meta} />
-                </span>
-                <span dir="ltr" className="shrink-0 font-semibold tabular-nums">
-                  {fmtAmount(x.amount)}
-                </span>
-              </>
-            );
-            return (
-              <li key={x.key} className="flex items-center">
-                {canManage ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onEdit(x)}
-                      aria-label={`${t('common.edit')} — ${x.label} ${fmtAmount(x.amount)}`}
-                      className={cn(ROW_CLASS, 'min-w-0 flex-1 pe-2 sm:pe-3')}
+    <Card className="pb-2">
+      <div className="px-4 pt-4 pb-1.5 sm:px-5">
+        <div className="flex items-baseline justify-between gap-3">
+          <CardTitle>{t('treasury.owedTitle')}</CardTitle>
+          <span className="shrink-0 text-[1.0625rem] font-semibold tabular-nums text-warning">{fmtAmount(total)}</span>
+        </div>
+        <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{t('treasury.owedSubtitle')}</p>
+      </div>
+      <ul className={rowLines}>
+        {owed.map((x) => {
+          const text = (
+            <>
+              <DayMark iso={x.spent_on} sub="month" className="self-start pt-0.5" />
+              <RowText
+                title={x.label}
+                meta={[
+                  boxPart(tagOf(x)),
+                  t('treasury.owedRowTo', { name: x.owed_to }),
+                  // The day at the head of the line does not say its year
+                  x.spent_on.slice(0, 4) !== thisYear && x.spent_on.slice(0, 4),
+                  t(`treasury.cat_${x.category}`),
+                  x.session_title && t('treasury.forSession', { title: x.session_title }),
+                ]}
+              />
+            </>
+          );
+          const amount = (
+            <span dir="ltr" className={rowAmount}>
+              {fmtAmount(x.amount)}
+            </span>
+          );
+          return (
+            <li key={x.key} className={cn(ITEM_LINE, 'flex items-center')}>
+              {canManage ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onEdit(x)}
+                    aria-label={`${t('common.edit')} — ${x.label} ${fmtAmount(x.amount)}`}
+                    className={cn(rowClass, rowTap, 'min-w-0 flex-1 pe-2 sm:pe-2')}
+                  >
+                    {text}
+                  </button>
+                  {/* On a phone the button sits under its amount: beside it, the name of
+                      what was bought was left a third of the line */}
+                  <div className="flex shrink-0 flex-col items-end gap-1 py-2.5 pe-4 sm:flex-row sm:items-center sm:gap-4 sm:pe-5">
+                    {amount}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => onPay(x)}
+                      aria-label={`${t('treasury.pay')} — ${x.label} ${fmtAmount(x.amount)}`}
                     >
-                      {body}
-                    </button>
-                    <div className="shrink-0 pe-4 sm:pe-5">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onPay(x)}
-                        aria-label={`${t('treasury.pay')} — ${x.label} ${fmtAmount(x.amount)}`}
-                      >
-                        {t('treasury.pay')}
-                      </Button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 sm:px-5">{body}</div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </CardContent>
+                      {t('treasury.pay')}
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <div className={rowClass}>
+                  {text}
+                  {amount}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </Card>
   );
 }
@@ -569,7 +636,7 @@ function PayDialog({ entry, box, boxLabel, onClose, onSaved, t }) {
       onClose={onClose}
       title={t('treasury.payTitle')}
       footer={
-        <div className="flex justify-end gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
           <Button variant="outline" onClick={onClose}>
             {t('common.cancel')}
           </Button>
@@ -581,11 +648,15 @@ function PayDialog({ entry, box, boxLabel, onClose, onSaved, t }) {
     >
       {entry && (
         <form id="treasury-pay-form" onSubmit={save} className="space-y-4">
-          <div className="flex items-start justify-between gap-3 rounded-lg border border-border p-3">
+          <div className="flex items-start justify-between gap-3 rounded-xl bg-field px-4 py-3">
             <div className="min-w-0">
-              <p className="font-medium">{entry.label}</p>
+              <p className="font-medium [overflow-wrap:anywhere]">
+                <bdi>{entry.label}</bdi>
+              </p>
               {/* Whose debt and which caisse, each kept whole — the caisse's own «·» included */}
-              <Meta items={[t('treasury.owedRowTo', { name: entry.owed_to }), boxLabel]} />
+              <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+                <MetaParts parts={[t('treasury.owedRowTo', { name: entry.owed_to }), boxLabel]} />
+              </p>
             </div>
             <p dir="ltr" className="shrink-0 font-semibold tabular-nums">
               {fmtAmount(entry.amount)}
@@ -714,16 +785,14 @@ function TransferDialog({ open, transfer, boxes, defaultFrom, nameOf, onClose, o
       onClose={onClose}
       title={t(transfer ? 'treasury.editTransfer' : 'treasury.transferTitle')}
       footer={
-        <div className="flex items-center justify-between gap-2">
-          {transfer ? (
-            <Button variant="destructive-ghost" onClick={remove}>
+        <div className="flex items-center gap-2">
+          {transfer && (
+            <Button variant="destructive-ghost" className="me-auto -ms-2 max-sm:w-11 max-sm:px-0" onClick={remove}>
               <IconTrash />
-              {t('common.delete')}
+              <span className="max-sm:sr-only">{t('common.delete')}</span>
             </Button>
-          ) : (
-            <span />
           )}
-          <div className="flex gap-2">
+          <div className="ms-auto flex gap-2">
             <Button variant="outline" onClick={onClose}>
               {t('common.cancel')}
             </Button>
@@ -736,7 +805,7 @@ function TransferDialog({ open, transfer, boxes, defaultFrom, nameOf, onClose, o
     >
       <form id="treasury-transfer-form" onSubmit={save} className="space-y-4">
         {/* One above the other on a phone: half a sheet cuts «Groupe · Francophones garçons» */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="tr_from">{t('treasury.transferFrom')}</Label>
             <Select id="tr_from" value={form.from} onChange={setFrom}>
@@ -758,7 +827,7 @@ function TransferDialog({ open, transfer, boxes, defaultFrom, nameOf, onClose, o
             </Select>
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="tr_amount">{t('treasury.amount')}</Label>
             <AmountInput
@@ -842,7 +911,7 @@ function OpeningDialog({ open, box, boxes, nameOf, onClose, onSaved, t }) {
       onClose={onClose}
       title={box ? `${t('treasury.openingTitle')} — ${nameOf(box.key)}` : t('treasury.openingTitle')}
       footer={
-        <div className="flex justify-end gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
           <Button variant="outline" onClick={onClose}>
             {t('common.cancel')}
           </Button>
@@ -865,7 +934,7 @@ function OpeningDialog({ open, box, boxes, nameOf, onClose, onSaved, t }) {
             </Select>
           </div>
         )}
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="op_amount">{t('treasury.openingAmount')}</Label>
             <AmountInput
@@ -886,7 +955,7 @@ function OpeningDialog({ open, box, boxes, nameOf, onClose, onSaved, t }) {
             />
           </div>
         </div>
-        <p className="text-xs text-muted-foreground">{t('treasury.openingHint')}</p>
+        <p className="text-[0.8125rem] text-muted-foreground">{t('treasury.openingHint')}</p>
         {error && (
           <p role="alert" className="text-sm font-medium text-destructive">
             {error}
@@ -970,16 +1039,14 @@ function CountDialog({ open, count, box, boxes, rows, nameOf, onClose, onSaved, 
       title={fixed && target ? `${title} — ${nameOf(target.key)}` : title}
       description={t('treasury.countIntro')}
       footer={
-        <div className="flex items-center justify-between gap-2">
-          {count ? (
-            <Button variant="destructive-ghost" onClick={remove}>
+        <div className="flex items-center gap-2">
+          {count && (
+            <Button variant="destructive-ghost" className="me-auto -ms-2 max-sm:w-11 max-sm:px-0" onClick={remove}>
               <IconTrash />
-              {t('common.delete')}
+              <span className="max-sm:sr-only">{t('common.delete')}</span>
             </Button>
-          ) : (
-            <span />
           )}
-          <div className="flex gap-2">
+          <div className="ms-auto flex gap-2">
             <Button variant="outline" onClick={onClose}>
               {t('common.cancel')}
             </Button>
@@ -1003,7 +1070,7 @@ function CountDialog({ open, count, box, boxes, rows, nameOf, onClose, onSaved, 
             </Select>
           </div>
         )}
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="ct_amount">{t('treasury.countedAmount')}</Label>
             <AmountInput
@@ -1024,20 +1091,20 @@ function CountDialog({ open, count, box, boxes, rows, nameOf, onClose, onSaved, 
           </p>
         ) : (
           book !== null && (
-            <dl className="divide-y divide-border rounded-lg border border-border text-sm">
-              <div className="flex items-baseline justify-between gap-3 px-3 py-2">
+            <dl className="divide-y divide-border rounded-xl bg-field px-4 text-sm">
+              <div className="flex items-baseline justify-between gap-3 py-2.5">
                 <dt className="text-muted-foreground">{t('treasury.countBook')}</dt>
                 <dd dir="ltr" className="font-medium tabular-nums">
                   {money(book)}
                 </dd>
               </div>
-              <div className="flex items-baseline justify-between gap-3 px-3 py-2">
+              <div className="flex items-baseline justify-between gap-3 py-2.5">
                 <dt className="text-muted-foreground">{t('treasury.countCounted')}</dt>
                 <dd dir="ltr" className="font-medium tabular-nums">
                   {counted === null ? '—' : fmtAmount(counted)}
                 </dd>
               </div>
-              <div className="flex items-baseline justify-between gap-3 px-3 py-2">
+              <div className="flex items-baseline justify-between gap-3 py-2.5">
                 <dt className="font-medium">{t('treasury.countGap')}</dt>
                 <dd
                   className={cn(
@@ -1090,85 +1157,46 @@ function CountDialog({ open, count, box, boxes, rows, nameOf, onClose, onSaved, 
   );
 }
 
-/**
- * The period the page reads (G2), kept in its address: everything since the opening, this
- * month, the one before, the scout year, or two dates. Under it, the days it covers.
- */
-function PeriodBar({ period, from, to, patch, t }) {
-  const pick = (v) => patch({ period: v, ...(v === 'dates' ? {} : { from: '', to: '' }) });
+/** The caisses and the balance, on the sky, while the ledger loads. */
+function HeadSkeleton() {
   return (
-    <div className="flex flex-wrap items-end gap-2">
-      <div className="w-full space-y-1.5 sm:w-56">
-        <Label htmlFor="tr_period">{t('treasury.period')}</Label>
-        <Select id="tr_period" value={period} onChange={(e) => pick(e.target.value)}>
-          <option value="">{t('treasury.periodAll')}</option>
-          <option value="month">{t('treasury.periodMonth')}</option>
-          <option value="prev">{t('treasury.periodPrev')}</option>
-          <option value="year">{t('treasury.periodYear')}</option>
-          <option value="dates">{t('treasury.periodDates')}</option>
-        </Select>
-      </div>
-      {period === 'dates' ? (
-        <div className="grid w-full grid-cols-2 gap-2 sm:w-auto">
-          <div className="space-y-1.5">
-            <Label htmlFor="tr_from">{t('treasury.periodFrom')}</Label>
-            <DatePicker id="tr_from" value={from} onChange={(e) => patch({ from: e.target.value })} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="tr_to">{t('treasury.periodTo')}</Label>
-            <DatePicker id="tr_to" value={to} onChange={(e) => patch({ to: e.target.value })} />
-          </div>
-        </div>
-      ) : (
-        period && (
-          <p className="pb-2.5 text-sm text-muted-foreground">
-            {boxPeriodLabel({ from, to }, t)}
-          </p>
-        )
-      )}
-    </div>
-  );
-}
-
-function LoadingState() {
-  return (
-    <div className="space-y-4" aria-busy="true">
+    <div className="space-y-5" aria-busy="true">
       <div className="flex gap-2 overflow-hidden">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Skeleton key={i} className="h-[5.25rem] min-w-[9rem] flex-1 rounded-xl" />
+        {Array.from({ length: 6 }, (_, i) => (
+          <Skeleton key={i} className="h-14 w-26 shrink-0 rounded-xl" />
         ))}
       </div>
-      <Card className="grid grid-cols-1 gap-px overflow-hidden bg-border sm:grid-cols-2 lg:grid-cols-3">
-        {Array.from({ length: 3 }, (_, i) => (
-          <div key={i} className={cn('space-y-3 bg-card p-4 sm:p-5', i === 0 && 'sm:col-span-2 lg:col-span-1')}>
-            <Skeleton className="h-3 w-20" />
-            <Skeleton className="h-8 w-32" />
-            <Skeleton className="h-3 w-40" />
-          </div>
-        ))}
-      </Card>
-      <Card className="divide-y divide-border">
-        {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="flex items-center gap-3 p-4">
-            <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
-            <div className="flex-1 space-y-2">
-              <Skeleton className="h-4 w-1/3" />
-              <Skeleton className="h-3 w-1/2" />
-            </div>
-            <Skeleton className="h-4 w-16" />
-          </div>
-        ))}
-      </Card>
+      <div className="space-y-2">
+        <Skeleton className="h-4 w-20" />
+        <Skeleton className="h-12 w-56 sm:h-15" />
+      </div>
     </div>
   );
 }
 
+function LedgerSkeleton() {
+  return (
+    <Card aria-busy="true" className="p-4 sm:p-5">
+      <Skeleton className="h-5 w-40" />
+      <div className="mt-4 grid gap-x-10 gap-y-6 sm:grid-cols-2">
+        {Array.from({ length: 2 }, (_, i) => (
+          <div key={i} className="space-y-2.5">
+            <Skeleton className="h-5 w-full" />
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-full" />
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 /**
- * الصناديق: a caisse for the فوج and one for each فرقة. Each tile says what is in one;
- * picked, it shows what came in and went out since it was opened, what it still owes,
- * then every movement month by month — «Toutes» puts them together. The أمين المال
- * writes the مصاريف, the تبرعات and the transfers here; اشتراكات الأنشطة go to their
- * فرقة's caisse on their own, اشتراكات القادة to the فوج's, a نشاط's مصاريف from its page.
+ * الصناديق: a caisse for the فوج and one for each فرقة. Picked, a caisse says what is in
+ * it now, what came in and went out since it was opened, what it still owes, then every
+ * movement month by month — «Toutes» puts them together. The أمين المال writes the
+ * مصاريف, the تبرعات and the transfers here; اشتراكات الأنشطة go to their فرقة's caisse
+ * on their own, اشتراكات القادة to the فوج's, a نشاط's مصاريف from its page.
  */
 export default function Treasury() {
   const { t, i18n } = useTranslation();
@@ -1202,13 +1230,9 @@ export default function Treasury() {
   const canManage = canEntries || canTransfers || canCounts;
   // The caisse on screen: one asked for in the address, else all of them together —
   // or the only one there is; its lines in the direction asked for
-  const { boxes, byKey, held, multi, sel, owed, rows, months, fig, balanceOf } = ledgerView(data, {
-    box: sp.get('box') || '',
-    flow,
-    from,
-    to,
-    today: todayISO(),
-  });
+  const viewOf = (direction) =>
+    ledgerView(data, { box: sp.get('box') || '', flow: direction, from, to, today: todayISO() });
+  const { boxes, byKey, held, multi, sel, owed, rows, months, fig, balanceOf } = viewOf(flow);
   const nameOf = (key) => boxName(byKey[key], t, lng, { both });
   const shortOf = (b) => boxName(b, t, lng, { both, short: true });
   const names = {
@@ -1220,6 +1244,7 @@ export default function Treasury() {
 
   // All caisses on screen: each line says whose it is
   const tagOf = (r) => (!sel && multi && r.direction !== 'move' ? shortOf(byKey[r.box]) : null);
+  const folds = rows.some((r) => r.source === 'session_group');
   // A transfer is corrected by whoever holds the caisse it left
   const canEditRow = (r) =>
     r.source === 'transfer'
@@ -1257,42 +1282,45 @@ export default function Treasury() {
     toast.success(t(key));
   };
 
+  const loading = ledger.loading || !data;
+  // A caisse picked but not opened yet: nothing in it to show
+  const shut = !!sel && !sel.start;
+  const income = INCOME_SOURCES.map((k) => ({ key: k, label: t(`treasury.in_${k}`), amount: fig?.income[k] })).filter(
+    (i) => i.amount > 0
+  );
+  const spent = OUT_FIGURES.map((k) => ({ key: k, label: t(`treasury.cat_${k}`), amount: fig?.expenses[k] }))
+    .filter((i) => i.amount > 0)
+    .sort((a, b) => b.amount - a.amount);
+
   return (
-    <div className="space-y-4">
-      <PageHeader title={t('treasury.title')} description={t('treasury.subtitle')}>
-        {/* px-3 on a phone: «Don ou recette», ⇄ and «Dépense» stay on one row down to 360px */}
+    <div className="space-y-5">
+      <PageHeader title={t('treasury.title')} beside>
         {canManage && anyOpen && (
           <>
             {canEntries && (
-              <Button
-                variant="outline"
+              <HeaderAction
+                icon={<IconHandHeart />}
+                label={t('treasury.addIncome')}
                 onClick={() => setEntryDialog({ direction: 'in', entry: null })}
-                className="px-3 sm:px-4"
-              >
-                <IconHandHeart />
-                {t('treasury.addIncome')}
-              </Button>
+              />
             )}
             {canTransfers && canTransfer && (
-              <Button
-                variant="outline"
+              <HeaderAction
+                icon={<IconTransfer />}
+                label={t('treasury.addTransfer')}
                 onClick={() => setTransferDialog({ transfer: null })}
-                aria-label={t('treasury.transferTitle')}
-              >
-                <IconTransfer />
-                {/* Three actions outgrow a phone's row: the icon alone there */}
-                <span className="hidden sm:inline">{t('treasury.addTransfer')}</span>
-              </Button>
+              />
             )}
-            {/* «Ajouter une dépense» beside «Don ou recette» outgrows a phone's row. A caisse
-                picked but not yet opened: «Ouvrir la caisse» is the one filled action */}
+            {/* The one action that keeps its word on a phone, the short one: a «+» alone
+                would not say of what. A caisse picked but not yet opened: «Ouvrir la caisse»
+                is the filled action */}
             {canEntries && (
               <Button
-                variant={sel && !sel.start && canCounts ? 'outline' : 'brand'}
+                variant={shut && canCounts ? 'outline' : 'default'}
                 onClick={() => setEntryDialog({ direction: 'out', entry: null })}
-                className="px-3 sm:px-4"
+                className="max-sm:gap-1.5 max-sm:px-3.5"
               >
-                <IconPlus />
+                <IconPlus strokeWidth={2.25} />
                 <span className="sm:hidden">{t('treasury.addExpenseShort')}</span>
                 <span className="hidden sm:inline">{t('treasury.addExpense')}</span>
               </Button>
@@ -1301,196 +1329,175 @@ export default function Treasury() {
         )}
       </PageHeader>
 
-      {ledger.error ? (
-        <ErrorState message={t('error.loadFailed')} onRetry={ledger.reload} retryLabel={t('error.retry')} />
-      ) : ledger.loading || !data ? (
-        <LoadingState />
-      ) : !anyOpen ? (
-        <Card>
-          <EmptyState
-            icon={<IconWallet className="h-6 w-6" />}
-            title={t('treasury.notOpenTitle')}
-            action={
-              canCounts && (
-                <Button variant="brand" onClick={() => setOpeningDialog({ box: null })}>
-                  <IconWallet />
-                  {t('treasury.openAction')}
-                </Button>
-              )
-            }
-          >
-            {t(canCounts ? 'treasury.notOpenHint' : 'treasury.notOpenReadonly')}
-          </EmptyState>
-        </Card>
+      {ledger.error ? null : loading ? (
+        <HeadSkeleton />
       ) : (
-        <>
-          <PeriodBar period={period} from={from} to={to} patch={patch} t={t} />
-          {multi && (
-            // Swiped sideways on a phone; a grid from tablet up. scroll-px: tiles snap (and a
-            // caisse opened further along is brought into view) inside the page's gutter, not
-            // flush with — or cut by — the screen's edge
-            <div
-              role="group"
-              aria-label={t('treasury.title')}
-              className="no-scrollbar relative -mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] sm:overflow-visible sm:p-0"
-            >
-              <BoxTile
-                label={t('treasury.allBoxes')}
-                balance={from || to ? held.reduce((n, b) => n + (balanceOf(b) ?? 0), 0) : data.summary.balance}
+        anyOpen && (
+          <>
+            {multi && (
+              <BoxSwitcher
+                held={held}
+                balanceOf={balanceOf}
+                total={from || to ? held.reduce((n, b) => n + (balanceOf(b) ?? 0), 0) : data.summary.balance}
                 owed={data.summary.owed}
-                opened
-                selected={!sel}
-                onSelect={() => patch({ box: '' })}
+                value={sel?.key || ''}
+                onSelect={(key) => patch({ box: key })}
                 t={t}
+                lng={lng}
               />
-              {held.map((b) => (
-                <BoxTile
-                  key={b.key}
-                  label={shortOf(b)}
-                  balance={balanceOf(b)}
-                  owed={b.owed}
-                  opened={!!b.start && balanceOf(b) !== null}
-                  selected={sel?.key === b.key}
-                  onSelect={() => patch({ box: b.key })}
-                  t={t}
-                />
-              ))}
-            </div>
-          )}
-
-          {sel && !sel.start ? (
-            <Card>
-              <EmptyState
-                icon={<IconWallet className="h-6 w-6" />}
-                title={t('treasury.boxNotOpenTitle', { name: nameOf(sel.key) })}
-                action={
-                  canCounts && (
-                    <Button variant="brand" onClick={() => setOpeningDialog({ box: sel })}>
-                      <IconWallet />
-                      {t('treasury.openAction')}
-                    </Button>
-                  )
-                }
-              >
-                {t(canCounts ? 'treasury.notOpenHint' : 'treasury.notOpenReadonly')}
-              </EmptyState>
-            </Card>
-          ) : (
-            <>
-              <Figures
+            )}
+            {!shut && (
+              <Balance
                 fig={fig}
                 box={sel}
-                // No tiles to say whose caisse this is: the only one the قائد holds
+                // No chips to say whose caisse this is: the only one the قائد holds
                 name={!multi && sel ? shortOf(sel) : null}
                 canCount={canCounts}
                 onOpening={(box) => setOpeningDialog({ box })}
                 onCount={(box) => setCountDialog({ box, count: null })}
                 t={t}
               />
-
-              {owed.length > 0 && (
-                <OwedCard
-                  owed={owed}
-                  total={owed.reduce((n, x) => n + x.amount, 0)}
-                  t={t}
-                  tagOf={tagOf}
-                  canManage={canEntries}
-                  onEdit={(entry) => setEntryDialog({ direction: 'out', entry })}
-                  onPay={setPaying}
-                />
-              )}
-
-              <Card>
-                {/* Phone: title and export on one line, the filter under them. Wider:
-                    title, filter, export */}
-                <CardHeader className="flex-row flex-wrap items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <CardTitle>{t('treasury.journal')}</CardTitle>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      {t('treasury.movementCount', { count: rows.length })}
-                    </p>
-                  </div>
-                  <SegmentedControl
-                    size="sm"
-                    label={t('treasury.journal')}
-                    value={flow}
-                    onChange={(v) => patch({ flow: v })}
-                    options={[
-                      { value: '', label: t('treasury.filterAll') },
-                      { value: 'in', label: t('treasury.filterIn') },
-                      { value: 'out', label: t('treasury.filterOut') },
-                    ]}
-                    className="order-last flex w-full sm:order-none sm:w-auto"
-                  />
-                  {/* The file holds what is on screen: the caisse picked (or all of
-                      them) and the direction the journal shows */}
-                  <ExportPdfButton
-                    kind="treasury"
-                    id={0}
-                    query={new URLSearchParams(
-                      Object.entries({ box: sel?.key || '', flow, from, to }).filter(([, v]) => v)
-                    ).toString()}
-                    compact
-                    className="shrink-0"
-                  />
-                </CardHeader>
-                <CardContent className="p-0 pb-2 sm:p-0 sm:pb-2">
-                  {rows.length === 0 ? (
-                    <EmptyState
-                      icon={<IconInbox className="h-6 w-6" />}
-                      title={t(
-                        flow === 'in'
-                          ? 'treasury.emptyFilterIn'
-                          : flow === 'out'
-                            ? 'treasury.emptyFilterOut'
-                            : from || to
-                              ? 'treasury.emptyPeriod'
-                              : 'treasury.emptyJournal'
-                      )}
-                    >
-                      {!flow && !(from || to) && t('treasury.emptyJournalHint')}
-                    </EmptyState>
-                  ) : (
-                    months.map((m) => (
-                      <section key={m.key} aria-label={fmtMonth(m.key, lng)}>
-                        {/* sm:pe-12: the month's totals end on the edge of its lines' amounts */}
-                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-y border-border bg-muted/30 px-4 py-2 sm:ps-5 sm:pe-12">
-                          <h3 className="text-sm font-semibold">{fmtMonth(m.key, lng)}</h3>
-                          <p dir="ltr" className="flex gap-3 text-xs font-medium tabular-nums">
-                            {m.in > 0 && <span className="text-success">+{fmtAmount(m.in)}</span>}
-                            {m.out > 0 && <span className="text-muted-foreground">−{fmtAmount(m.out)}</span>}
-                          </p>
-                        </div>
-                        <ul className="divide-y divide-border">
-                          {m.rows.map((r) => (
-                            <li key={r.key}>
-                              {r.source === 'session_group' ? (
-                                <SessionRow
-                                  g={r}
-                                  flow={flow}
-                                  t={t}
-                                  tag={tagOf(r)}
-                                  canSessions={has('sessions.read')}
-                                  rowProps={rowProps}
-                                />
-                              ) : (
-                                <JournalRow r={r} t={t} tag={tagOf(r)} {...rowProps(r)} />
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </section>
-                    ))
-                  )}
-                </CardContent>
-              </Card>
-            </>
-          )}
-        </>
+            )}
+          </>
+        )
       )}
 
-      {/* G1 : cotisations en retard, par فرقة — même calcul que la fiche et la liste */}
-      {has('members.dues.read') && <DuesArrearsCard />}
+      <DetailSheet>
+        {ledger.error ? (
+          <ErrorState message={t('error.loadFailed')} onRetry={ledger.reload} retryLabel={t('error.retry')} />
+        ) : loading ? (
+          <LedgerSkeleton />
+        ) : !anyOpen || shut ? (
+          <Card>
+            <EmptyState
+              icon={<IconWallet className="h-6 w-6" />}
+              title={shut ? t('treasury.boxNotOpenTitle', { name: nameOf(sel.key) }) : t('treasury.notOpenTitle')}
+              action={
+                canCounts && (
+                  <Button onClick={() => setOpeningDialog({ box: anyOpen ? sel : null })}>
+                    <IconWallet />
+                    {t('treasury.openAction')}
+                  </Button>
+                )
+              }
+            >
+              {t(canCounts ? 'treasury.notOpenHint' : 'treasury.notOpenReadonly')}
+            </EmptyState>
+          </Card>
+        ) : (
+          <>
+            <Card className="p-4 max-sm:pt-0 sm:p-5 sm:pt-3.5">
+              <PeriodTitle period={period} from={from} to={to} patch={patch} t={t} />
+              <div className="mt-2 grid gap-x-12 gap-y-7 sm:grid-cols-2">
+                <FlowColumn
+                  label={t('treasury.income')}
+                  total={fig.income.total}
+                  items={income}
+                  empty={t('treasury.nothingYet')}
+                />
+                <FlowColumn
+                  label={t('treasury.expenses')}
+                  total={fig.expenses.total}
+                  items={spent}
+                  empty={t('treasury.nothingYet')}
+                />
+              </div>
+            </Card>
+
+            {owed.length > 0 && (
+              <OwedCard
+                owed={owed}
+                total={owed.reduce((n, x) => n + x.amount, 0)}
+                t={t}
+                tagOf={tagOf}
+                canManage={canEntries}
+                onEdit={(entry) => setEntryDialog({ direction: 'out', entry })}
+                onPay={setPaying}
+              />
+            )}
+
+            <Card className="pb-2">
+              <div className="flex items-center justify-between gap-3 px-4 pt-3 sm:px-5">
+                <CardTitle>{t('treasury.journal')}</CardTitle>
+                {/* The file holds what is on screen: the caisse picked (or all of
+                    them) and the direction the journal shows */}
+                <ExportPdfButton
+                  kind="treasury"
+                  id={0}
+                  query={new URLSearchParams(
+                    Object.entries({ box: sel?.key || '', flow, from, to }).filter(([, v]) => v)
+                  ).toString()}
+                  compact
+                  size="sm"
+                  className="shrink-0"
+                />
+              </div>
+              <SheetTabs
+                className="pt-0"
+                label={t('treasury.journal')}
+                value={flow}
+                onChange={(v) => patch({ flow: v })}
+                options={[
+                  { value: '', label: t('treasury.filterAll') },
+                  { value: 'in', label: t('treasury.filterIn') },
+                  { value: 'out', label: t('treasury.filterOut') },
+                ].map((o) => ({ ...o, count: (o.value === flow ? rows : viewOf(o.value).rows).length }))}
+              />
+              {rows.length === 0 ? (
+                <EmptyState
+                  icon={<IconInbox className="h-6 w-6" />}
+                  title={t(
+                    flow === 'in'
+                      ? 'treasury.emptyFilterIn'
+                      : flow === 'out'
+                        ? 'treasury.emptyFilterOut'
+                        : from || to
+                          ? 'treasury.emptyPeriod'
+                          : 'treasury.emptyJournal'
+                  )}
+                >
+                  {!flow && !(from || to) && t('treasury.emptyJournalHint')}
+                </EmptyState>
+              ) : (
+                months.map((m) => (
+                  <section key={m.key} aria-label={fmtMonth(m.key, lng)}>
+                    {/* Its name stays in view while its lines go by */}
+                    <div
+                      className={cn(
+                        'sticky top-0 z-10 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 bg-card px-4 pt-4 pb-1.5 sm:px-5',
+                        folds && chevronPlace
+                      )}
+                    >
+                      <h3 className="text-sm font-semibold">{fmtMonth(m.key, lng)}</h3>
+                      <p dir="ltr" className="flex gap-3 text-[0.8125rem] font-medium tabular-nums">
+                        {m.in > 0 && <span className="text-success">+{fmtAmount(m.in)}</span>}
+                        {m.out > 0 && <span className="text-muted-foreground">−{fmtAmount(m.out)}</span>}
+                      </p>
+                    </div>
+                    <ul className={rowLines}>
+                      {m.rows.map((r, i) => {
+                        const line = { t, tag: tagOf(r), repeat: i > 0 && m.rows[i - 1].date === r.date };
+                        return (
+                          <li key={r.key} className={ITEM_LINE}>
+                            {r.source === 'session_group' ? (
+                              <SessionRow g={r} flow={flow} canSessions={has('sessions.read')} rowProps={rowProps} {...line} />
+                            ) : (
+                              <JournalRow r={r} folds={folds} {...line} {...rowProps(r)} />
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                ))
+              )}
+            </Card>
+          </>
+        )}
+
+        {/* G1 : cotisations en retard, par فرقة — même calcul que la fiche et la liste */}
+        {has('members.dues.read') && <DuesArrearsCard />}
+      </DetailSheet>
 
       {canManage && (
         <>

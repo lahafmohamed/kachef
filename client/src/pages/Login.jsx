@@ -97,7 +97,7 @@ export default function Login() {
         {endedReason && !error && (
           <div
             role="status"
-            className="flex gap-2.5 rounded-lg border border-border bg-card px-3.5 py-3 text-sm text-muted-foreground shadow-xs"
+            className="flex gap-2.5 rounded-xl bg-field px-3.5 py-3 text-sm text-muted-foreground"
           >
             <IconClock className="mt-0.5 text-primary" />
             <p>{t(endedReason === 'idle' ? 'auth.endedIdle' : 'auth.endedExpired')}</p>
@@ -129,7 +129,7 @@ export default function Login() {
                   passRef.current?.focus();
                 }
               }}
-              className="sm:h-11"
+              className="h-12 sm:h-11"
             />
           </div>
 
@@ -158,7 +158,7 @@ export default function Login() {
                 onBlur={() => setCapsLock(false)}
                 // The field is always LTR but the toggle follows the page, so
                 // its clearance goes on whichever physical side the toggle is
-                className={cn('sm:h-11', rtl ? 'pl-12' : 'pr-12')}
+                className={cn('h-12 sm:h-11', rtl ? 'pl-12' : 'pr-12')}
               />
               <button
                 type="button"
@@ -191,14 +191,14 @@ export default function Login() {
               key={error.n}
               id="login_error"
               role="alert"
-              className="animate-fade-up flex gap-2.5 rounded-lg bg-destructive-soft px-3.5 py-3 text-sm font-medium text-destructive"
+              className="animate-fade-up flex gap-2.5 rounded-xl bg-destructive-soft px-3.5 py-3 text-sm font-medium text-destructive"
             >
               <IconAlert className="mt-0.5" />
               <p>{t(error.key)}</p>
             </div>
           )}
 
-          <Button type="submit" variant="brand" className="w-full sm:h-11" loading={busy}>
+          <Button type="submit" size="lg" className="w-full" loading={busy}>
             {t(busy ? 'auth.signingIn' : 'auth.signIn')}
           </Button>
         </form>

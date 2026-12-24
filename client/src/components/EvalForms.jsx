@@ -5,46 +5,37 @@ import { displayError } from '../lib/errors';
 import { useFetch } from '../hooks';
 import { EVAL_KIND_GROUPS, EVAL_KIND_KEYS, EVENT_EVAL_KINDS, evalText, groupByAxis } from '../lib/evaluations';
 import {
-  Badge,
+  AddLine,
   Button,
   CardContent,
+  ChoiceChip,
   cn,
   Dialog,
+  ENTRY_LINE,
+  ENTRY_TAP,
   ErrorState,
+  IconChevronDown,
+  IconClipboard,
+  IconLink,
+  IconPlus,
+  IconTent,
+  IconTile,
+  IconTrash,
   Input,
+  ITEM_LINE,
   Label,
+  MetaParts,
   Select,
   Skeleton,
   useConfirm,
   useToast,
-  IconChevronDown,
-  IconLink,
-  IconPencil,
-  IconPlus,
-  IconTent,
-  IconTrash,
 } from './ui';
-
-const ALL_KINDS = EVAL_KIND_GROUPS.flatMap((g) => g.kinds);
 
 // A kind's name standing alone: «Autre» must say it is a camp's, not a séance's
 const kindName = (t, kind) =>
   EVENT_EVAL_KINDS.includes(kind)
     ? t('eval.eventKindLabel', { kind: t(EVAL_KIND_KEYS[kind]) })
     : t(EVAL_KIND_KEYS[kind]);
-
-/** A kind on a form's badge: a camp's or a course's kind carries a tent instead of words. */
-function KindLabel({ kind }) {
-  const { t } = useTranslation();
-  if (!EVENT_EVAL_KINDS.includes(kind)) return t(EVAL_KIND_KEYS[kind]);
-  return (
-    <span className="inline-flex items-center gap-1">
-      <IconTent aria-hidden="true" className="h-3.5 w-3.5" />
-      <span aria-hidden="true">{t(EVAL_KIND_KEYS[kind])}</span>
-      <span className="sr-only">{kindName(t, kind)}</span>
-    </span>
-  );
-}
 
 /** «Séances évaluées : 3 · Camps et formations : 1», or «Pas encore utilisée». */
 function usageText(t, f) {
@@ -136,101 +127,89 @@ export default function EvalFormsPanel() {
 
   const formOfKind = (kind) => data.forms.find((f) => f.kinds.includes(kind));
   return (
-    <CardContent className="space-y-4">
+    <CardContent className="space-y-5">
       <p className="text-sm text-muted-foreground">{t('eval.settingsHint')}</p>
 
       {/* Which form each kind of نشاط, then of camp and course, is rated with, at a glance */}
-      <div className="rounded-lg border border-border">
-        <p className="border-b border-border px-3 py-2 text-xs font-medium text-muted-foreground">
+      <section aria-labelledby="eval-kinds" className="space-y-2.5">
+        <h3 id="eval-kinds" className="text-sm font-semibold">
           {t('eval.kindsTitle')}
-        </p>
-        {EVAL_KIND_GROUPS.map((g) => (
-          <section key={g.key} aria-labelledby={`eval-kinds-${g.key}`}>
-            <h3
-              id={`eval-kinds-${g.key}`}
-              className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs font-semibold"
-            >
-              {t(g.title)}
-            </h3>
-            <dl className="divide-y divide-border border-b border-border last:border-b-0">
-              {g.kinds.map((kind) => {
-                const f = formOfKind(kind);
-                return (
-                  <div
-                    key={kind}
-                    className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3 py-2 text-sm"
-                  >
-                    <dt className="text-muted-foreground">{t(EVAL_KIND_KEYS[kind])}</dt>
-                    <dd className={cn('font-medium', !f && 'font-normal text-muted-foreground')}>
-                      {f ? <bdi>{evalText(f, 'name', lng)}</bdi> : t('eval.noEval')}
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
-          </section>
-        ))}
-      </div>
+        </h3>
+        <div className="space-y-4 rounded-xl bg-field px-4 pt-3.5 pb-1.5">
+          {EVAL_KIND_GROUPS.map((g) => (
+            <section key={g.key} aria-labelledby={`eval-kinds-${g.key}`}>
+              <h4 id={`eval-kinds-${g.key}`} className="text-[0.8125rem] font-medium text-muted-foreground">
+                {t(g.title)}
+              </h4>
+              <dl className="divide-y divide-border text-sm">
+                {g.kinds.map((kind) => {
+                  const f = formOfKind(kind);
+                  return (
+                    <div key={kind} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-4 py-2.5">
+                      <dt>{t(EVAL_KIND_KEYS[kind])}</dt>
+                      <dd className={f ? 'font-medium' : 'text-muted-foreground'}>
+                        {f ? <bdi>{evalText(f, 'name', lng)}</bdi> : t('eval.noEval')}
+                      </dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </section>
+          ))}
+        </div>
+      </section>
 
-      {data.forms.length > 0 && (
-        <ul className="divide-y divide-border rounded-lg border border-border">
-          {data.forms.map((f) => {
-            const scores = f.items.filter((it) => it.type === 'score').length;
-            const texts = f.items.filter((it) => it.type === 'text').length;
-            return (
-              <li key={f.id} className="flex flex-wrap items-center gap-3 p-3 sm:p-4">
-                {/* basis-64: on a phone the buttons go under the form's facts instead of
-                    squeezing its badges to one per line */}
-                <div className="min-w-0 grow basis-64 space-y-1.5">
-                  <p className="font-medium" dir="auto">
-                    {evalText(f, 'name', lng)}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    <span className="whitespace-nowrap">{t('eval.formCounts', { scores, texts })}</span>
-                    {' · '}
-                    <span>{usageText(t, f)}</span>
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {f.kinds.length ? (
-                      ALL_KINDS.filter((k) => f.kinds.includes(k)).map((k) => (
-                        <Badge key={k} variant="secondary">
-                          <KindLabel kind={k} />
-                        </Badge>
-                      ))
-                    ) : (
-                      <Badge variant="outline">{t('eval.noKind')}</Badge>
-                    )}
-                    {f.preset && <Badge variant="outline">{t('eval.fromPreset')}</Badge>}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setDraft(toDraft(f, { id: f.id, preset: f.preset, kinds: f.kinds }))}
+      {/* A form opens for correction from its line, and adding one is a line like the others.
+          What it is used for is in the block above: said again only when it is for nothing */}
+      <ul className="-mx-4 [--line-start:4.375rem] sm:-mx-5 sm:[--line-start:4.625rem]">
+        {data.forms.map((f) => {
+          const name = evalText(f, 'name', lng);
+          const scores = f.items.filter((it) => it.type === 'score').length;
+          const texts = f.items.filter((it) => it.type === 'text').length;
+          const forEventsOnly = f.kinds.length > 0 && f.kinds.every((k) => EVENT_EVAL_KINDS.includes(k));
+          return (
+            <li key={f.id} className={cn(ITEM_LINE, 'flex items-center pe-1.5 sm:pe-2.5')}>
+              <button
+                type="button"
+                onClick={() => setDraft(toDraft(f, { id: f.id, preset: f.preset, kinds: f.kinds }))}
+                aria-label={`${t('common.edit')} — ${name}`}
+                aria-describedby={`eval-form-${f.id}`}
+                className={cn(ENTRY_LINE, ENTRY_TAP)}
+              >
+                <IconTile tint={forEventsOnly ? 4 : 3}>{forEventsOnly ? <IconTent /> : <IconClipboard />}</IconTile>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[1.0625rem] leading-snug font-medium sm:text-[0.9375rem]">
+                    <bdi>{name}</bdi>
+                  </span>
+                  <span
+                    id={`eval-form-${f.id}`}
+                    className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground"
                   >
-                    <IconPencil />
-                    {t('common.edit')}
-                  </Button>
-                  <Button
-                    variant="destructive-ghost"
-                    size="icon"
-                    onClick={() => remove(f)}
-                    aria-label={`${t('common.delete')} — ${evalText(f, 'name', lng)}`}
-                  >
-                    <IconTrash />
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      <Button onClick={() => setPicking(true)} className="w-full sm:w-auto">
-        <IconPlus />
-        {t('eval.addForm')}
-      </Button>
+                    <MetaParts
+                      parts={[
+                        !f.kinds.length && <span className="font-medium text-foreground">{t('eval.noKind')}</span>,
+                        <>{t('eval.formCounts', { scores, texts })}</>,
+                        usageText(t, f),
+                        f.preset && t('eval.fromPreset'),
+                      ]}
+                    />
+                  </span>
+                </span>
+              </button>
+              <Button
+                variant="destructive-ghost"
+                size="icon"
+                onClick={() => remove(f)}
+                aria-label={`${t('common.delete')} — ${name}`}
+                className="shrink-0"
+              >
+                <IconTrash />
+              </Button>
+            </li>
+          );
+        })}
+        <AddLine onClick={() => setPicking(true)}>{t('eval.addForm')}</AddLine>
+      </ul>
 
       <PresetPicker
         open={picking}
@@ -261,8 +240,8 @@ export default function EvalFormsPanel() {
 }
 
 /**
- * The presets, each with its source on montadamahdi.net and a look at its indicators:
- * those written for a نشاط, then those for camps and courses.
+ * The presets, those written for a نشاط, then those for camps and courses. Each unfolds
+ * into its indicators and its source on montadamahdi.net.
  */
 function PresetPicker({ open, presets, onClose, onPick, onBlank }) {
   const { t } = useTranslation();
@@ -279,7 +258,7 @@ function PresetPicker({ open, presets, onClose, onPick, onBlank }) {
       size="lg"
       autoFocus={false}
       footer={
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <Button variant="outline" onClick={onBlank}>
             <IconPlus />
             {t('eval.blankForm')}
@@ -290,14 +269,13 @@ function PresetPicker({ open, presets, onClose, onPick, onBlank }) {
         </div>
       }
     >
-      <div className="space-y-5">
+      <div className="space-y-6">
         {groups.map((g) => (
-          <section key={g.key} aria-labelledby={`eval-presets-${g.key}`} className="space-y-2">
-            <h3 id={`eval-presets-${g.key}`} className="flex items-center gap-1.5 text-sm font-semibold">
-              {g.key === 'event' && <IconTent aria-hidden="true" className="h-4 w-4 text-muted-foreground" />}
+          <section key={g.key} aria-labelledby={`eval-presets-${g.key}`}>
+            <h3 id={`eval-presets-${g.key}`} className="text-base font-semibold">
               {t(g.title)}
             </h3>
-            <ul className="space-y-3">
+            <ul className="divide-y divide-border">
               {g.presets.map((p) => (
                 <PresetOption key={p.key} preset={p} onPick={() => onPick(p)} />
               ))}
@@ -317,29 +295,16 @@ function PresetOption({ preset, onPick }) {
   const scores = preset.items.filter((it) => it.type === 'score').length;
   const texts = preset.items.filter((it) => it.type === 'text').length;
   return (
-    <li className="rounded-xl border border-border p-3 sm:p-4">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1 space-y-1">
-          <p className="font-semibold leading-snug" dir="auto">
-            {evalText(preset, 'name', lng)}
+    <li className="pt-3 pb-1">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[1.0625rem] leading-snug font-medium sm:text-[0.9375rem]">
+            <bdi>{evalText(preset, 'name', lng)}</bdi>
           </p>
-          <p className="text-xs text-muted-foreground">{t('eval.formCounts', { scores, texts })}</p>
-          <a
-            href={preset.source.url}
-            target="_blank"
-            rel="noreferrer"
-            className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded text-xs text-muted-foreground underline-offset-2 hover:text-primary hover:underline sm:min-h-0"
-          >
-            <IconLink className="h-3.5 w-3.5 shrink-0" />
-            {/* One run of text: a long title wraps as a sentence instead of leaving
-                «Source» and its colon on lines of their own */}
-            <span>
-              {t('eval.source')} <bdi>{preset.source.title}</bdi>
-            </span>
-          </a>
+          <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{t('eval.formCounts', { scores, texts })}</p>
         </div>
         {/* Outline: a list of ten filled buttons would compete with each other */}
-        <Button size="sm" variant="outline" onClick={onPick}>
+        <Button size="sm" variant="outline" onClick={onPick} className="shrink-0">
           {t('eval.usePreset')}
         </Button>
       </div>
@@ -348,30 +313,43 @@ function PresetOption({ preset, onPick }) {
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => setOpen(!open)}
-        className="focus-ring inline-flex min-h-11 cursor-pointer items-center gap-1 rounded text-xs font-medium text-primary sm:mt-2 sm:min-h-9"
+        className="focus-ring inline-flex min-h-11 cursor-pointer items-center gap-1 rounded text-[0.8125rem] font-medium text-primary sm:min-h-9"
       >
         {t(open ? 'eval.hidePreview' : 'eval.previewItems')}
-        <IconChevronDown className={cn('h-3.5 w-3.5 transition-[rotate] duration-200', open && 'rotate-180')} />
+        <IconChevronDown className={cn('size-4 transition-[rotate] duration-200', open && 'rotate-180')} />
       </button>
       {open && (
-        <div id={listId} className="mt-1 space-y-2">
+        <div id={listId} className="mb-3 space-y-3 rounded-xl bg-field px-4 pt-3.5 pb-1.5 text-sm">
           {groupByAxis(preset.items).map((g, gi) => (
-            <div key={gi}>
+            <div key={gi} className="space-y-1">
               {g.axis && (
-                <p className="text-xs font-semibold" dir="auto">
-                  {evalText(g.axis, 'label', lng)}
+                <p className="font-semibold">
+                  <bdi>{evalText(g.axis, 'label', lng)}</bdi>
                 </p>
               )}
-              <ul className="list-disc space-y-0.5 ps-5 text-xs text-muted-foreground">
+              <ul className="space-y-1 text-muted-foreground">
                 {g.items.map((it, i) => (
-                  <li key={i} dir="auto">
-                    {evalText(it, 'label', lng)}
+                  <li key={i}>
+                    <bdi>{evalText(it, 'label', lng)}</bdi>
                     {it.type === 'text' && <span> — {t('eval.typeText')}</span>}
                   </li>
                 ))}
               </ul>
             </div>
           ))}
+          <a
+            href={preset.source.url}
+            target="_blank"
+            rel="noreferrer"
+            className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded text-[0.8125rem] text-muted-foreground underline-offset-2 hover:text-primary hover:underline sm:min-h-9"
+          >
+            <IconLink className="size-4 shrink-0" />
+            {/* One run of text: a long title wraps as a sentence instead of leaving
+                «Source» and its colon on lines of their own */}
+            <span>
+              {t('eval.source')} <bdi>{preset.source.title}</bdi>
+            </span>
+          </a>
         </div>
       )}
     </li>
@@ -463,7 +441,7 @@ function FormEditor({ draft, forms, onClose, onSaved }) {
       size="lg"
       autoFocus={false}
       footer={
-        <div className="flex justify-end gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
           <Button variant="outline" onClick={onClose}>
             {t('common.cancel')}
           </Button>
@@ -474,8 +452,13 @@ function FormEditor({ draft, forms, onClose, onSaved }) {
       }
     >
       {d && (
-        <form id={formId} onSubmit={save} className="space-y-5" noValidate>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <form
+          id={formId}
+          onSubmit={save}
+          className="space-y-7 *:not-first:border-t *:not-first:border-border *:not-first:pt-6"
+          noValidate
+        >
+          <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor={`${formId}-ar`}>{t('eval.nameAr')}</Label>
               <Input
@@ -503,51 +486,41 @@ function FormEditor({ draft, forms, onClose, onSaved }) {
               />
             </div>
             {showErrors && nameMissing && (
-              <p id={`${formId}-name-error`} className="text-xs text-destructive sm:col-span-2">{t('eval.errorName')}</p>
+              <p id={`${formId}-name-error`} className="text-xs font-medium text-destructive sm:col-span-2">
+                {t('eval.errorName')}
+              </p>
             )}
           </div>
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium">{t('eval.usedFor')}</legend>
+          <div role="group" aria-labelledby={`${formId}-kinds`} className="space-y-4">
+            <h3 id={`${formId}-kinds`} className="text-base font-semibold">
+              {t('eval.usedFor')}
+            </h3>
             {EVAL_KIND_GROUPS.map((g) => (
-              <div key={g.key} role="group" aria-labelledby={`${formId}-kinds-${g.key}`} className="space-y-1.5">
-                <p id={`${formId}-kinds-${g.key}`} className="text-xs text-muted-foreground">
+              <div key={g.key} role="group" aria-labelledby={`${formId}-kinds-${g.key}`} className="space-y-2">
+                <p id={`${formId}-kinds-${g.key}`} className="text-sm font-medium">
                   {t(g.title)}
                 </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {g.kinds.map((k) => {
-                    const on = d.kinds.includes(k);
-                    return (
-                      <button
-                        key={k}
-                        type="button"
-                        aria-pressed={on}
-                        onClick={() => toggleKind(k)}
-                        className={cn(
-                          'focus-ring inline-flex min-h-11 cursor-pointer items-center rounded-full border px-3.5 text-sm transition-colors sm:min-h-9',
-                          on
-                            ? 'border-primary bg-primary text-primary-foreground'
-                            : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-accent-foreground'
-                        )}
-                      >
-                        {t(EVAL_KIND_KEYS[k])}
-                      </button>
-                    );
-                  })}
+                <div className="flex flex-wrap gap-2">
+                  {g.kinds.map((k) => (
+                    <ChoiceChip key={k} on={d.kinds.includes(k)} onClick={() => toggleKind(k)}>
+                      {t(EVAL_KIND_KEYS[k])}
+                    </ChoiceChip>
+                  ))}
                 </div>
               </div>
             ))}
             {moves.map((m) => (
-              <p key={m.kind} className="text-xs text-warning">
+              <p key={m.kind} className="text-[0.8125rem] font-medium text-warning">
                 {t('eval.kindMoves', { kind: kindName(t, m.kind), form: evalText(m.from, 'name', lng) })}
               </p>
             ))}
-          </fieldset>
+          </div>
 
-          <div className="space-y-2">
+          <div className="space-y-4">
             <div>
-              <p className="text-sm font-medium">{t('eval.items')}</p>
-              <p className="text-xs text-muted-foreground">{t('eval.itemsHint')}</p>
+              <h3 className="text-base font-semibold">{t('eval.items')}</h3>
+              <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{t('eval.itemsHint')}</p>
             </div>
             <ol className="space-y-2">
               {d.items.map((it, i) => (
@@ -563,8 +536,12 @@ function FormEditor({ draft, forms, onClose, onSaved }) {
                 />
               ))}
             </ol>
-            {showErrors && noScore && <p id={`${formId}-score-error`} className="text-xs text-destructive">{t('eval.errorNeedsScore')}</p>}
-            <div className="flex flex-wrap gap-2 pt-1">
+            {showErrors && noScore && (
+              <p id={`${formId}-score-error`} className="text-xs font-medium text-destructive">
+                {t('eval.errorNeedsScore')}
+              </p>
+            )}
+            <div className="flex gap-2">
               {ITEM_TYPES.map((type) => (
                 <Button
                   key={type}
@@ -574,6 +551,7 @@ function FormEditor({ draft, forms, onClose, onSaved }) {
                   data-needs-score={type === 'score' && showErrors && noScore ? 'true' : undefined}
                   aria-describedby={type === 'score' && showErrors && noScore ? `${formId}-score-error` : undefined}
                   onClick={() => add(type)}
+                  className="max-sm:grow max-sm:px-2"
                 >
                   <IconPlus />
                   {t(`eval.add.${type}`)}
@@ -589,59 +567,64 @@ function FormEditor({ draft, forms, onClose, onSaved }) {
 
 /**
  * A row of the form: its type, its wording in Arabic and in French, and its place.
- * An axis reads as a heading (tinted), so the structure shows while editing.
+ * An axis reads as a heading (set apart, in heavier type), so the structure shows while
+ * editing.
  */
 function ItemRow({ it, index, last, invalid, onPatch, onMove, onRemove }) {
   const { t } = useTranslation();
   const base = useId();
   const locked = it.answered > 0;
   return (
-    <li
-      className={cn(
-        'space-y-2 rounded-lg border p-2.5',
-        it.type === 'axis' ? 'border-primary/25 bg-primary/5' : 'border-border',
-        invalid && 'border-destructive/60'
-      )}
-    >
-      <div className="flex items-center gap-1.5">
-        <span className="w-6 shrink-0 text-center text-xs text-muted-foreground tabular-nums">{index + 1}</span>
-        <Select
-          className="min-w-0 flex-1 sm:w-56 sm:flex-none"
-          value={it.type}
-          onChange={(e) => onPatch({ type: e.target.value })}
-          disabled={locked}
-          aria-label={t('eval.itemType')}
-        >
-          {ITEM_TYPES.map((type) => (
-            <option key={type} value={type}>
-              {t(TYPE_KEYS[type])}
-            </option>
-          ))}
-        </Select>
-        <span className="sm:grow" />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={() => onMove(-1)}
-          disabled={index === 0}
-          aria-label={t('eval.moveUp')}
-        >
-          <IconChevronDown className="rotate-180" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={() => onMove(1)}
-          disabled={last}
-          aria-label={t('eval.moveDown')}
-        >
-          <IconChevronDown />
-        </Button>
-        <Button type="button" variant="destructive-ghost" size="icon" onClick={onRemove} aria-label={t('eval.removeItem')}>
-          <IconTrash />
-        </Button>
+    <li className={cn('space-y-2 rounded-xl bg-field p-3', it.type === 'axis' && 'not-first:mt-6')}>
+      <div className="flex items-center gap-1">
+        <span className="min-w-5 shrink-0 text-[0.8125rem] font-medium text-muted-foreground tabular-nums">
+          {index + 1}
+        </span>
+        <div className="me-auto min-w-0 flex-1 sm:max-w-56">
+          {locked ? (
+            // Already answered: its type is a fact, no longer a choice — said under the row
+            <p className="text-sm font-medium">{t(TYPE_KEYS[it.type])}</p>
+          ) : (
+            <Select
+              // At 360px «Indicateur (1 à 5)» fits beside its three buttons to the letter
+              className="max-sm:gap-1 max-sm:px-2.5 max-sm:text-[0.8125rem]"
+              value={it.type}
+              onChange={(e) => onPatch({ type: e.target.value })}
+              aria-label={t('eval.itemType')}
+            >
+              {ITEM_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {t(TYPE_KEYS[type])}
+                </option>
+              ))}
+            </Select>
+          )}
+        </div>
+        <div className="-me-1.5 flex shrink-0">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => onMove(-1)}
+            disabled={index === 0}
+            aria-label={t('eval.moveUp')}
+          >
+            <IconChevronDown className="rotate-180" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => onMove(1)}
+            disabled={last}
+            aria-label={t('eval.moveDown')}
+          >
+            <IconChevronDown />
+          </Button>
+          <Button type="button" variant="destructive-ghost" size="icon" onClick={onRemove} aria-label={t('eval.removeItem')}>
+            <IconTrash />
+          </Button>
+        </div>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Input
@@ -671,7 +654,11 @@ function ItemRow({ it, index, last, invalid, onPatch, onMove, onRemove }) {
           className={cn(it.type === 'axis' && 'font-semibold')}
         />
       </div>
-      {invalid && <p id={`${base}-error`} className="text-xs text-destructive">{t('eval.errorLabel')}</p>}
+      {invalid && (
+        <p id={`${base}-error`} className="text-xs font-medium text-destructive">
+          {t('eval.errorLabel')}
+        </p>
+      )}
       {locked && <p className="text-xs text-muted-foreground">{t('eval.itemAnswered', { count: it.answered })}</p>}
     </li>
   );

@@ -20,7 +20,7 @@ export function PopoverContent({ className, align = 'start', sideOffset = 6, chi
         sideOffset={sideOffset}
         collisionPadding={12}
         className={cn(
-          'z-50 w-auto max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg outline-none',
+          'z-50 w-auto max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl bg-popover p-3 text-popover-foreground shadow-lg ring-1 ring-border outline-none',
           // Grows out of its trigger, whichever side Radix placed it on
           'origin-(--radix-popover-content-transform-origin) data-[state=open]:animate-dialog-in data-[state=closed]:animate-dialog-out',
           className

@@ -4,12 +4,13 @@ import { api } from '../api';
 import { MAJALAT, parsePastedMatalib, useMatalibCatalog } from '../lib/matalib';
 import {
   cn,
-  Badge,
   Button,
   Dialog,
   ErrorState,
+  ITEM_LINE,
   Input,
   Label,
+  MetaParts,
   SegmentedControl,
   Select,
   Skeleton,
@@ -134,14 +135,14 @@ export default function MatalibCatalogDialog({ branch, branches = [], open, onCl
       title={branch ? t('matalib.catalogOf', { name: name(branch) }) : ''}
       description={t('matalib.catalogCount', { named, total })}
       footer={
-        <div className="flex w-full items-center gap-3">
-          <Button onClick={save} loading={saving} disabled={!dirty} className="flex-1 sm:flex-none">
+        <div className="flex w-full items-center gap-3 sm:justify-end">
+          <Button onClick={save} loading={saving} disabled={!dirty} className="flex-1 sm:order-last sm:flex-none">
             {t('common.save')}
           </Button>
           {dirty && !saving && (
-            <Badge variant="warning" role="status">
+            <span role="status" className="text-[0.8125rem] font-semibold text-warning">
               {t('settings.unsaved')}
-            </Badge>
+            </span>
           )}
         </div>
       }
@@ -151,18 +152,18 @@ export default function MatalibCatalogDialog({ branch, branches = [], open, onCl
       ) : error ? (
         <ErrorState message={t('error.loadFailed')} onRetry={reload} retryLabel={t('error.retry')} />
       ) : loading ? (
-        <Skeleton className="h-64" />
+        <Skeleton className="h-64 rounded-xl" />
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">{t('matalib.hint')}</p>
 
-          <div className="flex flex-wrap items-end gap-2">
-            <Button variant="outline" onClick={() => setPasting((v) => !v)} aria-expanded={pasting}>
+          <div className="flex flex-wrap items-end gap-x-2 gap-y-3">
+            <Button variant="outline" onClick={() => setPasting((v) => !v)} aria-expanded={pasting} className="max-sm:w-full">
               <IconClipboard />
               {t('matalib.paste')}
             </Button>
             {others.length > 0 && (
-              <div className="flex min-w-0 flex-1 items-end gap-2">
+              <div className="flex min-w-0 flex-1 items-end gap-2 max-sm:basis-full">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <Label htmlFor="matalib-copy">{t('matalib.copyFrom')}</Label>
                   <Select id="matalib-copy" value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}>
@@ -184,9 +185,9 @@ export default function MatalibCatalogDialog({ branch, branches = [], open, onCl
           </div>
 
           {pasting && (
-            <div className="space-y-2 rounded-lg border border-border p-3">
+            <div className="space-y-2.5 rounded-xl bg-field p-4">
               <Label htmlFor="matalib-paste">{t('matalib.pasteLabel')}</Label>
-              <p className="text-xs text-muted-foreground">{t('matalib.pasteHint')}</p>
+              <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">{t('matalib.pasteHint')}</p>
               <Textarea
                 id="matalib-paste"
                 rows={6}
@@ -200,13 +201,13 @@ export default function MatalibCatalogDialog({ branch, branches = [], open, onCl
             </div>
           )}
 
-          <ol className="divide-y divide-border rounded-lg border border-border">
+          <ol className="-mx-4 [--line-start:4rem] sm:-mx-5 sm:[--line-start:4.25rem]">
             {Array.from({ length: total }, (_, i) => {
               const n = i + 1;
               const line = draft.get(n);
               const open = editing === n;
               return (
-                <li key={n}>
+                <li key={n} className={ITEM_LINE}>
                   {open ? (
                     <MatlabEditor
                       n={n}
@@ -218,24 +219,25 @@ export default function MatalibCatalogDialog({ branch, branches = [], open, onCl
                     <button
                       type="button"
                       onClick={() => setEditing(n)}
-                      className="focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 px-3 py-2 text-start text-sm transition-colors hover:bg-accent/40"
+                      className="focus-ring flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-2 text-start transition-colors hover:bg-accent/40 sm:px-5"
                     >
-                      <span className="w-8 shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">{n}</span>
-                      <span
-                        className={cn(
-                          'min-w-0 flex-1 [overflow-wrap:anywhere]',
-                          !line?.label && 'text-muted-foreground italic'
-                        )}
-                      >
-                        {line?.label || t('matalib.noLabel')}
-                      </span>
-                      {line?.label && (
-                        <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center">
-                          {line.majal && <Badge variant="secondary">{t(`matalib.majal.${line.majal}`)}</Badge>}
-                          {line.kind === 'admission' && <Badge variant="outline">{t('matalib.kind.admission')}</Badge>}
+                      <span className="w-9 shrink-0 text-center text-[0.9375rem] font-semibold tabular-nums text-muted-foreground">{n}</span>
+                      <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]">
+                        <span className={cn('block text-[0.9375rem]', line?.label ? 'font-medium' : 'text-muted-foreground')}>
+                          {line?.label ? <bdi>{line.label}</bdi> : t('matalib.noLabel')}
                         </span>
-                      )}
-                      <IconPencil className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        {line?.label && (
+                          <span className="mt-0.5 block text-[0.8125rem] text-muted-foreground empty:hidden">
+                            <MetaParts
+                              parts={[
+                                line.majal && t(`matalib.majal.${line.majal}`),
+                                line.kind === 'admission' && t('matalib.kind.admission'),
+                              ]}
+                            />
+                          </span>
+                        )}
+                      </span>
+                      <IconPencil className="size-4 shrink-0 text-muted-foreground" />
                     </button>
                   )}
                 </li>
@@ -252,7 +254,7 @@ function MatlabEditor({ n, line, onChange, onDone }) {
   const { t } = useTranslation();
   const id = `matlab-${n}`;
   return (
-    <div className="space-y-3 bg-accent/30 p-3">
+    <div className="space-y-4 bg-field px-4 py-4 sm:px-5">
       <div className="space-y-1.5">
         <Label htmlFor={id}>{t('matalib.labelOf', { n })}</Label>
         <Input
@@ -264,7 +266,7 @@ function MatlabEditor({ n, line, onChange, onDone }) {
           onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), onDone())}
         />
       </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor={`${id}-majal`}>{t('matalib.majalLabel')}</Label>
           <Select

@@ -1,12 +1,12 @@
 import { displayError } from '../lib/errors';
 import ExportPdfButton from '../components/ExportPdfButton';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api, leaderFits } from '../api';
 import { useAuth, usePerms } from '../auth';
 import LeaderDues from '../components/LeaderDues';
-import { AmanaPresenceDialog, AmanaPresenceFooter } from '../components/AmanaPresence';
+import { AmanaPresenceButton, AmanaPresenceDialog } from '../components/AmanaPresence';
 import { useFetch, useLocalStorage, useUrlField, useUrlFilters } from '../hooks';
 import { SECTIONS, isFeminine, useSection } from '../section';
 import SectionField from '../components/SectionField';
@@ -20,6 +20,7 @@ import {
 } from '../utils';
 import Combobox from '../components/Combobox';
 import DatePicker from '../components/DatePicker';
+import FilterChips from '../components/FilterChips';
 import FilterSelect from '../components/FilterSelect';
 import SearchInput from '../components/SearchInput';
 import SearchSelect from '../components/SearchSelect';
@@ -35,29 +36,40 @@ import {
   Badge,
   Button,
   Card,
+  ChipRow,
+  ChoiceChip,
+  DetailSheet,
   Dialog,
   EmptyState,
   ErrorState,
+  FilterButton,
+  HeaderAction,
+  ITEM_LINE,
   Input,
   Label,
+  MetaParts,
   PageHeader,
+  PageSheet,
+  ROW_LINE,
   SegmentedControl,
   Select,
+  SheetTabs,
   Skeleton,
   Th,
   cn,
   useConfirm,
   useToast,
-  IconCheck,
+  IconAlert,
+  IconArrow,
+  IconChevronDown,
   IconKey,
+  IconListChecks,
   IconLock,
   IconMore,
   IconPencil,
   IconPhone,
   IconPlus,
-  IconListChecks,
   IconShield,
-  IconSwap,
   IconTrash,
   IconUsers,
 } from '../components/ui';
@@ -83,17 +95,73 @@ const EMPTY_LEADER = {
 };
 const EMPTY_ASSIGNMENT = { leader_id: '', title: '', branch_id: '', group_id: '', parent_id: '', sort_order: 0 };
 
-function FormActions({ onCancel, saving }) {
+/**
+ * A form of this page in its dialog, «Annuler · Enregistrer» pinned under it however long it
+ * is. `children({ formId, onSaving })` draws the form.
+ */
+function FormDialog({ open, onClose, children, ...props }) {
   const { t } = useTranslation();
+  const formId = useId();
+  const [saving, setSaving] = useState(false);
   return (
-    <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-      <Button variant="outline" onClick={onCancel}>
-        {t('common.cancel')}
-      </Button>
-      <Button type="submit" loading={saving}>
-        {t('common.save')}
-      </Button>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      footer={
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <Button variant="outline" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" form={formId} loading={saving}>
+            {t('common.save')}
+          </Button>
+        </div>
+      }
+      {...props}
+    >
+      {open && children({ formId, onSaving: setSaving })}
+    </Dialog>
+  );
+}
+
+function Field({ id, label, hint, children }) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+      {hint && <p className="text-[0.8125rem] leading-snug text-muted-foreground">{hint}</p>}
     </div>
+  );
+}
+
+// As in the عنصر's form: the group's name a size above the labels of its fields
+function FormSection({ title, children }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="space-y-4">
+      <h3 id={id} className="text-base font-semibold">
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+/** What the server refused, under the last field: it comes into view by itself, forms are long. */
+function FormError({ children }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, []);
+  return (
+    <p
+      ref={ref}
+      role="alert"
+      className="flex items-start gap-2.5 rounded-xl bg-destructive-soft px-4 py-3 text-sm font-medium text-destructive"
+    >
+      <IconAlert className="mt-0.5 size-4 shrink-0" />
+      {children}
+    </p>
   );
 }
 
@@ -134,11 +202,11 @@ function useLeaderLookups(skip) {
 }
 
 /**
- * The same form, opened from the قائد's own page (LeaderDetail loads it on demand).
- * Only the file's own fields go back: the page's record also carries his أنشطة,
- * his بطاقة and the rest, which the PUT has no use for.
+ * The same form, opened from the قائد's own page (LeaderDetail loads it on demand and
+ * keeps its dialog and its buttons). Only the file's own fields go back: the page's record
+ * also carries his أنشطة, his بطاقة and the rest, which the PUT has no use for.
  */
-export function LeaderEditForm({ leader, onSaved, onCancel }) {
+export function LeaderEditForm({ leader, ...form }) {
   const { lists, create } = useLeaderLookups(false);
   const initial = {
     ...Object.fromEntries(Object.keys(EMPTY_LEADER).map((k) => [k, leader[k] ?? EMPTY_LEADER[k]])),
@@ -146,17 +214,16 @@ export function LeaderEditForm({ leader, onSaved, onCancel }) {
     section: leader.section,
     roles: leader.current_roles,
   };
-  return <LeaderForm initial={initial} lookups={lists} onCreateLookup={create} onSaved={onSaved} onCancel={onCancel} />;
+  return <LeaderForm {...form} initial={initial} lookups={lists} onCreateLookup={create} />;
 }
 
-function LeaderForm({ initial, lookups, onCreateLookup, onSaved, onCancel }) {
+function LeaderForm({ formId, initial, lookups, onCreateLookup, onSaving, onSaved }) {
   const { t } = useTranslation();
   const { section: onScreen } = useSection();
   const canArchive = usePerms().has('leaders.delete');
   const isAdmin = useAuth().user?.role === 'admin';
   // A new قائد joins the قسم on screen; the admin can still place them in the other
   const [form, setForm] = useState(() => ({ ...initial, section: initial.section || onScreen || 'M' }));
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -170,234 +237,214 @@ function LeaderForm({ initial, lookups, onCreateLookup, onSaved, onCancel }) {
   async function submit(e) {
     e.preventDefault();
     setError(null);
-    setSaving(true);
+    onSaving(true);
     try {
       if (initial.id) await api.put(`/leaders/${initial.id}`, form);
       else await api.post('/leaders', form);
       onSaved();
     } catch (err) {
       setError(displayError(err));
-      setSaving(false);
+    } finally {
+      onSaving(false);
     }
   }
 
+  // نفس القوائم المنسَّقة التي يُسجَّل بها العناصر: حيّ واحد يُكتب بطريقتين
+  // يفرّق أهله على فلترين
+  const quartier = (id, field, kind) => (
+    <SearchSelect
+      id={id}
+      value={form[field] || ''}
+      onChange={set(field)}
+      options={lookups[kind]}
+      placeholder={t('member.pickValue')}
+      searchPlaceholder={t('member.searchOrAdd')}
+      emptyLabel={t('member.noListValue')}
+      clearLabel={t('member.noValue')}
+      onCreate={(label) => onCreateLookup(kind, label)}
+      createLabel={(v) => t('member.addListValue', { value: v })}
+    />
+  );
+
   return (
-    <form onSubmit={submit} className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label htmlFor="l_first">{t('member.firstName')}</Label>
-          <Input id="l_first" required autoComplete="off" value={form.first_name} onChange={set('first_name')} />
+    <form
+      id={formId}
+      onSubmit={submit}
+      className="space-y-7 [&>section+section]:border-t [&>section+section]:border-border [&>section+section]:pt-6"
+    >
+      <FormSection title={t('member.sectionIdentity')}>
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-3">
+          <Field id="l_first" label={t('member.firstName')}>
+            <Input id="l_first" required autoComplete="off" value={form.first_name} onChange={set('first_name')} />
+          </Field>
+          <Field id="l_father" label={t('member.fatherName')}>
+            <Input id="l_father" autoComplete="off" value={form.father_name || ''} onChange={set('father_name')} />
+          </Field>
+          <Field id="l_last" label={t('member.lastName')}>
+            <Input id="l_last" required autoComplete="off" value={form.last_name} onChange={set('last_name')} />
+          </Field>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="l_father">{t('member.fatherName')}</Label>
-          <Input id="l_father" autoComplete="off" value={form.father_name || ''} onChange={set('father_name')} />
+        {/* After the names: the form opens on the first of them, ready to type */}
+        <PhotoPicker
+          value={form.photo}
+          label={t('member.photo')}
+          onChange={(photo) => setForm((f) => ({ ...f, photo }))}
+        />
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
+          <Field id="l_birth" label={t('member.birthDate')}>
+            <DatePicker
+              id="l_birth"
+              toYear={new Date().getFullYear()}
+              value={form.birth_date || ''}
+              onChange={set('birth_date')}
+            />
+          </Field>
+          <Field id="l_birth_place" label={t('member.birthPlace')}>
+            <Input id="l_birth_place" autoComplete="off" value={form.birth_place || ''} onChange={set('birth_place')} />
+          </Field>
+          <Field id="l_marital" label={t('leader.maritalStatus')}>
+            <Select id="l_marital" value={form.marital_status || ''} onChange={set('marital_status')}>
+              <option value="">{t('member.noValue')}</option>
+              <option value="single">{t('leader.single')}</option>
+              <option value="married">{t('leader.married')}</option>
+            </Select>
+          </Field>
+          <Field id="l_blood" label={t('member.bloodType')}>
+            <Select id="l_blood" value={form.blood_type || ''} onChange={set('blood_type')}>
+              <option value="">{t('member.noValue')}</option>
+              {BLOOD_TYPES.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </Select>
+          </Field>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="l_last">{t('member.lastName')}</Label>
-          <Input id="l_last" required autoComplete="off" value={form.last_name} onChange={set('last_name')} />
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-3">
+          <Field id="l_phone" label={t('leader.phone')}>
+            <Input id="l_phone" type="tel" inputMode="tel" dir="ltr" value={form.phone || ''} onChange={set('phone')} />
+          </Field>
+          <Field id="l_abidjan" label={t('member.addressAbidjan')}>
+            {quartier('l_abidjan', 'address_abidjan', 'residence_abidjan')}
+          </Field>
+          <Field id="l_lebanon" label={t('member.addressLebanon')}>
+            {quartier('l_lebanon', 'address_lebanon', 'residence_lebanon')}
+          </Field>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="l_birth">{t('member.birthDate')}</Label>
-          <DatePicker
-            id="l_birth"
-            toYear={new Date().getFullYear()}
-            value={form.birth_date || ''}
-            onChange={set('birth_date')}
+
+        {/* Moving a قائد already in the file to the other قسم moves his account too: the
+            admin's. Who adds one (leaders.manage) still picks his قسم; the server keeps it in his own. */}
+        {(isAdmin || !initial.id) && (
+          <SectionField
+            value={form.section}
+            onChange={(v) => setForm((f) => ({ ...f, section: v }))}
+            hint={t(initial.id && initial.section !== form.section ? 'section.leaderMoveHint' : 'section.leaderHint')}
           />
+        )}
+      </FormSection>
+
+      <FormSection title={t('leader.sectionPath')}>
+        {/* التوصيف الحالي ليس حقلًا يُكتب: التشكيلة تحمله سنةً سنة، و نسخه هنا يجعل
+            الملفّ يناقضها أول ما تتغيّر. يُعرض هنا للقراءة فقط. */}
+        <div className="rounded-xl bg-field px-4 py-3">
+          <p className="text-[0.8125rem] text-muted-foreground">{t('leader.currentRole')}</p>
+          <p className={cn('mt-0.5 text-[0.9375rem] leading-snug', initial.roles?.length ? 'font-medium' : 'text-muted-foreground')}>
+            {initial.roles?.length ? <MetaParts parts={initial.roles.map((r) => r.title)} /> : t('leader.noRole')}
+          </p>
+          <p className="mt-1 text-[0.8125rem] leading-snug text-muted-foreground">{t('leader.currentRoleHint')}</p>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="l_phone">{t('leader.phone')}</Label>
-          <Input id="l_phone" type="tel" inputMode="tel" dir="ltr" value={form.phone || ''} onChange={set('phone')} />
+
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
+          <Field id="l_join_year" label={t('leader.joinYear')}>
+            <Input
+              id="l_join_year"
+              inputMode="numeric"
+              dir="ltr"
+              maxLength={4}
+              placeholder="2015"
+              value={form.join_year || ''}
+              onChange={set('join_year')}
+            />
+          </Field>
+          <Field id="l_education" label={t('leader.education')}>
+            <Input
+              id="l_education"
+              autoComplete="off"
+              placeholder={t('leader.educationHint')}
+              value={form.education || ''}
+              onChange={set('education')}
+            />
+          </Field>
+          <Field id="l_years_ghadir" label={t('leader.yearsGhadir')}>
+            <Input
+              id="l_years_ghadir"
+              type="number"
+              inputMode="numeric"
+              min="0"
+              max="99"
+              dir="ltr"
+              value={form.years_ghadir ?? ''}
+              onChange={set('years_ghadir')}
+            />
+          </Field>
+          <Field id="l_years_total" label={t('leader.yearsTotal')} hint={t('leader.yearsTotalHint')}>
+            <Input
+              id="l_years_total"
+              type="number"
+              inputMode="numeric"
+              min="0"
+              max="99"
+              dir="ltr"
+              value={form.years_total ?? ''}
+              onChange={set('years_total')}
+            />
+          </Field>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="l_marital">{t('leader.maritalStatus')}</Label>
-          <Select id="l_marital" value={form.marital_status || ''} onChange={set('marital_status')}>
-            <option value="">{t('member.noValue')}</option>
-            <option value="single">{t('leader.single')}</option>
-            <option value="married">{t('leader.married')}</option>
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="l_birth_place">{t('member.birthPlace')}</Label>
-          <Input id="l_birth_place" autoComplete="off" value={form.birth_place || ''} onChange={set('birth_place')} />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="l_blood">{t('member.bloodType')}</Label>
-          <Select id="l_blood" value={form.blood_type || ''} onChange={set('blood_type')}>
-            <option value="">{t('member.noValue')}</option>
-            {BLOOD_TYPES.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
+
+        {/* الدورات التدريبية: قائد قد يكون خضع لأكثر من دورة، فهي تأشير لا اختيار واحد */}
+        <div className="space-y-2">
+          <Label>{t('leader.trainingLevel')}</Label>
+          <div role="group" aria-label={t('leader.trainingLevel')} className="flex flex-wrap gap-2">
+            {TRAINING_COURSES.map((c) => (
+              <ChoiceChip
+                key={c}
+                on={(form.training_level || []).includes(c)}
+                onClick={() => toggleCourse(c)}
+                className="text-start leading-snug"
+              >
+                {t(`leader.course_${c}`)}
+              </ChoiceChip>
             ))}
-          </Select>
+          </div>
         </div>
-      </div>
 
-      {/* Moving a قائد already in the file to the other قسم moves his account too: the
-          admin's. Who adds one (leaders.manage) still picks his قسم; the server keeps it in his own. */}
-      {(isAdmin || !initial.id) && (
-        <SectionField
-          value={form.section}
-          onChange={(v) => setForm((f) => ({ ...f, section: v }))}
-          hint={t(initial.id && initial.section !== form.section ? 'section.leaderMoveHint' : 'section.leaderHint')}
-        />
-      )}
-
-      {/* نفس القوائم المنسَّقة التي يُسجَّل بها العناصر: حيّ واحد يُكتب بطريقتين
-          يفرّق أهله على فلترين */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label htmlFor="l_abidjan">{t('member.addressAbidjan')}</Label>
-          <SearchSelect
-            id="l_abidjan"
-            value={form.address_abidjan || ''}
-            onChange={set('address_abidjan')}
-            options={lookups.residence_abidjan}
-            placeholder={t('member.pickValue')}
-            searchPlaceholder={t('member.searchOrAdd')}
-            emptyLabel={t('member.noListValue')}
-            clearLabel={t('member.noValue')}
-            onCreate={(label) => onCreateLookup('residence_abidjan', label)}
-            createLabel={(v) => t('member.addListValue', { value: v })}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="l_lebanon">{t('member.addressLebanon')}</Label>
-          <SearchSelect
-            id="l_lebanon"
-            value={form.address_lebanon || ''}
-            onChange={set('address_lebanon')}
-            options={lookups.residence_lebanon}
-            placeholder={t('member.pickValue')}
-            searchPlaceholder={t('member.searchOrAdd')}
-            emptyLabel={t('member.noListValue')}
-            clearLabel={t('member.noValue')}
-            onCreate={(label) => onCreateLookup('residence_lebanon', label)}
-            createLabel={(v) => t('member.addListValue', { value: v })}
-          />
-        </div>
-      </div>
-
-      {/* التوصيف الحالي ليس حقلًا يُكتب: التشكيلة تحمله سنةً سنة، و نسخه هنا يجعل
-          الملفّ يناقضها أول ما تتغيّر. يُعرض هنا للقراءة فقط. */}
-      <div className="space-y-1.5">
-        <Label>{t('leader.currentRole')}</Label>
-        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/30 px-3 py-2">
-          {initial.roles?.length ? (
-            initial.roles.map((r, i) => (
-              <Badge key={i} variant={r.role_type === 'branch' ? 'default' : 'warning'}>
-                {r.title}
-              </Badge>
-            ))
-          ) : (
-            <span className="text-sm text-muted-foreground">{t('leader.noRole')}</span>
-          )}
-        </div>
-        <p className="text-xs text-muted-foreground">{t('leader.currentRoleHint')}</p>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label htmlFor="l_join_year">{t('leader.joinYear')}</Label>
-          <Input
-            id="l_join_year"
-            inputMode="numeric"
-            dir="ltr"
-            maxLength={4}
-            placeholder="2015"
-            value={form.join_year || ''}
-            onChange={set('join_year')}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="l_years_ghadir">{t('leader.yearsGhadir')}</Label>
-          <Input
-            id="l_years_ghadir"
-            type="number"
-            inputMode="numeric"
-            min="0"
-            max="99"
-            dir="ltr"
-            value={form.years_ghadir ?? ''}
-            onChange={set('years_ghadir')}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="l_years_total">{t('leader.yearsTotal')}</Label>
-          <Input
-            id="l_years_total"
-            type="number"
-            inputMode="numeric"
-            min="0"
-            max="99"
-            dir="ltr"
-            value={form.years_total ?? ''}
-            onChange={set('years_total')}
-          />
-          <p className="text-xs text-muted-foreground">{t('leader.yearsTotalHint')}</p>
-        </div>
-      </div>
-
-      {/* الدورات التدريبية: قائد قد يكون خضع لأكثر من دورة، فهي تأشير لا اختيار واحد */}
-      <div className="space-y-1.5">
-        <Label>{t('leader.trainingLevel')}</Label>
-        <div className="grid grid-cols-1 gap-1 rounded-lg border border-border p-2 sm:grid-cols-2">
-          {TRAINING_COURSES.map((c) => (
-            <label
-              key={c}
-              className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md px-2 text-sm hover:bg-accent/60 sm:min-h-9"
-            >
-              <input
-                type="checkbox"
-                checked={(form.training_level || []).includes(c)}
-                onChange={() => toggleCourse(c)}
-              />
-              {t(`leader.course_${c}`)}
-            </label>
-          ))}
-        </div>
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="l_education">{t('leader.education')}</Label>
-        <Input
-          id="l_education"
-          autoComplete="off"
-          placeholder={t('leader.educationHint')}
-          value={form.education || ''}
-          onChange={set('education')}
-        />
-      </div>
-      <PhotoPicker
-        value={form.photo}
-        label={t('member.photo')}
-        onChange={(photo) => setForm((f) => ({ ...f, photo }))}
-      />
-      {/* Setting an active قائد inactive is archiving him: for who may (leaders.delete).
-          Bringing an archived one back is part of editing his file. */}
-      {(canArchive || initial.status === 'inactive') && (
-        <div className="space-y-1.5">
-          <Label htmlFor="l_status">{t('member.status')}</Label>
-          <Select id="l_status" value={form.status} onChange={set('status')}>
-            <option value="active">{t('member.active')}</option>
-            <option value="inactive">{t('member.inactive')}</option>
-          </Select>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm font-medium text-destructive">
-          {error}
-        </p>
-      )}
-      <FormActions onCancel={onCancel} saving={saving} />
+        {/* Setting an active قائد inactive is archiving him: for who may (leaders.delete).
+            Bringing an archived one back is part of editing his file. */}
+        {(canArchive || initial.status === 'inactive') && (
+          <Field id="l_status" label={t('member.status')}>
+            <Select id="l_status" value={form.status} onChange={set('status')}>
+              <option value="active">{t('member.active')}</option>
+              <option value="inactive">{t('member.inactive')}</option>
+            </Select>
+          </Field>
+        )}
+      </FormSection>
+      {error && <FormError>{error}</FormError>}
     </form>
   );
 }
 
-function AssignmentForm({ initial, year, leaders, branches, template, amanaRoots = [], onSaved, onCancel }) {
+function AssignmentForm({ formId, initial, year, leaders, branches, template, amanaRoots = [], onSaving, onSaved }) {
   const { t, i18n } = useTranslation();
   const { section: onScreen } = useSection();
-  const [form, setForm] = useState(() => ({ ...initial, section: initial.section || onScreen || 'M' }));
+  // A slot read from the server says null where the form says '': sent as it came, null became
+  // 0 and every change to a أمانة, or to a vacant slot, was refused
+  const [form, setForm] = useState(() => ({
+    ...initial,
+    leader_id: initial.leader_id ?? '',
+    branch_id: initial.branch_id ?? '',
+    section: initial.section || onScreen || 'M',
+  }));
   const formBranch = branches.find((b) => String(b.id) === String(form.branch_id));
   // قسم التوصيف: قسم فرقته، و إلا فقسم الأمانة. قادته و أمينه من هذا القسم وحده.
   const section = formBranch?.section || form.section;
@@ -411,13 +458,12 @@ function AssignmentForm({ initial, year, leaders, branches, template, amanaRoots
   // A new أمانة while both أقسام are on screen: say which one it belongs to (an
   // assistant added from a card already sits in its أمين's)
   const askSection = !initial.id && !initial.parent_id && !onScreen && form.branch_id === '';
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
   async function submit(e) {
     e.preventDefault();
     setError(null);
-    setSaving(true);
+    onSaving(true);
     const body = {
       year,
       // Empty means the توصيف stays in the تشكيلة as a slot waiting for a قائد
@@ -436,7 +482,8 @@ function AssignmentForm({ initial, year, leaders, branches, template, amanaRoots
       onSaved();
     } catch (err) {
       setError(err.message === 'leader_outside_section' ? t('section.leaderOutside') : displayError(err));
-      setSaving(false);
+    } finally {
+      onSaving(false);
     }
   }
 
@@ -450,12 +497,11 @@ function AssignmentForm({ initial, year, leaders, branches, template, amanaRoots
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form id={formId} onSubmit={submit} className="space-y-4">
       {askSection && (
         <SectionField value={form.section} onChange={(v) => setSlotSection(v, { section: v })} />
       )}
-      <div className="space-y-1.5">
-        <Label htmlFor="a_leader">{t('leader.selectLeader')}</Label>
+      <Field id="a_leader" label={t('leader.selectLeader')}>
         {/* 39 قائدًا: une liste déroulante simple ne se parcourt plus, il faut chercher */}
         <SearchSelect
           id="a_leader"
@@ -467,9 +513,8 @@ function AssignmentForm({ initial, year, leaders, branches, template, amanaRoots
           searchPlaceholder={t('common.search')}
           emptyLabel={t('common.noResults')}
         />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="a_title">{t('leader.assignmentTitle')}</Label>
+      </Field>
+      <Field id="a_title" label={t('leader.assignmentTitle')}>
         <Combobox
           id="a_title"
           required
@@ -484,9 +529,8 @@ function AssignmentForm({ initial, year, leaders, branches, template, amanaRoots
             ),
           ]}
         />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="a_branch">{t('leader.linkedBranch')}</Label>
+      </Field>
+      <Field id="a_branch" label={t('leader.linkedBranch')} hint={t('leader.amanaHint')}>
         <Select
           id="a_branch"
           value={form.branch_id ?? ''}
@@ -507,13 +551,11 @@ function AssignmentForm({ initial, year, leaders, branches, template, amanaRoots
             </option>
           ))}
         </Select>
-        <p className="text-xs text-muted-foreground">{t('leader.amanaHint')}</p>
-      </div>
+      </Field>
       {/* الأمانة فريق: الأمين و معه قادة يساعدونه. توصيفُ مساعدةٍ «يتبع» أمانته
           فيتعلّق تحتها في الهيكلية. للأمانات وحدها، و مستوى واحد فقط. */}
       {form.branch_id === '' && parentOptions.length > 0 && (
-        <div className="space-y-1.5">
-          <Label htmlFor="a_parent">{t('leader.linkedParent')}</Label>
+        <Field id="a_parent" label={t('leader.linkedParent')} hint={t('leader.parentHint')}>
           <Select
             id="a_parent"
             value={form.parent_id ?? ''}
@@ -526,14 +568,12 @@ function AssignmentForm({ initial, year, leaders, branches, template, amanaRoots
               </option>
             ))}
           </Select>
-          <p className="text-xs text-muted-foreground">{t('leader.parentHint')}</p>
-        </div>
+        </Field>
       )}
       {/* المجموعة: تظهر للفرق المقسَّمة وحدها. توصيفٌ بلا مجموعة يخصّ الفرقة كلها،
           و توصيف المجموعة (قائد مجموعة بحارة) يُعلَّق تحتها في الهيكلية. */}
       {formGroups.length > 0 && (
-        <div className="space-y-1.5">
-          <Label htmlFor="a_group">{t('leader.linkedGroup')}</Label>
+        <Field id="a_group" label={t('leader.linkedGroup')} hint={t('leader.groupFunctionHint')}>
           <Select
             id="a_group"
             value={form.group_id ?? ''}
@@ -546,26 +586,19 @@ function AssignmentForm({ initial, year, leaders, branches, template, amanaRoots
               </option>
             ))}
           </Select>
-          <p className="text-xs text-muted-foreground">{t('leader.groupFunctionHint')}</p>
-        </div>
+        </Field>
       )}
-      {error && (
-        <p role="alert" className="text-sm font-medium text-destructive">
-          {error}
-        </p>
-      )}
-      <FormActions onCancel={onCancel} saving={saving} />
+      {error && <FormError>{error}</FormError>}
     </form>
   );
 }
 
-function NewYearForm({ currentYear, onSaved, onCancel }) {
+function NewYearForm({ formId, currentYear, onSaving, onSaved }) {
   const { t } = useTranslation();
   const y = new Date().getFullYear();
   const [year, setYear] = useState(`${y}-${y + 1}`);
   // template = the whole organigram as empty slots, copy = same slots AND same قادة, empty = blank
   const [mode, setMode] = useState('template');
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
   const modes = [
@@ -577,24 +610,23 @@ function NewYearForm({ currentYear, onSaved, onCancel }) {
   async function submit(e) {
     e.preventDefault();
     setError(null);
-    setSaving(true);
+    onSaving(true);
     try {
       await api.post('/tachkila/copy', { to_year: year, mode, from_year: currentYear });
       onSaved(year);
     } catch (err) {
       setError(err.message === 'year_exists' ? t('leader.yearExists') : displayError(err));
-      setSaving(false);
+    } finally {
+      onSaving(false);
     }
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      <div className="space-y-1.5">
-        <Label htmlFor="y_year">{t('leader.newYearLabel')}</Label>
+    <form id={formId} onSubmit={submit} className="space-y-4">
+      <Field id="y_year" label={t('leader.newYearLabel')}>
         <Input id="y_year" required dir="ltr" value={year} onChange={(e) => setYear(e.target.value)} />
-      </div>
-      <div className="space-y-1.5">
-        <Label>{t('leader.newYearContent')}</Label>
+      </Field>
+      <Field label={t('leader.newYearContent')} hint={t(`leader.modeHint.${mode}`)}>
         <SegmentedControl
           className="w-full"
           options={modes}
@@ -602,14 +634,8 @@ function NewYearForm({ currentYear, onSaved, onCancel }) {
           onChange={setMode}
           label={t('leader.newYearContent')}
         />
-        <p className="text-xs text-muted-foreground">{t(`leader.modeHint.${mode}`)}</p>
-      </div>
-      {error && (
-        <p role="alert" className="text-sm font-medium text-destructive">
-          {error}
-        </p>
-      )}
-      <FormActions onCancel={onCancel} saving={saving} />
+      </Field>
+      {error && <FormError>{error}</FormError>}
     </form>
   );
 }
@@ -745,51 +771,30 @@ function AccountDialog({ leader, branches, onClose, onCreated }) {
               value={form.username}
               onChange={(e) => setForm((f) => ({ ...f, username: e.target.value.toLowerCase() }))}
             />
-            <p className={`text-xs ${usernameInvalid ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
+            <p className={cn('text-[0.8125rem] leading-snug', usernameInvalid ? 'font-medium text-destructive' : 'text-muted-foreground')}>
               {t(usernameInvalid ? 'admin.usernameInvalid' : 'admin.usernameHint')}
             </p>
           </div>
-          <p className="flex items-start gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            <IconKey className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <p className="flex items-start gap-2.5 rounded-xl bg-field px-4 py-3 text-[0.8125rem] leading-snug text-muted-foreground">
+            <IconKey className="mt-0.5 size-4 shrink-0" />
             {t('admin.passwordGenerated')}
           </p>
           {/* The two choices first — what the account may do, and where — then every right
               the level gives, laid out below */}
-          <div className="space-y-1.5 border-t border-border pt-5">
+          <div className="space-y-2 border-t border-border pt-5">
             <Label>{t('leader.accountPreset')}</Label>
             <PermPresets perms={form.perms} onPick={pickLevel} label={t('leader.accountPreset')} />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <Label>{t('leader.accountBranches')}</Label>
             <div className="flex flex-wrap gap-2" role="group" aria-label={t('leader.accountBranches')}>
-              {ownBranches.map((b) => {
-                const on = form.branch_ids.includes(b.id);
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => toggleBranch(b.id)}
-                    className={cn(
-                      'focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm sm:min-h-9',
-                      'transition-[color,background-color,border-color,scale] active:scale-[0.97]',
-                      on
-                        ? 'border-primary bg-primary-soft font-medium text-primary'
-                        : 'border-input bg-card text-muted-foreground hover:bg-accent'
-                    )}
-                  >
-                    <IconSwap
-                      on={on}
-                      onIcon={<IconCheck className="h-3.5 w-3.5" />}
-                      className="h-3.5 w-3.5"
-                      collapse
-                    />
-                    {branchName(b, i18n.language)}
-                  </button>
-                );
-              })}
+              {ownBranches.map((b) => (
+                <ChoiceChip key={b.id} on={form.branch_ids.includes(b.id)} onClick={() => toggleBranch(b.id)}>
+                  <bdi>{branchName(b, i18n.language)}</bdi>
+                </ChoiceChip>
+              ))}
             </div>
-            <p className="text-xs text-muted-foreground">{t('leader.accountBranchesHint')}</p>
+            <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('leader.accountBranchesHint')}</p>
           </div>
           {/* The level's rights, every one listed and adjustable here */}
           <PermsEditor
@@ -799,7 +804,7 @@ function AccountDialog({ leader, branches, onClose, onCreated }) {
             presets={false}
             openGranted
           />
-          <p className="text-xs text-muted-foreground">{t('leader.accountHint')}</p>
+          <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('leader.accountHint')}</p>
         </form>
       )}
     </Dialog>
@@ -810,11 +815,6 @@ function AccountDialog({ leader, branches, onClose, onCreated }) {
    Shared pieces
    ============================================================ */
 
-// Rank of each course on the training ladder: the highest one held is the قائد's level
-const COURSE_RANK = Object.fromEntries(TRAINING_COURSES.map((c, i) => [c, i]));
-const topCourse = (courses = []) =>
-  courses.reduce((best, c) => (best == null || COURSE_RANK[c] > COURSE_RANK[best] ? c : best), null);
-
 function ageOf(iso) {
   if (!iso) return null;
   const b = new Date(`${String(iso).slice(0, 10)}T12:00:00`);
@@ -824,62 +824,36 @@ function ageOf(iso) {
   return age;
 }
 
-/** Mixed scripts in one line («قائد الكشافة · Adjoint»): each part keeps its own direction. */
-function Parts({ parts, sep = ' · ' }) {
-  return parts.filter(Boolean).map((p, i) => (
-    <span key={i}>
-      {i > 0 && sep}
-      <bdi>{p}</bdi>
-    </span>
-  ));
-}
-
-/** One cell of the figures strip — same shape as on the فرقة and عنصر pages. */
-function Stat({ label, children, className }) {
-  return (
-    <div className={cn('min-w-0 space-y-2 bg-card p-4', className)}>
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      {children}
-    </div>
-  );
-}
-
-/** Thin share bar — a part of a whole, drawn without the progressbar semantics. */
-function ShareBar({ value, tone = 'primary', className }) {
-  const pct = Math.max(0, Math.min(100, value || 0));
-  return (
-    <span aria-hidden="true" className={cn('block h-1.5 overflow-hidden rounded-full bg-muted', className)}>
-      <span
-        className={cn('block h-full rounded-full', tone === 'success' ? 'bg-success' : 'bg-primary')}
-        style={{ width: `${pct}%` }}
-      />
-    </span>
-  );
-}
-
 /**
- * A row's actions behind one button: forty-one rows each carrying three icons read
- * as a wall of buttons, and hid the names they act on.
+ * The actions of a line behind one button: forty-one rows each carrying three icons read
+ * as a wall of buttons, and hid the names they act on. `tile`: in the تشكيلة the button is
+ * the قائد, face and name. `head(close)`: what stands above the actions.
  */
-function RowMenu({ label, items, variant = 'ghost', size = 'icon-sm', className, children }) {
+function RowMenu({ label, items, tile, head, variant = 'ghost', size = 'icon-sm', className }) {
   const [open, setOpen] = useState(false);
   const shown = items.filter(Boolean);
   if (!shown.length) return null;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button
-          variant={variant}
-          size={size}
-          aria-label={label}
-          title={label}
-          className={cn('shrink-0', variant === 'ghost' && 'text-muted-foreground', className)}
-        >
-          <IconMore />
-          {children}
-        </Button>
+        {tile ? (
+          <button type="button" aria-label={label} className={cn('cursor-pointer data-[state=open]:bg-accent/60', className)}>
+            {tile}
+          </button>
+        ) : (
+          <Button
+            variant={variant}
+            size={size}
+            aria-label={label}
+            title={label}
+            className={cn('shrink-0', variant === 'ghost' && 'text-muted-foreground', className)}
+          >
+            <IconMore />
+          </Button>
+        )}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 p-1.5">
+      <PopoverContent align={tile ? 'center' : 'end'} className="w-64 p-1.5">
+        {head?.(() => setOpen(false))}
         <div className="flex flex-col">
           {shown.map((it) => (
             <button
@@ -890,11 +864,12 @@ function RowMenu({ label, items, variant = 'ghost', size = 'icon-sm', className,
                 it.onSelect();
               }}
               className={cn(
-                'focus-ring flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-start text-sm transition-colors sm:min-h-9',
-                it.danger ? 'text-destructive hover:bg-destructive/10' : 'hover:bg-accent hover:text-accent-foreground'
+                'focus-ring flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-start text-[0.9375rem] font-medium leading-snug transition-colors sm:text-sm',
+                it.danger ? 'text-destructive hover:bg-destructive-soft' : 'hover:bg-accent hover:text-accent-foreground',
+                it.className
               )}
             >
-              <span aria-hidden="true" className="flex shrink-0 [&>svg]:h-4 [&>svg]:w-4">
+              <span aria-hidden="true" className="flex shrink-0 [&>svg]:size-4.5">
                 {it.icon}
               </span>
               {it.label}
@@ -938,290 +913,373 @@ function branchUnits(assignments, branches) {
     .filter((u) => u.list.length > 0);
 }
 
-/** The avatar of a slot: its قائد, or a dashed ring while it waits for one. */
-function SlotAvatar({ a, className }) {
+const vacantIn = (list) => list.filter((a) => !a.leader_id).length;
+
+/** Slots of one مسؤولية in a row: its name is written once over their faces, not eight times under them. */
+function byTitle(list) {
+  const rows = [];
+  for (const a of list) {
+    if (rows.at(-1)?.title !== a.title) rows.push({ title: a.title, list: [] });
+    rows.at(-1).list.push(a);
+  }
+  return rows;
+}
+
+/** The face of a slot: its قائد, or the outline of one while it waits. */
+function SlotFace({ a, className }) {
   return a.leader_id ? (
-    <Avatar photo={a.photo} name={avatarName(a)} className={cn('bg-secondary text-secondary-foreground', className)} />
+    <Avatar photo={a.photo} name={avatarName(a)} className={className} />
   ) : (
-    <span
-      aria-hidden="true"
-      className={cn(
-        'flex shrink-0 items-center justify-center rounded-full border border-dashed border-warning/60 bg-warning/5 text-warning',
-        className
-      )}
-    >
-      <IconShield className="h-4 w-4" />
-    </span>
+    <span aria-hidden="true" className={cn('block shrink-0 rounded-full border-[1.5px] border-dashed border-input', className)} />
   );
 }
 
-/**
- * Who holds a slot. For an admin the name itself is the picker — the تشكيلة is
- * adjusted all year long, straight from the card; for everyone else it opens the
- * قائد's page.
- */
-function Holder({ a, page, strong = false }) {
-  const { t, canEdit, leaders, quickAssign } = page;
-  const size = strong ? 'text-[0.9375rem] font-semibold' : 'text-sm font-medium';
-  if (canEdit)
-    return (
+/** Who holds a slot, at the head of its menu: the تشكيلة is adjusted all year long, straight from the page. */
+function HolderPicker({ a, page, onPicked }) {
+  const { t, leaders, quickAssign } = page;
+  // An archived قائد stays on the slot they hold, but is not offered anew; and a
+  // slot of one قسم only ever takes a قائد of that قسم
+  const options = leaders
+    .filter((l) => (l.status === 'active' && leaderFits(l, a.section)) || l.id === a.leader_id)
+    .map((l) => ({ value: l.id, label: memberName(l) }));
+  // The register can come after the تشكيلة: until then the slot itself says who holds it
+  if (a.leader_id && !leaders.length) options.push({ value: a.leader_id, label: memberName(a) });
+  return (
+    <div className="space-y-1.5 px-1.5 pt-1 pb-2">
+      <Label>{t('leader.selectLeader')}</Label>
       <SearchSelect
         value={a.leader_id || ''}
-        onChange={(e) => quickAssign(a, e.target.value)}
-        ariaLabel={`${a.title} — ${t('leader.selectLeader')}`}
-        className={cn(
-          '-ms-2 inline-flex h-auto min-h-11 w-auto max-w-full gap-1.5 border-transparent bg-transparent px-2 py-1 shadow-none hover:border-border hover:bg-accent sm:h-auto sm:min-h-9',
-          size
-        )}
-        // An archived قائد stays on the slot they hold, but is not offered anew; and a
-        // slot of one قسم only ever takes a قائد of that قسم
-        options={leaders
-          .filter((l) => (l.status === 'active' && leaderFits(l, a.section)) || l.id === a.leader_id)
-          .map((l) => ({ value: l.id, label: memberName(l) }))}
+        onChange={(e) => {
+          onPicked();
+          quickAssign(a, e.target.value);
+        }}
+        ariaLabel={[a.title, a.leader_id && memberName(a), t('leader.selectLeader')].filter(Boolean).join(' — ')}
+        // A name is never cut: it wraps
+        className="h-auto min-h-11 py-1.5 leading-snug sm:h-auto sm:min-h-10 [&>span>span]:overflow-visible [&>span>span]:whitespace-normal"
+        options={options}
         clearLabel={t('leader.unassigned')}
-        placeholder={t('leader.vacant')}
+        placeholder={t('leader.unassigned')}
         searchPlaceholder={t('common.search')}
         emptyLabel={t('common.noResults')}
       />
-    );
-  if (!a.leader_id) return <p className={cn(size, 'text-warning')}>{t('leader.vacant')}</p>;
-  // w-fit: dir="auto" aligns an Arabic name to its own start, so a full-width box
-  // pushed it to the far side of a French card, away from its avatar
-  return (
-    <Link
-      to={`/leaders/${a.leader_id}`}
-      dir="auto"
-      className={cn('focus-ring block w-fit max-w-full truncate rounded-sm hover:text-primary hover:underline', size)}
-    >
-      {memberName(a)}
-    </Link>
-  );
-}
-
-/** One slot: avatar, holder, المسؤولية, and its actions for an admin. */
-function SlotLine({ a, page, lead = false, showTitle = true }) {
-  const { t, canEdit, addAssistant, setEditingAssignment, removeAssignment } = page;
-  return (
-    <div className="flex items-center gap-3">
-      <SlotAvatar a={a} className={lead ? 'h-11 w-11' : 'h-8 w-8 text-[0.6875rem]'} />
-      <div className="min-w-0 flex-1">
-        <Holder a={a} page={page} strong={lead} />
-        {showTitle && <p className="truncate text-xs text-muted-foreground">{a.title}</p>}
-      </div>
-      {canEdit && (
-        <RowMenu
-          label={`${t('common.actions')} — ${a.title}`}
-          items={[
-            { label: t('leader.editAssignment'), icon: <IconPencil />, onSelect: () => setEditingAssignment(a) },
-            { label: t('leader.addAssistant'), icon: <IconPlus />, onSelect: () => addAssistant(a) },
-            { label: t('common.delete'), icon: <IconTrash />, danger: true, onSelect: () => removeAssignment(a) },
-          ]}
-        />
-      )}
     </div>
   );
 }
 
+// How a slot is drawn: the heads of the فوج in full, who leads a unit, one of its team.
+// `text`: an Arabic name in the French page must not run to the far side of its block.
+// `mark`: the room of the chevron, where the name stands beside its face
+const SLOT = {
+  head: {
+    box: 'flex-col items-center gap-2.5 text-center sm:flex-row sm:gap-4',
+    face: 'size-20 text-2xl',
+    name: 'text-[1.0625rem] font-semibold sm:text-[1.0625rem]',
+    text: 'w-full sm:w-auto sm:text-left sm:in-[[dir=rtl]]:text-right',
+    mark: 'sm:pe-4.5',
+  },
+  lead: {
+    box: 'items-center gap-3',
+    face: 'size-16 text-xl',
+    name: 'text-[1.0625rem] font-medium sm:text-[1.0625rem]',
+    text: 'text-left in-[[dir=rtl]]:text-right',
+    mark: 'pe-4.5',
+  },
+  team: {
+    box: 'flex-col items-center gap-1 text-center',
+    face: 'size-13 text-base',
+    name: 'text-sm font-medium',
+    text: 'w-full',
+  },
+};
+
 /**
- * A unit of the تشكيلة as a card: its name, who leads it, then the team under them.
- * `footer`: what closes the card (an أمانة's présence).
+ * One slot of the تشكيلة: the face, the name, the مسؤولية when nothing above says it
+ * (`title`). The whole of it is one button: for an admin its menu, with who holds it at the
+ * head; for everyone else the قائد's file.
  */
-function TeamCard({ title, lead, rest = [], groups = [], leadTitle = false, page, footer = null }) {
-  const all = [lead, ...rest, ...groups.flatMap((g) => g.list)].filter(Boolean);
-  const filled = all.filter((a) => a.leader_id).length;
+function Slot({ a, page, as = 'team', title }) {
+  const { t, canEdit, openLeader, addAssistant, setEditingAssignment, removeAssignment } = page;
+  const look = SLOT[as];
+  const name = a.leader_id ? memberName(a) : t(canEdit ? 'leader.assign' : 'leader.vacant');
+  const body = (
+    <>
+      <SlotFace a={a} className={look.face} />
+      <span className={cn('block min-w-0', look.text, canEdit && look.mark)}>
+        {/* An empty slot asks an admin to be filled, in the colour of an action */}
+        <span className={cn('block leading-snug [overflow-wrap:anywhere]', look.name, !a.leader_id && (canEdit ? 'text-primary' : 'text-muted-foreground'))}>
+          <bdi>{name}</bdi>
+          {/* It takes no width: a centred name stays under its face */}
+          {canEdit && <IconChevronDown className="ms-1 -me-4.5 inline size-3.5 text-muted-foreground" />}
+        </span>
+        {title && <bdi className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">{title}</bdi>}
+      </span>
+    </>
+  );
+  const box = cn('flex p-1.5', look.box);
+  const button = cn(box, 'focus-ring rounded-xl transition-colors hover:bg-accent/60', as !== 'lead' && 'h-full');
+  if (canEdit)
+    return (
+      <RowMenu
+        tile={body}
+        label={`${name} — ${a.title} — ${t('common.actions')}`}
+        className={cn(button, 'w-full', as === 'head' && 'sm:w-auto')}
+        head={(close) => <HolderPicker a={a} page={page} onPicked={close} />}
+        items={[
+          a.leader_id && { label: t('leader.profile'), icon: <IconArrow className="rtl:rotate-180" />, onSelect: () => openLeader(a.leader_id) },
+          { label: t('leader.editAssignment'), icon: <IconPencil />, onSelect: () => setEditingAssignment(a) },
+          { label: t('leader.addAssistant'), icon: <IconPlus />, onSelect: () => addAssistant(a) },
+          { label: t('common.delete'), icon: <IconTrash />, danger: true, onSelect: () => removeAssignment(a) },
+        ]}
+      />
+    );
+  return a.leader_id ? (
+    <Link to={`/leaders/${a.leader_id}`} className={button}>
+      {body}
+    </Link>
+  ) : (
+    <div className={box}>{body}</div>
+  );
+}
+
+/** The team under who leads a unit: one row of faces per مسؤولية, a طليعة's after its name. */
+function Team({ list, groups = [], page }) {
+  const rows = [
+    ...byTitle(list).map((r) => ({ ...r, key: r.list[0].id })),
+    ...groups.flatMap((g) => byTitle(g.list).map((r) => ({ ...r, key: r.list[0].id, group: g.name }))),
+  ];
   return (
-    <Card className="mb-4 break-inside-avoid">
-      <div className="flex items-center justify-between gap-3 px-4 pt-3.5">
-        <h4 className="min-w-0 truncate text-sm font-semibold">{title}</h4>
-        {all.length > 1 && (
-          <span
-            title={page.t('leader.filledHint', { filled, total: all.length })}
-            className={cn(
-              'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
-              filled === all.length ? 'bg-success-soft text-success' : 'bg-secondary text-muted-foreground'
-            )}
-          >
-            {filled}/{all.length}
-          </span>
-        )}
-      </div>
-      {lead && (
-        <div className="px-4 pb-3.5 pt-2.5">
-          <SlotLine a={lead} page={page} lead showTitle={leadTitle} />
-        </div>
-      )}
-      {rest.length > 0 && (
-        <ul className={cn('divide-y divide-border border-t border-border', !lead && 'mt-2.5')}>
-          {rest.map((a) => (
-            <li key={a.id} className="px-4 py-2.5">
-              <SlotLine a={a} page={page} />
-            </li>
-          ))}
-        </ul>
-      )}
-      {groups.map((g) => (
-        <div key={g.id} className="border-t border-border">
-          <p className="px-4 pt-2.5 text-xs font-semibold text-muted-foreground">{g.name}</p>
-          <ul className="divide-y divide-border">
-            {g.list.map((a) => (
-              <li key={a.id} className="px-4 py-2.5">
-                <SlotLine a={a} page={page} />
+    <div className="min-w-0 space-y-3">
+      {rows.map((r) => (
+        <div key={r.key}>
+          <p className="text-[0.8125rem] leading-snug text-muted-foreground">
+            <MetaParts parts={[r.group && <span className="font-semibold text-foreground">{r.group}</span>, r.title]} />
+          </p>
+          <ul className="-mx-1.5 mt-0.5 grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(6.25rem,1fr))]">
+            {r.list.map((a) => (
+              <li key={a.id} className="min-w-0">
+                <Slot a={a} page={page} />
               </li>
             ))}
           </ul>
         </div>
       ))}
-      {footer}
+    </div>
+  );
+}
+
+const hasTeam = (u) => u.team?.length > 0 || u.groups?.length > 0;
+
+/**
+ * A unit of the تشكيلة: its name, who leads it in a large face, the team beside (under, on
+ * a phone). `end`: what closes the line of its name (the team's présence).
+ */
+function Unit({ unit, page }) {
+  const { title, lead, leadTitle, team = [], groups, end } = unit;
+  return (
+    // As wide as the lead's column and its gap: one without a team stands over the column of the teams
+    <div className={cn(ITEM_LINE, 'px-4 py-4 sm:px-5 sm:before:hidden', hasTeam(unit) ? 'sm:w-full' : 'sm:w-70')}>
+      <div className="flex min-h-6 items-center justify-between gap-3">
+        <h4 className="min-w-0 text-sm font-semibold leading-snug">
+          <bdi>{title}</bdi>
+        </h4>
+        {end}
+      </div>
+      <div className="mt-1.5 sm:grid sm:grid-cols-[16rem_minmax(0,1fr)] sm:gap-x-6">
+        {lead && (
+          <div className="-mx-1.5">
+            <Slot a={lead} page={page} as="lead" title={leadTitle} />
+          </div>
+        )}
+        {hasTeam(unit) && (
+          <div className={cn('mt-2.5 sm:mt-0', !lead && 'sm:col-span-2')}>
+            <Team list={team} groups={groups} page={page} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The units of a part, a line each; on a wide screen those that follow one another without a team share theirs. */
+function Units({ list, page }) {
+  const lines = [];
+  for (const u of list) {
+    const last = lines.at(-1);
+    if (last && !hasTeam(u) && !hasTeam(last[0])) last.push(u);
+    else lines.push([u]);
+  }
+  return (
+    <ul className="[--line-start:1rem] sm:[--line-start:1.25rem]">
+      {lines.map((line) => (
+        <li key={line[0].key} className={cn(ITEM_LINE, 'sm:flex sm:flex-wrap')}>
+          {line.map((u) => (
+            <Unit key={u.key} unit={u} page={page} />
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A part of the تشكيلة on its sheet: the heads of the فوج, the أمانات, the فرق. */
+function Part({ title, count, vacant, children }) {
+  const { t } = useTranslation();
+  const id = useId();
+  return (
+    <Card>
+      <section aria-labelledby={id}>
+        <div className="flex flex-wrap items-baseline gap-x-2 px-4 pt-4 sm:px-5">
+          <h3 id={id} className="text-[1.0625rem] font-semibold">
+            {title}
+          </h3>
+          {count != null && <span className="text-[0.8125rem] tabular-nums text-muted-foreground">{count}</span>}
+          {vacant > 0 && (
+            <span className="ms-auto text-[0.8125rem] font-semibold text-warning">{t('leader.vacantCount', { count: vacant })}</span>
+          )}
+        </div>
+        {children}
+      </section>
     </Card>
   );
 }
 
 /**
- * حضور الأمانة at the foot of its card: for a team — two قادة in it at least — that this
+ * حضور الأمانة on the line of its name: for a team — two قادة in it at least — that this
  * account may take, or for sheets already taken, readable whatever the team became.
  */
-function presenceFooter(a, helpers, page) {
+function teamPresence(a, helpers, page) {
   const summary = page.amanaRolls[a.id];
   const team = [a, ...helpers].filter((x) => x.leader_id).length >= 2;
   if (!summary?.rolls && !(team && page.canTakeRoll(a))) return null;
   return (
-    <AmanaPresenceFooter
+    <AmanaPresenceButton
+      title={a.title}
       summary={summary}
       mine={page.isMine(a) && page.canTakeRoll(a)}
+      // «قائد جديد» in the header stays the one filled action of the page
+      quiet={page.canManageLeaders}
       onOpen={() => page.openPresence(a, [a, ...helpers])}
     />
   );
 }
 
-function Section({ title, count, children }) {
-  return (
-    <section className="space-y-3">
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-muted-foreground">
-        {title}
-        {count != null && (
-          <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium tabular-nums">{count}</span>
-        )}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
-/**
- * التشكيلة وحدةً وحدة: قيادة الفوج، ثم الأمانات، ثم الفرق. كل وحدة بطاقة، و البطاقات
- * أعمدة تتراصّ — أمانة من ثمانية قادة بجانب أمانة من قائد واحد لا تترك فراغًا.
- */
-function TachkilaCards({ assignments, branches, page, headLabel }) {
+/** التشكيلة وحدةً وحدة: قيادة الفوج، ثم الأمانات، ثم الفرق — لكل منها ورقة، و لكل وحدة سطرها. */
+function TachkilaList({ assignments, branches, page, headLabel }) {
   const { t, lng } = page;
   const { head, deputy, secretariats, orphans, helpersOf } = amanaTeams(assignments);
   const units = branchUnits(assignments, branches);
   const top = [head, deputy].filter(Boolean);
   return (
-    <div className="space-y-8">
+    <>
       {top.length > 0 && (
-        <Section title={headLabel || t('leader.sectionHead')}>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 [&>*]:mb-0">
+        <Part
+          title={headLabel || t('leader.sectionHead')}
+          vacant={vacantIn(top.flatMap((a) => [a, ...helpersOf(a.id)]))}
+        >
+          <ul className="grid grid-cols-2 gap-x-2 px-2.5 pt-2 pb-4 sm:grid-cols-[16rem_minmax(0,1fr)] sm:gap-x-6 sm:px-3.5">
             {top.map((a) => (
-              <TeamCard key={a.id} title={a.title} lead={a} rest={helpersOf(a.id)} page={page} />
+              <li key={a.id} className="min-w-0">
+                <Slot a={a} page={page} as="head" title={a.title} />
+                {helpersOf(a.id).length > 0 && <Team list={helpersOf(a.id)} page={page} />}
+              </li>
             ))}
-          </div>
-        </Section>
+          </ul>
+        </Part>
       )}
       {secretariats.length + orphans.length > 0 && (
-        <Section title={t('leader.amanat')} count={secretariats.length}>
-          <div className="columns-1 gap-4 sm:columns-2 xl:columns-3">
-            {secretariats.map((a) => (
-              <TeamCard
-                key={a.id}
-                title={a.title}
-                lead={a}
-                rest={helpersOf(a.id)}
-                page={page}
-                footer={presenceFooter(a, helpersOf(a.id), page)}
-              />
-            ))}
-            {orphans.map((a) => (
-              <TeamCard key={a.id} title={a.title} lead={a} page={page} />
-            ))}
-          </div>
-        </Section>
+        <Part
+          title={t('leader.amanat')}
+          count={secretariats.length}
+          vacant={vacantIn([...secretariats.flatMap((a) => [a, ...helpersOf(a.id)]), ...orphans])}
+        >
+          <Units
+            page={page}
+            list={[
+              ...secretariats.map((a) => ({
+                key: a.id,
+                title: a.title,
+                lead: a,
+                team: helpersOf(a.id),
+                end: teamPresence(a, helpersOf(a.id), page),
+              })),
+              ...orphans.map((a) => ({ key: a.id, title: a.title, lead: a })),
+            ]}
+          />
+        </Part>
       )}
       {units.length > 0 && (
-        <Section title={t('branch.pageTitle')} count={units.length}>
-          <div className="columns-1 gap-4 sm:columns-2 xl:columns-3">
-            {units.map((u) => (
-              <TeamCard
-                key={u.branch.id}
-                title={branchName(u.branch, lng)}
-                lead={u.chief}
-                rest={u.assistants}
-                groups={u.groups}
-                leadTitle
-                page={page}
-              />
-            ))}
-          </div>
-        </Section>
+        <Part title={t('branch.pageTitle')} count={units.length} vacant={vacantIn(units.flatMap((u) => u.list))}>
+          <Units
+            page={page}
+            list={units.map((u) => ({
+              key: u.branch.id,
+              title: branchName(u.branch, lng),
+              lead: u.chief,
+              leadTitle: u.chief?.title,
+              team: u.assistants,
+              groups: u.groups,
+            }))}
+          />
+        </Part>
       )}
-    </div>
+    </>
   );
 }
 
-/** A node of the organigram: the holder, or «شاغرة», and how many more are in the team. */
-function OrgNode({ a, label, extra = 0 }) {
+/** A node of the organigram: the holder's face, or its outline, and how many more are in the team. */
+function OrgNode({ a, label, extra = 0, head = false }) {
   const { t } = useTranslation();
   const filled = !!a.leader_id;
   const body = (
     <>
-      <SlotAvatar a={a} className="h-9 w-9 text-xs" />
-      <span className="min-w-0 flex-1">
-        <span dir="auto" className={cn('block w-fit max-w-full truncate text-sm font-medium', !filled && 'text-warning')}>
-          {filled ? memberName(a) : t('leader.vacant')}
-        </span>
-        <span className="block truncate text-xs text-muted-foreground">{label || a.title}</span>
+      <span className="relative">
+        <SlotFace a={a} className={head ? 'size-18 text-xl' : 'size-14 text-base'} />
+        {extra > 0 && (
+          <span
+            dir="ltr"
+            title={t('leader.teamMore', { count: extra })}
+            className="absolute -end-2 -bottom-0.5 rounded-full bg-card px-1.5 py-0.5 text-xs font-semibold leading-none tabular-nums text-muted-foreground shadow-sm"
+          >
+            <span aria-hidden="true">+{extra}</span>
+            <span className="sr-only">{t('leader.teamMore', { count: extra })}</span>
+          </span>
+        )}
       </span>
-      {extra > 0 && (
-        <span
-          dir="ltr"
-          title={t('leader.teamMore', { count: extra })}
-          className="shrink-0 rounded-full bg-secondary px-1.5 py-0.5 text-[0.6875rem] font-medium tabular-nums text-muted-foreground"
-        >
-          +{extra}
-          <span className="sr-only"> {t('leader.teamMore', { count: extra })}</span>
-        </span>
-      )}
+      <span className="block w-full">
+        <bdi className={cn('block font-medium leading-snug [overflow-wrap:anywhere]', head ? 'text-[1.0625rem]' : 'text-sm', !filled && 'text-muted-foreground')}>
+          {filled ? memberName(a) : t('leader.vacant')}
+        </bdi>
+        <bdi className={cn('mt-0.5 block leading-snug text-muted-foreground', head ? 'text-[0.8125rem]' : 'text-xs')}>{label || a.title}</bdi>
+      </span>
     </>
   );
-  const cls = cn(
-    'relative flex w-full items-center gap-2.5 rounded-xl border bg-card px-3 py-2.5 text-start shadow-xs',
-    filled ? 'border-border' : 'border-dashed border-warning/50'
-  );
+  const box = 'flex h-full flex-col items-center gap-2 rounded-xl px-1.5 py-2 text-center';
   return filled ? (
-    <Link
-      to={`/leaders/${a.leader_id}`}
-      className={cn(cls, 'focus-ring transition-colors hover:border-primary/40 hover:bg-accent/40')}
-    >
+    <Link to={`/leaders/${a.leader_id}`} className={cn(box, 'focus-ring transition-colors hover:bg-accent/60')}>
       {body}
     </Link>
   ) : (
-    <div className={cls}>{body}</div>
+    <div className={box}>{body}</div>
   );
 }
+
+// Three abreast on a phone, four on a wide screen; the last ones stay under the trunk
+const ORG_CELL = 'w-1/3 max-w-30 min-w-0 xl:w-1/4';
 
 const VLine = () => <div aria-hidden="true" className="h-5 w-px bg-border" />;
 
 function OrgPanel({ title, children }) {
   return (
-    <div className="rounded-2xl border border-border bg-muted/30 p-3 sm:p-4">
-      <p className="mb-3 text-center text-xs font-semibold text-muted-foreground">{title}</p>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-2">{children}</div>
-    </div>
+    <section className="rounded-2xl bg-field px-2 py-3 sm:p-4">
+      <h3 className="mb-1.5 text-center text-sm font-semibold">{title}</h3>
+      <ul className="flex flex-wrap justify-center gap-y-1">{children}</ul>
+    </section>
   );
 }
 
 /**
  * الهيكلية: عميد الفوج، فنائبه، ثم يتفرّع الخط إلى الأمانات و الفرق — رؤوسها وحدها،
- * و «+N» عدد من في فريق كل منها. تفاصيل الفرق في عرض البطاقات. الرتبة تُستنتج من
+ * و «+N» عدد من في فريق كل منها. تفاصيل الفرق في عرض اللائحة. الرتبة تُستنتج من
  * ترتيب الصفوف (sort_order) لا من نص المسؤولية — النصوص قابلة للتعديل.
  */
 function OrgTree({ assignments, branches, page }) {
@@ -1234,13 +1292,13 @@ function OrgTree({ assignments, branches, page }) {
     <div className="flex flex-col items-center">
       {head && (
         <div className="w-full max-w-64">
-          <OrgNode a={head} extra={helpersOf(head.id).length} />
+          <OrgNode a={head} extra={helpersOf(head.id).length} head />
         </div>
       )}
       {head && deputy && <VLine />}
       {deputy && (
         <div className="w-full max-w-64">
-          <OrgNode a={deputy} extra={helpersOf(deputy.id).length} />
+          <OrgNode a={deputy} extra={helpersOf(deputy.id).length} head />
         </div>
       )}
       {(head || deputy) && (amanaNodes.length > 0 || units.length > 0) && (
@@ -1250,23 +1308,22 @@ function OrgTree({ assignments, branches, page }) {
           {split && <div aria-hidden="true" className="hidden h-5 w-[calc(50%+0.5rem)] border-x border-t border-border md:block" />}
         </>
       )}
-      <div className={cn('grid grid-cols-1 w-full gap-4', split && 'md:grid-cols-2')}>
+      <div className={cn('grid w-full grid-cols-1 gap-4', split && 'md:grid-cols-2')}>
         {amanaNodes.length > 0 && (
           <OrgPanel title={t('leader.amanat')}>
             {amanaNodes.map((a) => (
-              <OrgNode key={a.id} a={a} extra={helpersOf(a.id).length} />
+              <li key={a.id} className={ORG_CELL}>
+                <OrgNode a={a} extra={helpersOf(a.id).length} />
+              </li>
             ))}
           </OrgPanel>
         )}
         {units.length > 0 && (
           <OrgPanel title={t('branch.pageTitle')}>
             {units.map((u) => (
-              <OrgNode
-                key={u.branch.id}
-                a={u.chief || u.list[0]}
-                label={branchName(u.branch, lng)}
-                extra={u.list.length - 1}
-              />
+              <li key={u.branch.id} className={ORG_CELL}>
+                <OrgNode a={u.chief || u.list[0]} label={branchName(u.branch, lng)} extra={u.list.length - 1} />
+              </li>
             ))}
           </OrgPanel>
         )}
@@ -1277,41 +1334,28 @@ function OrgTree({ assignments, branches, page }) {
 
 function TachkilaSkeleton() {
   return (
-    <div className="space-y-4" aria-busy="true">
-      <Skeleton className="h-4 w-40" />
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {Array.from({ length: 6 }, (_, i) => (
-          <Skeleton key={i} className="h-36 rounded-2xl" />
-        ))}
-      </div>
-    </div>
+    <Card aria-busy="true" className="space-y-7 p-4 sm:p-5">
+      {Array.from({ length: 4 }, (_, i) => (
+        <div key={i} className="space-y-3">
+          <Skeleton className="h-3.5 w-32" />
+          <div className="flex items-center gap-3">
+            <Skeleton className="size-16 rounded-full" />
+            <Skeleton className="h-4 w-40" />
+          </div>
+          <div className="flex gap-4">
+            {Array.from({ length: 4 }, (_, j) => (
+              <Skeleton key={j} className="size-13 rounded-full" />
+            ))}
+          </div>
+        </div>
+      ))}
+    </Card>
   );
 }
 
 /* ============================================================
    القادة
    ============================================================ */
-
-/** The five courses as pips, in ladder order — the level reads as a filled run. */
-function CoursePips({ courses = [] }) {
-  const { t } = useTranslation();
-  const have = new Set(courses);
-  const label = courses.length
-    ? TRAINING_COURSES.filter((c) => have.has(c))
-        .map((c) => t(`leader.courseShort.${c}`))
-        .join(t('member.listSep'))
-    : t('leader.noCourse');
-  return (
-    <span role="img" aria-label={label} title={label} className="inline-flex gap-1">
-      {TRAINING_COURSES.map((c) => (
-        <span
-          key={c}
-          className={cn('h-1.5 w-3.5 rounded-full', have.has(c) ? 'bg-primary' : 'bg-muted ring-1 ring-inset ring-border')}
-        />
-      ))}
-    </span>
-  );
-}
 
 const Dash = () => <span className="text-muted-foreground">—</span>;
 
@@ -1339,11 +1383,15 @@ function LeaderRow({ l, page, onOpen }) {
       : canArchiveLeaders && { label: t('common.delete'), icon: <IconTrash />, danger: true, onSelect: () => removeLeader(l) },
   ].filter(Boolean);
   const age = ageOf(l.birth_date);
-  const top = topCourse(l.training_level);
+  // In ladder order, the highest last: it is the قائد's level
+  const courses = TRAINING_COURSES.filter((c) => l.training_level?.includes(c)).map((c) => t(`leader.courseShort.${c}`));
+  const top = courses.at(-1);
   const phone = phoneNumbers(l.phone)[0];
   const marked = l.present_count + l.absent_count;
-  const roles = l.roles.map((r) => r.title);
+  const rate = marked > 0 ? Math.round((l.present_count / marked) * 100) : null;
   const card = l.card?.total > 0 ? l.card : null;
+  // I4: the account no longer follows the التشكيلة — fixed from the admin page
+  const drift = isAdmin && ['drift', 'absent', 'archived'].includes(l.account_tachkila_status) && l.account_tachkila_status;
 
   return (
     <tr
@@ -1354,131 +1402,145 @@ function LeaderRow({ l, page, onOpen }) {
       className="group cursor-pointer transition-colors hover:bg-accent/40"
     >
       {/* w-full + max-w-0: the name column takes what the others leave */}
-      <td className="w-full max-w-0 py-3 ps-4 pe-2 @2xl:py-2.5">
+      <td className={cn(ROW_LINE, 'h-16 w-full max-w-0 py-2 ps-4 pe-2 before:inset-s-17.5 @2xl:h-14.5 @2xl:ps-5 @2xl:before:inset-s-0')}>
         <div className="flex items-center gap-3">
           <Avatar
             photo={l.photo}
             name={avatarName(l)}
-            className={cn(
-              'h-10 w-10 bg-secondary text-secondary-foreground @2xl:h-9 @2xl:w-9 @2xl:text-[0.6875rem]',
-              inactive && 'opacity-60 grayscale'
-            )}
+            className={cn('size-10.5 @2xl:size-9 @2xl:text-xs', inactive && 'opacity-60 grayscale')}
           />
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <Link
                 to={href}
                 dir="auto"
                 className={cn(
-                  'focus-ring line-clamp-2 rounded-sm text-[0.9375rem] font-medium leading-5 group-hover:text-primary @2xl:text-sm',
+                  'focus-ring rounded-sm text-left text-[1.0625rem] font-medium leading-snug [overflow-wrap:anywhere] group-hover:text-primary @2xl:text-[0.9375rem] in-[[dir=rtl]]:text-right',
                   inactive && 'text-muted-foreground'
                 )}
               >
                 {name}
               </Link>
-              <CodeTag code={l.code} />
+              <CodeTag code={l.code} className="hidden @2xl:inline" />
               {/* من له حساب دخول — جواب «من يدخل الموقع؟» من القائمة نفسها */}
               {isAdmin && l.account_username && (
-                <span title={`${t('leader.colAccount')}: ${l.account_username}`} className="text-primary">
-                  <IconKey className="h-3.5 w-3.5" />
+                <span title={`${t('leader.colAccount')}: ${l.account_username}`} className="text-muted-foreground">
+                  <IconKey className="size-3.5" />
                   <span className="sr-only">
                     {t('leader.colAccount')}: {l.account_username}
                   </span>
                 </span>
               )}
-              {/* I4: the account no longer follows the التشكيلة — fixed from the admin page */}
-              {isAdmin && ['drift', 'absent', 'archived'].includes(l.account_tachkila_status) && (
-                <Badge variant="warning" title={t(`admin.tachkila.${l.account_tachkila_status}Hint`, { year: l.year })}>
-                  {t(`admin.tachkila.${l.account_tachkila_status}`)}
-                </Badge>
-              )}
               {inactive && <Badge variant="secondary">{t('member.inactive')}</Badge>}
-              {/* تكاليف past their date (meetings.read only): his «Réunions» tab lists them */}
-              {l.late_decisions > 0 && (
-                <Badge variant="destructive">{t('leader.lateTasks', { count: l.late_decisions })}</Badge>
-              )}
-              {/* All أقسام in one register: whoever is not of الفتيان says which قسم */}
-              {bothSections && l.section !== 'M' && (
-                <Badge variant={isFeminine(l.section) ? 'info' : 'outline'}>{t(`section.${l.section}`)}</Badge>
-              )}
             </div>
-            <div className="mt-0.5 truncate text-xs text-muted-foreground">
-              {roles.length ? <Parts parts={roles} sep={t('member.listSep')} /> : t('leader.noRole')}
+            <div className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+              <MetaParts
+                parts={[
+                  ...(l.roles.length ? l.roles.map((r) => r.title) : [t('leader.noRole')]),
+                  // All أقسام in one register: whoever is not of الفتيان says which قسم
+                  bothSections && l.section !== 'M' && t(`section.${l.section}`),
+                ]}
+              />
             </div>
-            {/* Phones: age and level fold in here; wider cards give them columns */}
-            <div className="mt-0.5 truncate text-xs text-muted-foreground @2xl:hidden">
-              <Parts parts={[age != null && t('common.age', { count: age }), top && t(`leader.courseShort.${top}`)]} />
+            {/* Phones: age, level and code fold in here; wider cards give them columns */}
+            <div className="text-[0.8125rem] leading-snug text-muted-foreground @2xl:hidden">
+              <MetaParts parts={[age != null && t('common.age', { count: age }), top, l.code]} />
             </div>
-          </div>
-        </div>
-      </td>
-
-      <td className="hidden whitespace-nowrap px-3 text-sm tabular-nums @2xl:table-cell">{age ?? <Dash />}</td>
-
-      <td className="hidden px-3 @2xl:table-cell">
-        <div className="flex flex-col gap-1.5">
-          <CoursePips courses={l.training_level} />
-          <span className="whitespace-nowrap text-xs text-muted-foreground">
-            {top ? t(`leader.courseShort.${top}`) : t('leader.noCourse')}
-          </span>
-        </div>
-      </td>
-
-      <td className="hidden whitespace-nowrap px-3 @3xl:table-cell">
-        {l.years_ghadir != null ? (
-          <div className="leading-tight">
-            <span className="text-sm font-medium tabular-nums">{l.years_ghadir}</span>{' '}
-            <span className="text-xs text-muted-foreground">{t('common.yearsUnit', { count: l.years_ghadir })}</span>
-            {l.years_total > l.years_ghadir && (
-              <div className="mt-0.5 text-xs text-muted-foreground">
-                {t('leader.totalShort', { count: l.years_total })}
+            {(l.late_decisions > 0 || drift) && (
+              <div className="mt-0.5 text-[0.8125rem] font-semibold leading-snug">
+                <MetaParts
+                  parts={[
+                    // تكاليف past their date (meetings.read only): his «Réunions» tab lists them
+                    l.late_decisions > 0 && (
+                      <span className="text-destructive">{t('leader.lateTasks', { count: l.late_decisions })}</span>
+                    ),
+                    drift && (
+                      <span title={t(`admin.tachkila.${drift}Hint`, { year: l.year })} className="text-warning">
+                        {t(`admin.tachkila.${drift}`)}
+                      </span>
+                    ),
+                  ]}
+                />
               </div>
             )}
           </div>
+          {/* Phones: his présence as an animator at the end of the line */}
+          {rate !== null && (
+            <span className="shrink-0 text-end leading-tight @2xl:hidden">
+              <RateValue rate={rate} className="block text-[0.9375rem]" />
+              <span className="block text-xs tabular-nums text-muted-foreground">
+                {l.present_count}/{marked}
+              </span>
+            </span>
+          )}
+        </div>
+      </td>
+
+      <td className={cn(ROW_LINE, 'hidden whitespace-nowrap px-3 text-sm tabular-nums @2xl:table-cell')}>{age ?? <Dash />}</td>
+
+      <td className={cn(ROW_LINE, 'hidden px-3 leading-tight @2xl:table-cell')}>
+        {top ? (
+          <>
+            <span className="block text-sm whitespace-nowrap">{top}</span>
+            {courses.length > 1 && (
+              // Three short names fit on one line: the name's column gives way, not this one
+              <span className="mt-0.5 block w-max max-w-40 text-[0.8125rem] text-muted-foreground">
+                {courses.slice(0, -1).join(t('member.listSep'))}
+              </span>
+            )}
+          </>
+        ) : (
+          <span className="text-[0.8125rem] whitespace-nowrap text-muted-foreground">{t('leader.noCourse')}</span>
+        )}
+      </td>
+
+      <td className={cn(ROW_LINE, 'hidden px-3 leading-tight whitespace-nowrap @3xl:table-cell')}>
+        {l.years_ghadir != null ? (
+          <>
+            <span className="text-sm tabular-nums">{l.years_ghadir}</span>{' '}
+            <span className="text-[0.8125rem] text-muted-foreground">{t('common.yearsUnit', { count: l.years_ghadir })}</span>
+            {l.years_total > l.years_ghadir && (
+              <span className="mt-0.5 block text-[0.8125rem] text-muted-foreground">
+                {t('leader.totalShort', { count: l.years_total })}
+              </span>
+            )}
+          </>
         ) : (
           <Dash />
         )}
       </td>
 
       {/* Présence as an animator; how many أنشطة they led as the main one under it */}
-      <td className="hidden whitespace-nowrap px-3 @3xl:table-cell">
-        {marked || l.sessions_count ? (
-          <div className="leading-tight">
-            {marked > 0 ? (
-              <span className="flex items-baseline gap-1.5">
-                <RateValue rate={Math.round((l.present_count / marked) * 100)} className="text-sm" />
-                <span className="text-xs tabular-nums text-muted-foreground">
-                  {l.present_count}/{marked}
-                </span>
-              </span>
-            ) : (
-              <Dash />
-            )}
-            {l.sessions_count > 0 && (
-              <div className="mt-0.5 text-xs text-muted-foreground">
-                {t('leader.ledOf', { led: l.led_count ?? 0, count: l.sessions_count })}
-              </div>
-            )}
-          </div>
-        ) : (
-          <Dash />
-        )}
-      </td>
-
-      <td className="hidden px-3 @4xl:table-cell">
-        {card ? (
-          <div className="w-20 space-y-1.5">
-            <span className="block text-xs tabular-nums text-muted-foreground">
-              <span className="font-medium text-foreground">{card.done_count}</span>/{card.total}
+      <td className={cn(ROW_LINE, 'hidden px-3 leading-tight whitespace-nowrap @3xl:table-cell')}>
+        {rate !== null ? (
+          <span className="flex items-baseline gap-1.5">
+            <RateValue rate={rate} className="text-sm" />
+            <span className="text-[0.8125rem] tabular-nums text-muted-foreground">
+              {l.present_count}/{marked}
             </span>
-            <ShareBar value={(card.done_count / card.total) * 100} tone={card.done_count === card.total ? 'success' : 'primary'} />
-          </div>
+          </span>
+        ) : (
+          <Dash />
+        )}
+        {l.sessions_count > 0 && (
+          <span className="mt-0.5 block text-[0.8125rem] text-muted-foreground">
+            {t('leader.ledOf', { led: l.led_count ?? 0, count: l.sessions_count })}
+          </span>
+        )}
+      </td>
+
+      <td dir="ltr" className={cn(ROW_LINE, 'hidden px-3 text-left text-sm tabular-nums whitespace-nowrap @4xl:table-cell in-[[dir=rtl]]:text-right')}>
+        {card ? (
+          <>
+            {card.done_count}
+            <span className="text-muted-foreground"> / {card.total}</span>
+          </>
         ) : (
           <Dash />
         )}
       </td>
 
-      <td className="hidden whitespace-nowrap px-3 @5xl:table-cell">
+      <td className={cn(ROW_LINE, 'hidden px-3 whitespace-nowrap @5xl:table-cell')}>
         {phone ? (
           <a
             href={telHref(phone)}
@@ -1494,7 +1556,7 @@ function LeaderRow({ l, page, onOpen }) {
       </td>
 
       {/* Tap to call — gone once the card is wide enough to show the number itself */}
-      <td className={cn('@5xl:hidden', leaderMenu ? 'pe-0' : 'pe-2')}>
+      <td className={cn(ROW_LINE, '@5xl:hidden', leaderMenu ? '@2xl:pe-0' : 'pe-2 before:inset-e-4 @2xl:pe-1 @2xl:before:inset-e-0')}>
         {phone && (
           <a
             href={telHref(phone)}
@@ -1508,8 +1570,10 @@ function LeaderRow({ l, page, onOpen }) {
       </td>
 
       {leaderMenu && (
-        <td className="pe-2">
-          {actions.length > 0 && <RowMenu label={`${t('common.actions')} — ${name}`} items={actions} />}
+        <td className={cn(ROW_LINE, 'pe-1.5 before:inset-e-4 @2xl:pe-3 @2xl:before:inset-e-0')}>
+          {actions.length > 0 && (
+            <RowMenu label={`${t('common.actions')} — ${name}`} items={actions} className="max-sm:w-9" />
+          )}
         </td>
       )}
     </tr>
@@ -1519,9 +1583,9 @@ function LeaderRow({ l, page, onOpen }) {
 function RegisterSkeleton() {
   return (
     <div className="divide-y divide-border" aria-busy="true">
-      {Array.from({ length: 6 }, (_, i) => (
+      {Array.from({ length: 8 }, (_, i) => (
         <div key={i} className="flex items-center gap-3 px-4 py-3">
-          <Skeleton className="h-10 w-10 rounded-full" />
+          <Skeleton className="size-10.5 rounded-full @2xl:size-9" />
           <div className="flex-1 space-y-2">
             <Skeleton className="h-3.5 w-2/5" />
             <Skeleton className="h-3 w-1/4" />
@@ -1537,63 +1601,6 @@ function RegisterSkeleton() {
    ============================================================ */
 
 const TABS = ['tachkila', 'leaders', 'dues'];
-
-/** The numbers of the الهيئة القيادية: who, how much of the تشكيلة is held, and the training ladder. */
-function LeadersFigures({ leaders, tachkila, loading, isAdmin, onCourse }) {
-  const { t } = useTranslation();
-  if (loading) return <Skeleton className="h-[7.5rem] rounded-2xl" />;
-  const active = leaders.filter((l) => l.status === 'active');
-  const total = tachkila.assignments.length;
-  const filled = tachkila.assignments.filter((a) => a.leader_id).length;
-  const withAccount = leaders.filter((l) => l.account_user_id).length;
-  const holding = active.filter((l) => l.roles.length > 0).length;
-  return (
-    <Card className="grid grid-cols-2 gap-px overflow-hidden bg-border sm:grid-cols-4">
-      <Stat label={t('leader.leadersList')}>
-        <p className="text-2xl font-bold tabular-nums">{active.length}</p>
-        <p className="text-xs text-muted-foreground">
-          {isAdmin ? t('leader.withAccount', { count: withAccount }) : t('leader.holdingRole', { count: holding })}
-        </p>
-      </Stat>
-      <Stat label={tachkila.year ? `${t('leader.colRoles')} · ${tachkila.year}` : t('leader.colRoles')}>
-        <p className="text-2xl font-bold tabular-nums">
-          {filled}
-          <span className="text-base font-medium text-muted-foreground"> / {total}</span>
-        </p>
-        {total > 0 && <ShareBar value={(filled / total) * 100} tone={filled === total ? 'success' : 'primary'} />}
-        <p className={cn('text-xs', total - filled > 0 ? 'font-medium text-warning' : 'text-muted-foreground')}>
-          {total - filled > 0 ? t('leader.vacantCount', { count: total - filled }) : t('leader.allFilled')}
-        </p>
-      </Stat>
-      {/* The ladder: how many قادة hold each course, lowest to highest. Each count
-          is also the way to those قادة: it opens the list filtered on that course */}
-      <Stat label={t('leader.figTraining')} className="col-span-2">
-        {/* Three across under 400px: five columns there are 42px wide, and
-            «Formateur» ran into its neighbour */}
-        <ul className="grid grid-cols-3 gap-x-3 gap-y-4 min-[25rem]:grid-cols-5">
-          {TRAINING_COURSES.map((c) => {
-            const n = active.filter((l) => l.training_level.includes(c)).length;
-            const course = t(`leader.courseShort.${c}`);
-            return (
-              <li key={c} className="min-w-0">
-                <button
-                  type="button"
-                  onClick={() => onCourse(c)}
-                  aria-label={t('leader.showCourse', { course, count: n })}
-                  className="focus-ring group -m-1.5 block w-[calc(100%+0.75rem)] space-y-1.5 rounded-lg p-1.5 text-start transition-colors hover:bg-accent/60"
-                >
-                  <span className="block text-xl font-bold leading-none tabular-nums group-hover:text-primary">{n}</span>
-                  <ShareBar value={active.length ? (n / active.length) * 100 : 0} className="h-1" />
-                  <span className="block text-xs leading-tight text-muted-foreground">{course}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </Stat>
-    </Card>
-  );
-}
 
 export default function Leaders() {
   const { t, i18n } = useTranslation();
@@ -1626,7 +1633,7 @@ export default function Leaders() {
   if (!['inactive', 'all'].includes(lf.status)) lf.status = '';
   if (lf.course && lf.course !== 'none' && !TRAINING_COURSES.includes(lf.course)) lf.course = '';
   if (!isAdmin || !['with', 'without'].includes(lf.account)) lf.account = '';
-  // 'list' = بطاقات الوحدات، 'tree' = الهيكلية. تفضيل يبقى من زيارة لأخرى.
+  // 'list' = وحدةً وحدة، 'tree' = الهيكلية. تفضيل يبقى من زيارة لأخرى.
   const [view, setView] = useLocalStorage('leaders.tachkilaView', 'list');
   // Which section the page shows — kept from one visit to the next, like the view
   const [tab, setTab] = useLocalStorage('leaders.tab', 'tachkila');
@@ -1638,6 +1645,7 @@ export default function Leaders() {
     if (TABS.includes(wanted)) setTab(wanted);
     patch({ tab: '' });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- the address of the first visit only
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [editingLeader, setEditingLeader] = useState(null);
   const [editingAssignment, setEditingAssignment] = useState(null);
   // القائد الذي يُنشأ له حساب دخول
@@ -1767,7 +1775,7 @@ export default function Leaders() {
     }
   }
 
-  // Assign / unassign a قائد straight from the card, so the تشكيلة can be adjusted any time of the year
+  // Assign / unassign a قائد straight from the page, so the تشكيلة can be adjusted any time of the year
   async function quickAssign(a, leaderId) {
     try {
       await api.put(`/tachkila/${a.id}`, { leader_id: leaderId === '' ? null : Number(leaderId) });
@@ -1807,7 +1815,7 @@ export default function Leaders() {
   // Search reaches what a قائد would type: a name, an مسؤولية, a phone number. The
   // typed text filters at once; the URL catches up a moment later.
   const filteredLeaders = filterLeaders(leaders, { ...lf, q: query });
-  // The list's whole population under the current status — what «x of y» counts against
+  // The list's whole population under the current status — what the tab counts
   const inStatus = filterLeaders(leaders, { status: lf.status });
   // قادة the default view leaves out (archived), among those the other filters keep
   const hiddenInactive = lf.status ? 0 : filterLeaders(leaders, { ...lf, q: query, status: 'inactive' }).length;
@@ -1817,22 +1825,59 @@ export default function Leaders() {
     setQuery('');
     patch(Object.fromEntries(LEADER_FILTER_KEYS.map((k) => [k, ''])));
   }
-  // From a figure of the training ladder: exactly the قادة that number counts
-  function showCourse(course) {
-    setQuery('');
-    patch({ ...Object.fromEntries(LEADER_FILTER_KEYS.map((k) => [k, ''])), course });
-    setTab('leaders');
-  }
   // The export lists what the القادة tab shows; from the تشكيلة tab, every active قائد
   const exportQuery = new URLSearchParams(
     Object.entries({ ...lf, q: sp.get('q') || '' }).filter(([, v]) => v)
   ).toString();
 
-  // What the rows and cards need from the page
+  // The training ladder as the list's own questions: how many قادة hold each course, and
+  // a tap away, who. Counted under the other filters: a count is what its tab will show
+  const anyCourse = lf.course ? filterLeaders(leaders, { ...lf, q: query, course: '' }) : filteredLeaders;
+  const courseTabs = [
+    { value: '', label: t('leader.allCourses'), count: anyCourse.length },
+    ...TRAINING_COURSES.map((c) => ({
+      value: c,
+      label: t(`leader.courseShort.${c}`),
+      count: anyCourse.filter((l) => l.training_level.includes(c)).length,
+    })),
+    { value: 'none', label: t('leader.noCourse'), count: anyCourse.filter((l) => !l.training_level.length).length },
+  ];
+  // How many قادة each holds, on a phone's chips as in the list of a wide screen
+  const roleOptions = [
+    ...branches.map((b) => ({ value: String(b.id), label: branchName(b, i18n.language) })),
+    { value: 'amana', label: t('leader.amanat') },
+    { value: 'none', label: t('leader.noRole') },
+  ].map((o) => ({ ...o, count: filterLeaders(leaders, { status: lf.status, role: o.value }).length }));
+  // The rarer filters wait in their sheet; each one that is on shows as a chip
+  const chips = [
+    lf.account && {
+      key: 'account',
+      label: t('leader.colAccount'),
+      value: t(lf.account === 'with' ? 'leader.accountWith' : 'leader.accountWithout'),
+      clear: () => patch({ account: '' }),
+    },
+    lf.status && {
+      key: 'status',
+      label: t('member.status'),
+      value: t(lf.status === 'inactive' ? 'leader.statusInactive' : 'leader.statusBoth'),
+      clear: () => patch({ status: '' }),
+    },
+    statsPeriod && {
+      key: 'period',
+      label: t('statsPeriod.label'),
+      value: t('statsPeriod.allTime'),
+      clear: () => setStatsPeriod(''),
+    },
+  ].filter(Boolean);
+  function clearChips() {
+    patch({ account: '', status: '' });
+    setStatsPeriod('');
+  }
+
+  // What the rows and the تشكيلة need from the page
   const page = {
     t,
     lng: i18n.language,
-    locked,
     canEdit,
     isAdmin,
     canManageLeaders,
@@ -1841,6 +1886,7 @@ export default function Leaders() {
     leaderMenu,
     bothSections,
     leaders,
+    openLeader: (id) => navigate(`/leaders/${id}`),
     quickAssign,
     addAssistant,
     removeAssignment,
@@ -1863,7 +1909,6 @@ export default function Leaders() {
   const current = TABS.includes(tab) && (tab !== 'dues' || canDues) ? tab : 'tachkila';
   const filled = tachkila.assignments.filter((a) => a.leader_id).length;
   const total = tachkila.assignments.length;
-  const tachkilaEmpty = tachkila.assignments.length === 0;
   // Each قسم has its own تشكيلة — its own head, أمانات and فرق. Shown together, they
   // stay two organigrams one under the other instead of one that mixes them.
   const tachkilaParts = bothSections
@@ -1874,11 +1919,11 @@ export default function Leaders() {
   // قسم الفتيات و الفرنكوفون يقود كلًّا منهما مسؤوله لا عميد الفوج: رأس تشكيلته «قيادة القسم»
   const renderTachkila = (list, section) =>
     view === 'tree' ? (
-      <Card className="p-4 sm:p-6">
+      <Card className="px-4 py-5 sm:p-6">
         <OrgTree assignments={list} branches={branches} page={page} />
       </Card>
     ) : (
-      <TachkilaCards
+      <TachkilaList
         assignments={list}
         branches={branches}
         page={page}
@@ -1886,41 +1931,54 @@ export default function Leaders() {
       />
     );
 
+  const canAdd = canEdit && !!tachkila.year;
+  const fillLabel = t('leader.fillTemplate', { count: tachkila.missing_count });
+
   return (
-    <div className="space-y-6">
-      <PageHeader title={t('leader.title')} description={t('leader.subtitle')}>
+    <div className="mx-auto w-full max-w-[68rem] space-y-4 sm:space-y-5">
+      <PageHeader
+        title={t('leader.title')}
+        description={
+          leadersRes.data && tachkilaRes.data ? (
+            <MetaParts
+              parts={[
+                t('member.rosterLeaders', { count: leaders.filter((l) => l.status === 'active').length }),
+                total > 0 && (filled === total ? t('leader.allFilled') : t('leader.filledHint', { filled, total })),
+              ]}
+            />
+          ) : (
+            '\u00a0'
+          )
+        }
+        beside
+      >
         <ExportPdfButton kind="leaders-list" id={0} query={current === 'leaders' ? exportQuery : ''} compact />
         {isAdmin && (
           // Fiche à compléter: each قائد fills what his file lacks, from a WhatsApp link
-          <Button variant="outline" onClick={() => navigate('/members/forms?who=leaders')}>
-            <IconListChecks />
-            {t('memberForms.title')}
-          </Button>
+          <HeaderAction
+            icon={<IconListChecks />}
+            label={t('memberForms.title')}
+            onClick={() => navigate('/members/forms?who=leaders')}
+          />
         )}
         {canManageLeaders && (
-          <Button variant="brand" onClick={() => setEditingLeader(EMPTY_LEADER)}>
-            <IconPlus />
-            {t('leader.addLeader')}
-          </Button>
+          <HeaderAction
+            variant="default"
+            icon={<IconPlus strokeWidth={2.25} />}
+            label={t('leader.addLeader')}
+            onClick={() => setEditingLeader(EMPTY_LEADER)}
+          />
         )}
       </PageHeader>
 
-      {leadersRes.error ? (
+      {leadersRes.error && (
         <ErrorState message={t('error.loadFailed')} onRetry={leadersRes.reload} retryLabel={t('error.retry')} />
-      ) : (
-        <LeadersFigures
-          leaders={leaders}
-          tachkila={tachkila}
-          loading={leadersRes.loading || tachkilaRes.loading}
-          isAdmin={isAdmin}
-          onCourse={showCourse}
-        />
       )}
 
-      <div className="space-y-5">
+      <div className="space-y-4">
         <UnderlineTabs
           items={[
-            { id: 'tachkila', label: t('leader.tachkila'), count: total ? `${filled}/${total}` : null },
+            { id: 'tachkila', label: t('leader.tachkila') },
             { id: 'leaders', label: t('leader.leadersList'), count: leadersRes.data ? inStatus.length : null },
             ...(canDues ? [{ id: 'dues', label: t('dues.tab') }] : []),
           ]}
@@ -1936,35 +1994,15 @@ export default function Leaders() {
             <LeaderDues />
           ) : current === 'tachkila' ? (
             /* ---------- التشكيلة ---------- */
-            <div className="space-y-5">
-              {locked && (
-                <div
-                  role="status"
-                  className="flex flex-wrap items-center gap-3 rounded-xl border border-warning-line bg-warning-soft px-4 py-3"
-                >
-                  <IconLock className="h-5 w-5 shrink-0 text-warning" />
-                  <p className="min-w-48 flex-1 text-sm font-medium">
-                    {t('leader.lockedHint', {
-                      by: tachkila.locked_by || '—',
-                      admin: isAdmin ? t('leader.lockedHintAdmin') : t('leader.lockedHintUser'),
-                    })}
-                  </p>
-                  {isAdmin && (
-                    <Button size="sm" variant="outline" onClick={toggleLock}>
-                      <IconLock />
-                      {t('leader.unlock')}
-                    </Button>
-                  )}
-                </div>
-              )}
-
+            <div className="space-y-3.5 sm:space-y-4">
               <div className="flex flex-wrap items-center gap-2">
+                {/* The year reads as the title of what is under it */}
                 {tachkila.years.length > 0 && (
                   <Select
                     value={tachkila.year || ''}
                     onChange={(e) => setYear(e.target.value)}
                     aria-label={t('leader.year')}
-                    className="w-auto"
+                    className="-ms-2.5 w-auto gap-1 border-transparent bg-transparent px-2.5 text-[1.0625rem] font-semibold tabular-nums hover:border-transparent hover:bg-accent/60"
                   >
                     {tachkila.years.map((y) => (
                       <option key={y} value={y}>
@@ -1973,12 +2011,11 @@ export default function Leaders() {
                     ))}
                   </Select>
                 )}
-                {/* One height across the row (the year picker's): the default sizes, and
-                    the menu raised to match from sm up */}
                 <SegmentedControl
                   label={t('leader.viewLabel')}
                   value={view}
                   onChange={setView}
+                  className="max-sm:order-last max-sm:flex max-sm:w-full"
                   options={[
                     { value: 'list', label: t('leader.viewList') },
                     { value: 'tree', label: t('leader.viewTree') },
@@ -1986,256 +2023,296 @@ export default function Leaders() {
                 />
                 <span className="grow" />
                 {/* Outline: the header's «قائد جديد» stays the one filled action on screen */}
-                {canEdit && tachkila.year && (
-                  <Button variant="outline" onClick={() => setEditingAssignment(EMPTY_ASSIGNMENT)}>
+                {canAdd && (
+                  <Button variant="outline" onClick={() => setEditingAssignment(EMPTY_ASSIGNMENT)} className="max-sm:hidden">
                     <IconPlus />
                     {t('leader.addAssignment')}
                   </Button>
                 )}
-                {/* The year's rarer actions, one menu away */}
+                {/* The year's rarer actions, one menu away — on a phone, the new مسؤولية too */}
                 {isAdmin && (
                   <RowMenu
                     label={t('common.actions')}
                     variant="outline"
                     size="icon"
-                    className="sm:h-10 sm:w-10"
                     items={[
+                      canAdd && {
+                        label: t('leader.addAssignment'),
+                        icon: <IconPlus />,
+                        className: 'sm:hidden',
+                        onSelect: () => setEditingAssignment(EMPTY_ASSIGNMENT),
+                      },
+                      canAdd && tachkila.missing_count > 0 && { label: fillLabel, icon: <IconShield />, onSelect: fillTemplate },
                       { label: t('leader.newYear'), icon: <IconPlus />, onSelect: () => setCreatingYear(true) },
-                      canEdit &&
-                        tachkila.year &&
-                        tachkila.missing_count > 0 && {
-                          label: t('leader.fillTemplate', { count: tachkila.missing_count }),
-                          icon: <IconShield />,
-                          onSelect: fillTemplate,
-                        },
-                      tachkila.year &&
-                        !locked && { label: t('leader.lock'), icon: <IconLock />, onSelect: toggleLock },
+                      tachkila.year && !locked && { label: t('leader.lock'), icon: <IconLock />, onSelect: toggleLock },
                     ]}
                   />
                 )}
               </div>
-              {!locked && (
-                <p className="-mt-2 text-sm text-muted-foreground">
-                  {view === 'tree' ? t('leader.treeHint') : canEdit ? t('leader.tachkilaHint') : t('leader.readOnlyHint')}
-                </p>
-              )}
 
-              {tachkilaRes.loading || branchesRes.loading ? (
-                <TachkilaSkeleton />
-              ) : tachkilaRes.error ? (
-                <ErrorState message={t('error.loadFailed')} onRetry={tachkilaRes.reload} retryLabel={t('error.retry')} />
-              ) : tachkilaEmpty ? (
-                <Card>
-                  <EmptyState
-                    icon={<IconShield className="h-6 w-6" />}
-                    title={t('leader.noAssignments')}
-                    action={
-                      canEdit && tachkila.year && tachkila.missing_count > 0 ? (
-                        <Button variant="outline" onClick={fillTemplate}>
-                          <IconShield />
-                          {t('leader.fillTemplate', { count: tachkila.missing_count })}
-                        </Button>
-                      ) : null
-                    }
-                  />
-                </Card>
-              ) : tachkilaParts.length === 1 ? (
-                renderTachkila(tachkilaParts[0].list, tachkilaParts[0].section)
-              ) : (
-                <div className="space-y-10">
-                  {tachkilaParts.map((p) => (
-                    <section key={p.section} className="space-y-4" aria-labelledby={`tachkila-${p.section}`}>
-                      <h2 id={`tachkila-${p.section}`} className="text-base font-semibold">
+              <DetailSheet>
+                {locked && (
+                  <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl bg-warning-soft px-4 py-3">
+                    <IconLock className="size-5 shrink-0 text-warning" />
+                    <p className="min-w-48 flex-1 text-sm font-medium">
+                      {t('leader.lockedHint', {
+                        by: tachkila.locked_by || '—',
+                        admin: isAdmin ? t('leader.lockedHintAdmin') : t('leader.lockedHintUser'),
+                      })}
+                    </p>
+                    {isAdmin && (
+                      <Button size="sm" variant="outline" onClick={toggleLock}>
+                        <IconLock />
+                        {t('leader.unlock')}
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                {tachkilaRes.loading || branchesRes.loading ? (
+                  <TachkilaSkeleton />
+                ) : tachkilaRes.error ? (
+                  <ErrorState message={t('error.loadFailed')} onRetry={tachkilaRes.reload} retryLabel={t('error.retry')} />
+                ) : total === 0 ? (
+                  <Card>
+                    <EmptyState
+                      icon={<IconShield className="h-6 w-6" />}
+                      title={t('leader.noAssignments')}
+                      action={
+                        canAdd && tachkila.missing_count > 0 ? (
+                          <Button variant="outline" onClick={fillTemplate}>
+                            <IconShield />
+                            {fillLabel}
+                          </Button>
+                        ) : null
+                      }
+                    />
+                  </Card>
+                ) : tachkilaParts.length === 1 ? (
+                  renderTachkila(tachkilaParts[0].list, tachkilaParts[0].section)
+                ) : (
+                  tachkilaParts.map((p) => (
+                    <section key={p.section} className="space-y-4 sm:pt-2" aria-labelledby={`tachkila-${p.section}`}>
+                      <h2 id={`tachkila-${p.section}`} className="text-xl font-semibold tracking-[-0.018em]">
                         {t(`section.name${p.section}`)}
                       </h2>
                       {renderTachkila(p.list, p.section)}
                     </section>
-                  ))}
-                </div>
-              )}
+                  ))
+                )}
+
+                {!locked && total > 0 && (
+                  <p className="text-[0.8125rem] leading-snug text-muted-foreground sm:px-5">
+                    {view === 'tree' ? t('leader.treeHint') : canEdit ? t('leader.tachkilaHint') : t('leader.readOnlyHint')}
+                  </p>
+                )}
+              </DetailSheet>
             </div>
           ) : (
             /* ---------- القادة ---------- */
-            // relative: the sr-only labels inside are absolutely positioned, and must
-            // be clipped here rather than stretch the page
-            <Card className="@container relative overflow-hidden">
-              {/* Search, then the questions the register gets asked: whose فرقة or
-                  أمانة, which course (the training ladder: 7 قادة still have none),
-                  and — for whoever hands out access — who has an account yet */}
-              <div className="space-y-2 border-b border-border p-3 sm:px-4">
-                {/* Search keeps a row of its own until the screen can hold it beside
-                    the filters; on phones the filters pair up in a grid */}
-                <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
-                  <SearchInput
-                    value={query}
-                    onChange={setQuery}
-                    placeholder={t('leader.searchPlaceholder')}
-                    className="lg:min-w-64"
-                  />
-                  <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center [&>*:last-child:nth-child(odd)]:col-span-2">
-                    <FilterSelect
-                      value={lf.role}
-                      onChange={(v) => patch({ role: v })}
-                      allLabel={t('leader.allLeaders')}
-                      ariaLabel={t('leader.role')}
-                      className="w-full sm:w-auto sm:min-w-40"
-                      // Icons from sm up: in a phone's half-width cell they cut «Tous les chefs» short
-                      icon={<IconShield className="hidden opacity-60 sm:block" />}
-                      options={[
-                        ...branches.map((b) => ({ value: b.id, label: branchName(b, i18n.language) })),
-                        { value: 'amana', label: t('leader.amanat') },
-                        { value: 'none', label: t('leader.noRole') },
-                      ]}
-                    />
-                    <FilterSelect
-                      value={lf.course}
-                      onChange={(v) => patch({ course: v })}
-                      allLabel={t('leader.allCourses')}
-                      ariaLabel={t('leader.colTraining')}
-                      className="w-full sm:w-auto sm:min-w-40"
-                      options={[
-                        ...TRAINING_COURSES.map((c) => ({ value: c, label: t(`leader.courseShort.${c}`) })),
-                        { value: 'none', label: t('leader.noCourse') },
-                      ]}
-                    />
-                    {/* The période of the présence column: shown where that column is */}
-                    <FilterSelect
-                      value={statsPeriod}
-                      onChange={setStatsPeriod}
-                      allLabel={t('statsPeriod.thisYear')}
-                      ariaLabel={t('statsPeriod.label')}
-                      className="hidden w-auto min-w-40 @3xl:flex"
-                      options={[{ value: 'all', label: t('statsPeriod.allTime') }]}
-                    />
-                    {isAdmin && (
-                      <FilterSelect
-                        value={lf.account}
-                        onChange={(v) => patch({ account: v })}
-                        allLabel={t('leader.accountAll')}
-                        ariaLabel={t('leader.colAccount')}
-                        // A row of its own on phones: «Avec ou sans accès» does not fit half of one
-                        className="col-span-2 w-full sm:w-auto sm:min-w-40"
-                        icon={<IconKey className="hidden opacity-60 sm:block" />}
-                        options={[
-                          { value: 'with', label: t('leader.accountWith') },
-                          { value: 'without', label: t('leader.accountWithout') },
-                        ]}
-                      />
-                    )}
-                    {/* Archived قادة leave the default view, as عناصر do: the choice
-                        appears once there is someone to bring back */}
-                    {(hasInactive || lf.status) && (
-                      <FilterSelect
-                        value={lf.status}
-                        onChange={(v) => patch({ status: v })}
-                        allLabel={t('leader.statusActive')}
-                        ariaLabel={t('member.status')}
-                        className="col-span-2 w-full sm:w-auto sm:min-w-40"
-                        options={[
-                          { value: 'inactive', label: t('leader.statusInactive') },
-                          { value: 'all', label: t('leader.statusBoth') },
-                        ]}
-                      />
-                    )}
-                  </div>
-                </div>
-                {filtering && leadersRes.data && (
-                  <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
-                    <span className="tabular-nums">
-                      {t('leader.shownOf', { shown: filteredLeaders.length, total: inStatus.length })}
-                    </span>
-                    <Button variant="ghost" size="sm" onClick={clearLeaderFilters} className="-me-2">
-                      {t('common.clearFilters')}
-                    </Button>
-                  </div>
-                )}
+            <div className="space-y-3.5 sm:space-y-4">
+              <div className="flex items-center gap-2">
+                <SearchInput value={query} onChange={setQuery} placeholder={t('leader.searchPlaceholder')} className="min-w-0" />
+                <FilterButton count={chips.length} label={t('member.moreFilters')} onClick={() => setFiltersOpen(true)} />
+                <FilterSelect
+                  value={lf.role}
+                  onChange={(role) => patch({ role })}
+                  allLabel={t('leader.allLeaders')}
+                  ariaLabel={t('leader.role')}
+                  className="hidden w-auto min-w-52 rounded-xl sm:flex sm:h-10.5"
+                  icon={<IconShield className="opacity-60" />}
+                  options={roleOptions.map((o) => ({
+                    value: o.value,
+                    label: (
+                      <>
+                        <bdi>{o.label}</bdi>
+                        <span className="ms-2 font-normal tabular-nums text-muted-foreground">{o.count}</span>
+                      </>
+                    ),
+                  }))}
+                />
               </div>
+              {/* Whose فرقة or أمانة: chips under the thumb on a phone, a list beside the search above */}
+              <ChipRow
+                className="sm:hidden"
+                label={t('leader.role')}
+                value={lf.role}
+                onChange={(role) => patch({ role })}
+                options={[{ value: '', label: t('member.tabAll'), count: inStatus.length }, ...roleOptions]}
+              />
+              <FilterChips chips={chips} onClearAll={clearChips} />
 
-              {leadersRes.loading && !leadersRes.data ? (
-                <RegisterSkeleton />
-              ) : filteredLeaders.length === 0 ? (
-                filtering ? (
-                  <EmptyState
-                    icon={<IconUsers className="h-6 w-6" />}
-                    title={t('common.noResults')}
-                    action={
-                      <Button variant="outline" onClick={clearLeaderFilters}>
-                        {t('common.clearFilters')}
-                      </Button>
-                    }
-                  >
-                    {t('common.noResultsHint')}
-                  </EmptyState>
-                ) : (
-                  <EmptyState
-                    icon={<IconUsers className="h-6 w-6" />}
-                    title={t('leader.noLeaders')}
-                    action={
-                      // Outline: the header's «قائد جديد» stays the one filled action on screen
-                      canManageLeaders ? (
-                        <Button variant="outline" onClick={() => setEditingLeader(EMPTY_LEADER)}>
-                          <IconPlus />
-                          {t('leader.addLeader')}
-                        </Button>
-                      ) : null
-                    }
+              {!leadersRes.error && (
+                // relative: the sr-only labels inside are absolutely positioned, and must
+                // be clipped here rather than stretch the page
+                <PageSheet className="@container relative overflow-hidden">
+                  <SheetTabs
+                    label={t('leader.figTraining')}
+                    options={courseTabs}
+                    value={lf.course}
+                    onChange={(course) => patch({ course })}
                   />
-                )
-              ) : (
-                <table className="w-full text-sm">
-                  <thead className="hidden border-b border-border bg-muted/40 @2xl:table-header-group">
-                    <tr>
-                      <Th className="ps-4">{t('leader.colLeader')}</Th>
-                      <Th>{t('member.age')}</Th>
-                      <Th>{t('leader.colTraining')}</Th>
-                      <Th className="hidden @3xl:table-cell">{t('leader.colService')}</Th>
-                      <Th className="hidden @3xl:table-cell">{t('leader.colPresence')}</Th>
-                      <Th className="hidden @4xl:table-cell" title={t('leader.cardHint')}>
-                        {t('leader.colCard')}
-                      </Th>
-                      <Th className="hidden @5xl:table-cell">{t('leader.phone')}</Th>
-                      <Th className="@5xl:hidden">
-                        <span className="sr-only">{t('member.call')}</span>
-                      </Th>
-                      {leaderMenu && (
-                        <Th className="pe-3">
-                          <span className="sr-only">{t('common.actions')}</span>
-                        </Th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {filteredLeaders.map((l) => (
-                      <LeaderRow key={l.id} l={l} page={page} onOpen={navigate} />
-                    ))}
-                  </tbody>
-                </table>
-              )}
+                  {!leadersRes.data ? (
+                    <RegisterSkeleton />
+                  ) : filteredLeaders.length === 0 ? (
+                    filtering ? (
+                      <EmptyState
+                        icon={<IconUsers className="h-6 w-6" />}
+                        title={t('common.noResults')}
+                        action={
+                          <Button variant="outline" onClick={clearLeaderFilters}>
+                            {t('common.clearFilters')}
+                          </Button>
+                        }
+                      >
+                        {t('common.noResultsHint')}
+                      </EmptyState>
+                    ) : (
+                      <EmptyState
+                        icon={<IconUsers className="h-6 w-6" />}
+                        title={t('leader.noLeaders')}
+                        action={
+                          // Outline: the header's «قائد جديد» stays the one filled action on screen
+                          canManageLeaders ? (
+                            <Button variant="outline" onClick={() => setEditingLeader(EMPTY_LEADER)}>
+                              <IconPlus />
+                              {t('leader.addLeader')}
+                            </Button>
+                          ) : null
+                        }
+                      />
+                    )
+                  ) : (
+                    <table className="w-full text-sm">
+                      <thead className="hidden border-y border-border bg-field/70 @2xl:table-header-group">
+                        <tr>
+                          <Th className="ps-5">{t('leader.colLeader')}</Th>
+                          <Th>{t('member.age')}</Th>
+                          <Th>{t('leader.colTraining')}</Th>
+                          <Th className="hidden @3xl:table-cell">{t('leader.colService')}</Th>
+                          <Th className="hidden @3xl:table-cell">{t('leader.colPresence')}</Th>
+                          <Th className="hidden @4xl:table-cell" title={t('leader.cardHint')}>
+                            {t('leader.colCard')}
+                          </Th>
+                          <Th className="hidden @5xl:table-cell">{t('leader.phone')}</Th>
+                          <Th className="@5xl:hidden">
+                            <span className="sr-only">{t('member.call')}</span>
+                          </Th>
+                          {leaderMenu && (
+                            <Th className="pe-3">
+                              <span className="sr-only">{t('common.actions')}</span>
+                            </Th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredLeaders.map((l) => (
+                          <LeaderRow key={l.id} l={l} page={page} onOpen={navigate} />
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
 
-              {!leadersRes.loading && hiddenInactive > 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-x-2 border-t border-border px-4 py-2.5 text-sm text-muted-foreground">
-                  {t('leader.inactiveHidden', { count: hiddenInactive })}
-                  <button
-                    type="button"
-                    onClick={() => patch({ status: 'all' })}
-                    className="focus-ring min-h-11 cursor-pointer rounded px-1 font-medium text-primary hover:underline sm:min-h-0"
-                  >
-                    {t('member.showInactive')}
-                  </button>
-                </div>
+                  {leadersRes.data && hiddenInactive > 0 && (
+                    <div className="flex flex-wrap items-center justify-center gap-x-2 border-t border-border px-4 py-2.5 text-sm text-muted-foreground">
+                      {t('leader.inactiveHidden', { count: hiddenInactive })}
+                      <button
+                        type="button"
+                        onClick={() => patch({ status: 'all' })}
+                        className="focus-ring min-h-11 cursor-pointer rounded px-1 font-medium text-primary hover:underline sm:min-h-0"
+                      >
+                        {t('member.showInactive')}
+                      </button>
+                    </div>
+                  )}
+                </PageSheet>
               )}
-            </Card>
+            </div>
           )}
         </div>
       </div>
 
       <Dialog
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        title={t('member.moreFilters')}
+        autoFocus={false}
+        guard={false}
+        footer={
+          <div className="flex items-center gap-2">
+            {chips.length > 0 && (
+              <Button variant="ghost" onClick={clearChips} className="me-auto">
+                {t('common.clearFilters')}
+              </Button>
+            )}
+            <Button onClick={() => setFiltersOpen(false)} className="ms-auto max-sm:flex-1">
+              {leadersRes.data ? t('member.showCount', { count: filteredLeaders.length }) : t('common.done')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4.5">
+          <Field label={t('statsPeriod.label')}>
+            <SegmentedControl
+              label={t('statsPeriod.label')}
+              value={statsPeriod}
+              onChange={setStatsPeriod}
+              className="flex w-full"
+              options={[
+                { value: '', label: t('statsPeriod.thisYear') },
+                { value: 'all', label: t('statsPeriod.allTime') },
+              ]}
+            />
+          </Field>
+          {/* Archived قادة leave the default view, as عناصر do: the choice appears once
+              there is someone to bring back */}
+          {(hasInactive || lf.status) && (
+            <Field label={t('member.status')}>
+              <SegmentedControl
+                label={t('member.status')}
+                value={lf.status}
+                onChange={(status) => patch({ status })}
+                className="flex w-full"
+                options={[
+                  { value: '', label: t('member.active') },
+                  { value: 'inactive', label: t('member.inactive') },
+                  { value: 'all', label: t('member.statusAll') },
+                ]}
+              />
+            </Field>
+          )}
+          {/* For whoever hands out access: who has an account, who does not yet */}
+          {isAdmin && (
+            <Field
+              label={t('leader.colAccount')}
+              hint={t('leader.withAccount', { count: leaders.filter((l) => l.account_user_id).length })}
+            >
+              <SegmentedControl
+                label={t('leader.colAccount')}
+                value={lf.account}
+                onChange={(account) => patch({ account })}
+                className="flex w-full"
+                options={[
+                  { value: '', label: t('member.statusAll') },
+                  { value: 'with', label: t('leader.accountWith') },
+                  { value: 'without', label: t('leader.accountWithout') },
+                ]}
+              />
+            </Field>
+          )}
+        </div>
+      </Dialog>
+
+      <FormDialog
         open={!!editingLeader}
         onClose={() => setEditingLeader(null)}
+        size="lg"
         title={t(editingLeader?.id ? 'leader.editLeader' : 'leader.addLeader')}
+        description={editingLeader?.id ? memberName(editingLeader) : undefined}
       >
-        {editingLeader && (
+        {(form) => (
           <LeaderForm
+            {...form}
             initial={editingLeader}
             lookups={lookupLists}
             onCreateLookup={createLookup}
@@ -2245,10 +2322,9 @@ export default function Leaders() {
               reloadAll();
               toast.success(t(wasNew ? 'leader.created' : 'leader.updated'));
             }}
-            onCancel={() => setEditingLeader(null)}
           />
         )}
-      </Dialog>
+      </FormDialog>
 
       {accountFor && (
         <AccountDialog
@@ -2259,13 +2335,14 @@ export default function Leaders() {
         />
       )}
 
-      <Dialog
+      <FormDialog
         open={!!editingAssignment}
         onClose={() => setEditingAssignment(null)}
         title={t(editingAssignment?.id ? 'leader.editAssignment' : 'leader.addAssignment')}
       >
-        {editingAssignment && (
+        {(form) => (
           <AssignmentForm
+            {...form}
             initial={editingAssignment}
             year={tachkila.year}
             leaders={leaders}
@@ -2277,14 +2354,14 @@ export default function Leaders() {
               reloadAll();
               toast.success(t('common.saved'));
             }}
-            onCancel={() => setEditingAssignment(null)}
           />
         )}
-      </Dialog>
+      </FormDialog>
 
-      <Dialog open={creatingYear} onClose={() => setCreatingYear(false)} title={t('leader.newYear')}>
-        {creatingYear && (
+      <FormDialog open={creatingYear} onClose={() => setCreatingYear(false)} title={t('leader.newYear')}>
+        {(form) => (
           <NewYearForm
+            {...form}
             currentYear={tachkila.year}
             onSaved={(y) => {
               setCreatingYear(false);
@@ -2292,10 +2369,9 @@ export default function Leaders() {
               leadersRes.reload({ quiet: true });
               toast.success(t('common.saved'));
             }}
-            onCancel={() => setCreatingYear(false)}
           />
         )}
-      </Dialog>
+      </FormDialog>
 
       <AmanaPresenceDialog
         root={presence?.root || null}
@@ -2303,7 +2379,7 @@ export default function Leaders() {
         canTake={!!presence && canTakeRoll(presence.root)}
         open={!!presence?.open}
         onClose={() => setPresence((p) => p && { ...p, open: false })}
-        // The card's figures follow each mark
+        // The page's figures follow each mark
         onChanged={() => tachkilaRes.reload({ quiet: true })}
       />
     </div>

@@ -75,10 +75,11 @@ export default function ExportPdfButton({
   id,
   query = '',
   className,
-  size = 'sm',
   variant = 'outline',
   // Icon only on phones, where a header already holds the page's primary action
   compact = false,
+  // In a page header it stands as tall as its neighbours; inside a card, smaller
+  size = compact ? 'default' : 'sm',
   // More PDFs of the same sheet, under the two usual choices: [{ title, hint, query }]
   // (the camp file's «rapport à la قيادة», ?variant=report)
   extra = [],
@@ -134,12 +135,12 @@ export default function ExportPdfButton({
     variant,
     size,
     loading: busy,
-    className: cn('group', compact && 'w-11 px-0 sm:w-auto sm:px-3', className),
+    className: cn('group', compact && 'max-sm:w-11 max-sm:px-0 max-sm:[&_svg]:size-5', className),
   };
   const face = (
     <>
       {!busy && <IconDownload />}
-      {compact ? <span className="sr-only sm:not-sr-only">{label}</span> : label}
+      {compact ? <span className="max-sm:sr-only">{label}</span> : label}
     </>
   );
 

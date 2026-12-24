@@ -161,22 +161,28 @@ export default function TreasuryEntryDialog({
       onClose={onClose}
       title={title}
       footer={
-        <div className="flex items-center justify-between gap-2">
-          {entry ? (
-            <Button variant="destructive-ghost" onClick={remove}>
-              <IconTrash />
-              {t('common.delete')}
-            </Button>
-          ) : (
-            <span />
+        <div className="space-y-2">
+          {error && (
+            <p role="alert" className="text-sm font-medium text-destructive">
+              {error}
+            </p>
           )}
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" form="treasury-entry-form" loading={saving}>
-              {t('common.save')}
-            </Button>
+          <div className="flex items-center gap-2">
+            {/* On a phone the bin alone: with its word, «Enregistrer» ran out of its button */}
+            {entry && (
+              <Button variant="destructive-ghost" className="me-auto -ms-2 max-sm:w-11 max-sm:px-0" onClick={remove}>
+                <IconTrash />
+                <span className="max-sm:sr-only">{t('common.delete')}</span>
+              </Button>
+            )}
+            <div className="ms-auto flex gap-2">
+              <Button variant="outline" onClick={onClose}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" form="treasury-entry-form" loading={saving}>
+                {t('common.save')}
+              </Button>
+            </div>
           </div>
         </div>
       }
@@ -221,7 +227,7 @@ export default function TreasuryEntryDialog({
             />
           </div>
         )}
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="tx_amount">{t('treasury.amount')}</Label>
             <AmountInput
@@ -283,7 +289,7 @@ export default function TreasuryEntryDialog({
             </div>
           )}
         </div>
-        {out && !form.paid && <p className="text-xs text-muted-foreground">{t('treasury.owedHint')}</p>}
+        {out && !form.paid && <p className="text-[0.8125rem] text-muted-foreground">{t('treasury.owedHint')}</p>}
         {!out && (
           <div className="space-y-1.5">
             <Label htmlFor="tx_label">{t(donation ? 'treasury.donationNote' : 'treasury.incomeLabel')}</Label>
@@ -298,15 +304,10 @@ export default function TreasuryEntryDialog({
             />
           </div>
         )}
-        {donation && <p className="text-xs text-muted-foreground">{t('treasury.donationAnon')}</p>}
+        {donation && <p className="text-[0.8125rem] text-muted-foreground">{t('treasury.donationAnon')}</p>}
         {beforeOpening && (
           <p className="text-sm font-medium text-warning">
             {t('treasury.beforeOpening', { date: fmtDate(openingDate) })}
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="text-sm font-medium text-destructive">
-            {error}
           </p>
         )}
       </form>

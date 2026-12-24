@@ -26,7 +26,7 @@ export default function SearchInput({ value, onChange, placeholder, className, a
 
   return (
     <div className={cn('relative flex-1', className)}>
-      <IconSearch className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+      <IconSearch className="pointer-events-none absolute start-4 top-1/2 size-[1.125rem] -translate-y-1/2 text-muted-foreground" />
       <input
         ref={ref}
         type="search"
@@ -41,9 +41,9 @@ export default function SearchInput({ value, onChange, placeholder, className, a
         // shows (the Ctrl K hint is desktop-only); a placeholder too long for the field
         // ends with «…» instead of a letter cut in half
         className={cn(
-          'focus-ring h-11 w-full text-ellipsis rounded-lg border border-input bg-card ps-9 text-sm shadow-xs sm:pe-20',
+          'focus-ring h-12 w-full text-ellipsis rounded-xl bg-card ps-11 text-sm shadow-sm inset-ring inset-ring-border/70 sm:pe-20',
           value ? 'pe-12' : 'pe-3',
-          'transition-colors placeholder:text-muted-foreground focus-visible:border-ring sm:h-10',
+          'transition-shadow placeholder:text-muted-foreground sm:h-10.5',
           '[&::-webkit-search-cancel-button]:hidden'
         )}
       />
@@ -60,7 +60,7 @@ export default function SearchInput({ value, onChange, placeholder, className, a
           </button>
         ) : autoFocusHotkey ? (
           // ltr: a shortcut reads Ctrl K in either language, never K Ctrl
-          <kbd dir="ltr" className="pointer-events-none hidden select-none items-center gap-0.5 rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[0.6875rem] font-medium text-muted-foreground sm:flex">
+          <kbd dir="ltr" className="pointer-events-none hidden select-none items-center gap-0.5 rounded-xs bg-field px-2 py-0.5 font-sans text-[0.6875rem] font-medium text-muted-foreground sm:flex">
             <span>{/Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl'}</span>K
           </kbd>
         ) : null}

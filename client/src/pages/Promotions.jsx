@@ -6,40 +6,42 @@ import { SECTIONS, api } from '../api';
 import { usePerms } from '../auth';
 import { useFetch } from '../hooks';
 import { avatarName, branchName, fmtDate, memberName } from '../utils';
+import { fmtMonth } from '../lib/treasury';
+import DatePicker from '../components/DatePicker';
 import ExportPdfButton from '../components/ExportPdfButton';
 import FilterSelect from '../components/FilterSelect';
+import { PickBox } from '../components/MemberBulkBar';
 import { MissingBirthDates } from '../components/MissingBirthDates';
 import {
   Avatar,
-  Badge,
   Button,
   Card,
+  ChipRow,
+  DayMark,
+  DetailSheet,
   Dialog,
-  Field,
-  Input,
-  Label,
-  SegmentedControl,
-  Textarea,
   EmptyState,
   ErrorState,
+  Field,
+  ITEM_LINE,
+  Label,
+  MetaParts,
   PageHeader,
+  SegmentedControl,
+  SheetTabs,
   Skeleton,
-  Table,
-  Td,
-  Th,
+  Textarea,
   cn,
   useConfirm,
   useToast,
   IconAlert,
   IconArchive,
-  IconArchiveRestore,
   IconArrow,
   IconAward,
   IconCalendar,
   IconShield,
   IconTrendingUp,
   IconUserCheck,
-  IconUsers,
   IconX,
 } from '../components/ui';
 
@@ -61,47 +63,30 @@ const familyName = (m) => `${m.last_name || ''} ${m.first_name || ''}`;
  * A عنصر's name: a link to his file for who reads the عناصر. promotions.read alone does
  * not open that file — the link would end on «not found» — so the name stays plain text.
  */
-function MemberLink({ canOpen, to, className, children, ...rest }) {
-  if (canOpen)
+function MemberLink({ canOpen, to, className, children }) {
+  // dir="auto": a Latin name in the Arabic UI keeps its own order
+  const name = cn(
+    'inline-block max-w-full text-[1.0625rem] font-medium leading-snug [overflow-wrap:anywhere] sm:text-[0.9375rem]',
+    className
+  );
+  if (!canOpen)
     return (
-      <Link to={to} className={className} {...rest}>
+      <span dir="auto" className={name}>
         {children}
-      </Link>
+      </span>
     );
   return (
-    <span className={cn(className, 'pointer-events-none no-underline')} {...rest}>
+    <Link
+      to={to}
+      dir="auto"
+      // The ::before takes the line of text to a thumb's 44px
+      className={cn(
+        'focus-ring relative rounded-sm before:absolute before:inset-x-0 before:-inset-y-3 before:content-[""] hover:text-primary hover:underline sm:before:content-none',
+        name
+      )}
+    >
       {children}
-    </span>
-  );
-}
-
-/** A section's count, in the same pill as the tab counts. */
-function Count({ value }) {
-  return (
-    <span className="min-w-6 rounded-full bg-secondary px-1.5 py-px text-center text-xs font-medium tabular-nums text-muted-foreground">
-      {value}
-    </span>
-  );
-}
-
-/**
- * The native box in a 44px hit area — at 18px it is no target for a thumb. The
- * negative margin hands the extra room back, so the row keeps its rhythm.
- */
-function PickBox({ checked, indeterminate = false, onChange, label }) {
-  return (
-    <label className="-m-3 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
-      <input
-        type="checkbox"
-        checked={checked}
-        // «Some picked» exists only as a DOM property, never as an attribute
-        ref={(el) => {
-          if (el) el.indeterminate = indeterminate;
-        }}
-        onChange={onChange}
-        aria-label={label}
-      />
-    </label>
+    </Link>
   );
 }
 
@@ -109,15 +94,15 @@ function PickBox({ checked, indeterminate = false, onChange, label }) {
  * «Louveteaux → Scouts». The arrow is only drawn: a screen reader hears the
  * sentence rather than «right arrow», which in Arabic would point the wrong way.
  */
-function Transition({ from, to }) {
+function Transition({ from, to, struck = false }) {
   const { t } = useTranslation();
   return (
     <>
       <span className="sr-only">{t('promotion.transition', { from, to })}</span>
-      <span aria-hidden="true" className="inline-flex min-w-0 items-center gap-1.5">
-        <bdi className="min-w-0 truncate">{from}</bdi>
-        <IconArrow className="h-3.5 w-3.5 rtl:rotate-180" />
-        <bdi className="min-w-0 truncate font-medium text-foreground">{to}</bdi>
+      <span aria-hidden="true" className={cn('inline-flex flex-wrap items-center gap-x-1.5', struck && 'line-through')}>
+        <bdi>{from}</bdi>
+        <IconArrow className="size-3.5 shrink-0 text-muted-foreground rtl:rotate-180" />
+        <bdi className={struck ? undefined : 'text-foreground'}>{to}</bdi>
       </span>
     </>
   );
@@ -183,6 +168,13 @@ export default function Promotions() {
   const seasons = [...new Set(branchHistory.map((h) => scoutYearOf(h.promoted_at)))].sort().reverse();
   const shownSeason = seasons.includes(season) ? season : '';
   const historyList = branchHistory.filter((h) => !shownSeason || scoutYearOf(h.promoted_at) === shownSeason);
+  // Newest first, as the server sends them, month by month
+  const months = [];
+  for (const h of historyList) {
+    const key = h.promoted_at.slice(0, 7);
+    if (months.at(-1)?.key !== key) months.push({ key, rows: [] });
+    months.at(-1).rows.push(h);
+  }
   const branchList = branches.data || [];
   const pickedIds = pickable.filter((p) => picked.has(p.id)).map((p) => p.id);
   const allPicked = pickable.length > 0 && pickedIds.length === pickable.length;
@@ -347,45 +339,48 @@ export default function Promotions() {
     }
   }
 
-  // Une promotion annulée reste visible, barrée et marquée « annulée »
-  const reversedBadge = (h) =>
-    h.reversed_at ? (
-      <Badge
-        variant="destructive"
-        title={[t('promotion.reversedOn', { date: fmtDate(h.reversed_at.slice(0, 10)) }), h.reversal_reason]
-          .filter(Boolean)
-          .join(' · ')}
-      >
-        {t('promotion.reversed')}
-      </Badge>
-    ) : null;
-  const reverseButton = (h, className) =>
-    editable && h.reversible ? (
-      <Button
-        size="sm"
-        variant="ghost"
-        className={cn('text-muted-foreground', className)}
-        disabled={!!busy}
-        onClick={() => setReversing({ h, reason: '' })}
-        aria-label={t('promotion.reverseOne', { name: memberName(h) })}
-      >
-        <IconArchiveRestore />
-        {t('promotion.reverse')}
-      </Button>
-    ) : null;
-  const anyReversible = editable && historyList.some((h) => h.reversible);
+  // Une promotion annulée reste visible, barrée, avec sa date et son motif
+  const reversedParts = (h) =>
+    h.reversed_at
+      ? [
+          <span className="font-semibold text-destructive">
+            {t('promotion.reversedOn', { date: fmtDate(h.reversed_at.slice(0, 10)) })}
+          </span>,
+          h.reversal_reason,
+        ]
+      : [];
 
-  // «مطالب X/Y (Z %)» — the badge says whether the فرقة's threshold is reached
+  // «مطالب X/Y (Z %)», in colour under the فرقة's threshold
   const progressOf = (p) =>
-    p.total ? (
-      <Badge variant={p.ready ? 'success' : 'warning'} title={t('matalib.thresholdOf', { pct: p.threshold })}>
+    p.total > 0 && (
+      <span title={t('matalib.thresholdOf', { pct: p.threshold })} className={p.ready ? undefined : 'font-semibold text-warning'}>
         {t('matalib.progress', { earned: p.earned_count, total: p.total, pct: p.pct })}
-      </Badge>
-    ) : null;
+      </span>
+    );
+
+  // On a phone the فرق with someone to promote come first in the row of chips
+  const waiting = new Map();
+  for (const p of pending.data || []) waiting.set(p.current_branch.id, (waiting.get(p.current_branch.id) || 0) + 1);
+  const chips = branchList
+    .map((b) => ({ value: String(b.id), label: branchName(b, lang), count: pending.data && (waiting.get(b.id) || 0) }))
+    .sort((a, b) => !a.count - !b.count);
+
+  const pickAll = canPick && pickable.length > 1 && (
+    <PickBox
+      checked={allPicked}
+      indeterminate={pickedIds.length > 0 && !allPicked}
+      onChange={toggleAll}
+      label={t('promotion.selectAll', { count: pickable.length })}
+    />
+  );
 
   return (
-    <div className="space-y-6">
-      <PageHeader beside title={t('promotion.title')} description={t('promotion.subtitle')}>
+    <div className="space-y-3.5 sm:space-y-4">
+      <PageHeader
+        beside
+        title={t('promotion.title')}
+        description={inBranch.length > 0 ? t('promotion.pendingCount', { count: inBranch.length }) : t('promotion.subtitle')}
+      >
         {pendingList.length > 0 && (
           // الفرقة رقمًا في الرابط، و 0 تعني كل الفرق — الورقة تُبنى من نفس
           // القائمة المعروضة هنا، بنفس الفلتر
@@ -393,38 +388,28 @@ export default function Promotions() {
         )}
       </PageHeader>
 
-      {/* فلتر واحد: الفرقة التي يغادرها العنصر — يحكم القائمتين معًا، الانتظار و السجل.
-          On a phone the reset is a bare ✕ beside the select: with its full label it
-          wrapped to a line of its own, under a select that already fills the width. */}
-      <div className="flex items-center gap-2">
+      {/* فلتر واحد: الفرقة التي يغادرها العنصر — يحكم القائمتين معًا، الانتظار و السجل */}
+      <ChipRow
+        className="sm:hidden"
+        label={t('member.branch')}
+        value={String(branch)}
+        onChange={pickBranch}
+        options={[{ value: '', label: t('member.tabAll'), count: pending.data?.length }, ...chips]}
+      />
+      <div className="flex flex-wrap items-center gap-2">
         <FilterSelect
           value={branch}
           onChange={pickBranch}
           allLabel={t('member.allBranches')}
           ariaLabel={t('member.branch')}
-          className="min-w-0 flex-1 sm:w-auto sm:min-w-48 sm:flex-none"
+          className="hidden w-auto min-w-52 rounded-xl sm:flex sm:h-10.5"
           icon={<IconShield className="opacity-60" />}
           options={branchList.map((b) => ({ value: b.id, label: branchName(b, lang) }))}
         />
-        {branch && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => pickBranch('')}
-            aria-label={t('common.clearFilters')}
-            className="w-11 px-0 sm:w-auto sm:px-3"
-          >
-            <IconX />
-            <span className="hidden sm:inline">{t('common.clearFilters')}</span>
-          </Button>
-        )}
-      </div>
-
-      {/* Âge compté aujourd'hui, ou au 31 août : préparer les ترفيعات de la rentrée */}
-      <div className="space-y-1.5">
+        {/* Âge compté aujourd'hui, ou au 31 août : préparer les ترفيعات de la rentrée */}
         <SegmentedControl
           label={t('promotion.asOf')}
-          className="flex w-full sm:w-auto"
+          className="flex w-full sm:w-auto sm:min-w-80"
           value={asOf}
           onChange={(v) => {
             setAsOf(v);
@@ -435,123 +420,143 @@ export default function Promotions() {
             { value: 'yearEnd', label: t('promotion.asOfYearEnd') },
           ]}
         />
+        {branch && (
+          <Button variant="ghost" size="sm" onClick={() => pickBranch('')} className="hidden sm:inline-flex">
+            <IconX />
+            {t('common.clearFilters')}
+          </Button>
+        )}
         {asOf === 'yearEnd' && (
-          <p className="text-xs text-muted-foreground">{t('promotion.asOfYearEndHint', { date: fmtDate(yearEnd) })}</p>
+          <p className="basis-full text-[0.8125rem] leading-snug text-muted-foreground">
+            {t('promotion.asOfYearEndHint', { date: fmtDate(yearEnd) })}
+          </p>
         )}
       </div>
 
-      {/* Les عناصر déjà hors de la tranche d'âge de leur فرقة : la liste, à corriger */}
-      {anomalyCount > 0 && (
-        <Card className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
-          <IconAlert className="h-5 w-5 shrink-0 text-warning" />
-          <div className="min-w-40 flex-1">
-            <p className="text-sm font-medium">{t('promotion.anomaliesTitle')}</p>
-            <p className="text-xs text-muted-foreground">{t('promotion.anomaliesHint', { count: anomalyCount })}</p>
-          </div>
-          <Link
-            to={`/members?missing=age_range${branch ? `&branch=${branch}` : ''}`}
-            className="focus-ring inline-flex h-11 items-center rounded-lg border border-border bg-card px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground sm:h-8"
-          >
-            {t('promotion.anomaliesLink')}
-          </Link>
-        </Card>
-      )}
-
-      <Card>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3 sm:px-5">
-          {canPick && pickable.length > 1 && (
-            <PickBox
-              checked={allPicked}
-              indeterminate={pickedIds.length > 0 && !allPicked}
-              onChange={toggleAll}
-              label={t('promotion.selectAll', { count: pickable.length })}
-            />
-          )}
-          <h2 className="text-base font-semibold">{t('promotion.pending')}</h2>
-          {pendingList.length > 0 && <Count value={pendingList.length} />}
-          {/* A selection brings its own bar to the bottom: two «promote» buttons on
-              screen at once would compete for the same tap. A phone has no room for it
-              beside the title: it takes a full line of its own rather than floating
-              at the end of a half-empty one. */}
-          {editable && readyIds.length > 0 && pickedIds.length === 0 && (
-            <Button
-              variant="brand"
-              size="sm"
-              loading={busy === 'all'}
-              disabled={!!busy}
-              onClick={() => promote(readyIds, 'all')}
-              className="w-full sm:ms-auto sm:w-auto"
+      <DetailSheet aria-busy={pending.loading || history.loading || undefined}>
+        {/* Les عناصر déjà hors de la tranche d'âge de leur فرقة : la liste, à corriger */}
+        {anomalyCount > 0 && (
+          <Card className="overflow-hidden max-sm:-mt-5 max-sm:mb-0">
+            <Link
+              to={`/members?missing=age_range${branch ? `&branch=${branch}` : ''}`}
+              className="focus-ring flex min-h-14 items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/40 sm:px-5"
             >
-              {busy !== 'all' && <IconTrendingUp />}
-              {readyIds.length === pickable.length
-                ? t('promotion.promoteAll', { count: readyIds.length })
-                : t('matalib.promoteReady', { count: readyIds.length })}
-            </Button>
-          )}
-          {inBranch.length > 0 && readyCount < inBranch.length && (
-            <SegmentedControl
-              label={t('matalib.readiness')}
-              size="sm"
-              className="flex w-full"
-              columns={3}
-              value={readiness}
-              onChange={(v) => {
-                setReadiness(v);
-                setPicked(new Set());
-              }}
-              options={[
-                { value: '', label: `${t('matalib.all')} · ${inBranch.length}` },
-                { value: 'ready', label: `${t('matalib.ready')} · ${readyCount}` },
-                { value: 'below', label: `${t('matalib.below')} · ${inBranch.length - readyCount}` },
-              ]}
-            />
-          )}
-        </div>
+              <IconAlert className="size-5 shrink-0 text-warning" />
+              <span className="min-w-0 flex-1 text-[0.8125rem] leading-snug text-muted-foreground">
+                <span className="text-sm font-semibold text-foreground max-sm:block sm:me-2">{t('promotion.anomaliesTitle')}</span>
+                {t('promotion.anomaliesHint', { count: anomalyCount })}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-primary">
+                <span className="max-sm:sr-only">{t('promotion.anomaliesLink')}</span>
+                <IconArrow className="size-4 rtl:rotate-180" />
+              </span>
+            </Link>
+          </Card>
+        )}
 
-        {pending.error ? (
-          <div className="p-4 sm:p-5">
-            <ErrorState message={t('error.loadFailed')} onRetry={pending.reload} retryLabel={t('error.retry')} />
-          </div>
-        ) : pending.loading ? (
-          <div aria-hidden="true" className="divide-y divide-border">
-            {Array.from({ length: 3 }, (_, i) => (
-              <div key={i} className="flex items-center gap-3 px-4 py-3 sm:px-5">
-                {/* The box the loaded row will have, so the names do not shift when it lands */}
-                {canPick && <Skeleton className="mx-px h-4.5 w-4.5 shrink-0 rounded-sm" />}
-                <Skeleton className="h-10 w-10 shrink-0 rounded-full" />
-                <div className="flex-1 space-y-2">
-                  <Skeleton className="h-3.5 w-2/5" />
-                  <Skeleton className="h-3 w-14" />
+        <Card className="pb-1.5">
+          <h2 className="sr-only">{t('promotion.pending')}</h2>
+          {inBranch.length > 0 && (
+            <div className="flex flex-wrap items-center">
+              {/* A tab in use stays on screen, even in a فرقة where everyone is ready:
+                  hidden, it would go on emptying the list with no way back */}
+              {readyCount < inBranch.length || readiness ? (
+                <SheetTabs
+                  label={t('matalib.readiness')}
+                  className="min-w-0 flex-1 max-sm:basis-full"
+                  lead={pickAll}
+                  value={readiness}
+                  onChange={(v) => {
+                    setReadiness(v);
+                    setPicked(new Set());
+                  }}
+                  options={[
+                    { value: '', label: t('matalib.all'), count: inBranch.length },
+                    { value: 'ready', label: t('matalib.ready'), count: readyCount },
+                    { value: 'below', label: t('matalib.below'), count: inBranch.length - readyCount },
+                  ]}
+                />
+              ) : (
+                <div className="flex min-h-13 min-w-0 flex-1 items-center gap-3 px-4 pt-2 max-sm:basis-full sm:px-5">
+                  {pickAll}
+                  <p aria-hidden="true" className="text-[0.9375rem] font-semibold sm:text-sm">
+                    {t('promotion.pending')}
+                  </p>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : pendingList.length === 0 ? (
-          <EmptyState
-            icon={<IconUserCheck className="h-6 w-6" />}
-            title={branch ? t('promotion.noPendingInBranch', { branch: branchLabel }) : t('promotion.noPending')}
-            action={
-              branch ? (
-                <Button variant="outline" onClick={() => pickBranch('')}>
-                  {t('common.clearFilters')}
-                </Button>
-              ) : null
-            }
-          >
-            {branch ? t('promotion.noPendingInBranchHint') : t('promotion.noPendingHint')}
-          </EmptyState>
-        ) : (
-          <div className="divide-y divide-border">
-            {groups.map((g) => (
-              <div key={g.key}>
-                <h3
-                  id={`promo-${g.key}`}
-                  className="flex items-center gap-3 bg-muted/40 px-4 py-2 text-xs text-muted-foreground sm:px-5"
-                >
-                  <Transition from={branchName(g.from, lang)} to={branchName(g.to, lang)} />
-                  <span className="ms-auto tabular-nums">{g.items.length}</span>
-                </h3>
-                <ul aria-labelledby={`promo-${g.key}`} className="divide-y divide-border border-t border-border">
+              )}
+              {/* A selection brings its own bar to the bottom: two «promote» buttons on
+                  screen at once would compete for the same tap. On a phone it takes a full
+                  line of its own rather than floating at the end of a half-empty one. */}
+              {editable && readyIds.length > 0 && pickedIds.length === 0 && (
+                <div className="px-4 pt-2 max-sm:basis-full sm:ps-0 sm:pe-5">
+                  <Button
+                    size="sm"
+                    loading={busy === 'all'}
+                    disabled={!!busy}
+                    onClick={() => promote(readyIds, 'all')}
+                    className="max-sm:w-full"
+                  >
+                    {busy !== 'all' && <IconTrendingUp />}
+                    {readyIds.length === pickable.length
+                      ? t('promotion.promoteAll', { count: readyIds.length })
+                      : t('matalib.promoteReady', { count: readyIds.length })}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {pending.error ? (
+            <div className="p-4 sm:p-5">
+              <ErrorState message={t('error.loadFailed')} onRetry={pending.reload} retryLabel={t('error.retry')} />
+            </div>
+          ) : pending.loading ? (
+            <div aria-hidden="true" className="px-4 pt-4 sm:px-5">
+              <Skeleton className="mb-2 h-3.5 w-36" />
+              {Array.from({ length: 4 }, (_, i) => (
+                <div key={i} className="flex items-center gap-3 py-3">
+                  {/* The box the loaded row will have, so the names do not shift when it lands */}
+                  {canPick && <Skeleton className="mx-px size-4.5 shrink-0 rounded-[4px]" />}
+                  <Skeleton className="size-10.5 shrink-0 rounded-full" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-3.5 w-2/5" />
+                    <Skeleton className="h-3 w-3/5" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : pendingList.length === 0 && inBranch.length > 0 ? (
+            <p className="px-4 py-6 text-sm text-muted-foreground sm:px-5">{t('memberForms.noMatch')}</p>
+          ) : pendingList.length === 0 ? (
+            <EmptyState
+              icon={<IconUserCheck className="h-6 w-6" />}
+              title={branch ? t('promotion.noPendingInBranch', { branch: branchLabel }) : t('promotion.noPending')}
+              action={
+                branch ? (
+                  <Button variant="outline" onClick={() => pickBranch('')}>
+                    {t('common.clearFilters')}
+                  </Button>
+                ) : null
+              }
+            >
+              {branch ? t('promotion.noPendingInBranchHint') : t('promotion.noPendingHint')}
+            </EmptyState>
+          ) : (
+            groups.map((g) => (
+              <section key={g.key} aria-labelledby={`promo-${g.key}`}>
+                <div className="flex items-baseline justify-between gap-3 px-4 pt-5 pb-1 sm:px-5">
+                  <h3 id={`promo-${g.key}`} className="text-sm font-semibold">
+                    <Transition from={branchName(g.from, lang)} to={branchName(g.to, lang)} />
+                    <span className="ms-2 text-[0.8125rem] font-normal tabular-nums text-muted-foreground">{g.items.length}</span>
+                  </h3>
+                  {/* The threshold belongs to the فرقة: said once here, not on every row */}
+                  {g.items[0].threshold > 0 && (
+                    <span className="shrink-0 text-[0.8125rem] tabular-nums text-muted-foreground">
+                      {t('matalib.thresholdOf', { pct: g.items[0].threshold })}
+                    </span>
+                  )}
+                </div>
+                <ul className={canPick ? '[--line-start:6.375rem] sm:[--line-start:6.625rem]' : 'sm:[--line-start:4.625rem]'}>
                   {g.items.map((p) => {
                     const name = memberName(p);
                     const on = picked.has(p.id);
@@ -565,99 +570,235 @@ export default function Promotions() {
                         onClick={
                           rowPick
                             ? (e) => {
-                                if (e.target.closest('a, button, label') || window.getSelection()?.toString())
-                                  return;
+                                if (e.target.closest('a, button, label') || window.getSelection()?.toString()) return;
                                 togglePick(p.id);
                               }
                             : undefined
                         }
                         className={cn(
-                          'flex items-center gap-3 px-4 py-3 transition-colors sm:px-5',
+                          ITEM_LINE,
+                          'flex min-h-16 items-center gap-3 px-4 py-2 transition-colors sm:px-5',
                           rowPick && 'cursor-pointer',
-                          on && rowPick ? 'bg-accent/60' : rowPick && 'hover:bg-accent/40'
+                          on && rowPick ? 'bg-accent/70' : rowPick && 'hover:bg-accent/40'
                         )}
                       >
                         {rowPick && (
-                          <PickBox
-                            checked={on}
-                            onChange={() => togglePick(p.id)}
-                            label={t('promotion.selectOne', { name })}
-                          />
+                          <PickBox checked={on} onChange={() => togglePick(p.id)} label={t('promotion.selectOne', { name })} />
                         )}
                         {/* The box's room, kept empty: the names stay in one column */}
                         {canPick && !rowPick && <span aria-hidden="true" className="-m-3 h-11 w-11 shrink-0" />}
-                        <Avatar
-                          photo={p.photo}
-                          name={avatarName(p)}
-                          // Neutral initials, as on the عناصر list
-                          className="bg-secondary text-secondary-foreground"
-                        />
+                        <Avatar photo={p.photo} name={avatarName(p)} className="size-10.5" />
                         <div className="min-w-0 flex-1">
-                          {/* dir="auto": a Latin name in the Arabic UI keeps its own order.
-                              w-fit: the empty end of the line still ticks the row */}
-                          <MemberLink canOpen={canReadMembers}
-                            to={`/members/${p.id}`}
-                            dir="auto"
-                            className="focus-ring line-clamp-2 w-fit max-w-full rounded-sm text-[0.9375rem] font-medium leading-5 hover:text-primary hover:underline sm:text-sm"
-                          >
+                          <MemberLink canOpen={canReadMembers} to={`/members/${p.id}`}>
                             {name}
                           </MemberLink>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
-                            {t('common.age', { count: p.age })}
-                            {progressOf(p)}
-                            {p.upcoming && p.eligible_on && (
-                              <Badge variant="secondary">
-                                <IconCalendar className="h-3 w-3" />
-                                {t('promotion.eligibleOn', { date: fmtDate(p.eligible_on) })}
-                              </Badge>
-                            )}
-                          </div>
+                          <p className="mt-0.5 text-[0.8125rem] leading-snug tabular-nums text-muted-foreground">
+                            <MetaParts
+                              parts={[
+                                t('common.age', { count: p.age }),
+                                progressOf(p),
+                                p.upcoming && p.eligible_on && t('promotion.eligibleOn', { date: fmtDate(p.eligible_on) }),
+                              ]}
+                            />
+                          </p>
                         </div>
-                        {/* Phones act through the selection bar: two buttons on every row
-                            left the names a few letters wide */}
-                        {rowPick && (
-                          <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
-                            {canArchive && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                loading={busy === `archive-${p.id}`}
-                                disabled={!!busy}
-                                onClick={() => archive([p.id], `archive-${p.id}`)}
-                                aria-label={t('promotion.archiveOne', { name })}
-                                className="text-muted-foreground"
-                              >
-                                {busy !== `archive-${p.id}` && <IconArchive />}
-                                {t('promotion.archive')}
-                              </Button>
-                            )}
-                            {editable && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                loading={busy === p.id}
-                                disabled={!!busy}
-                                onClick={() => promote([p.id], p.id)}
-                                aria-label={t('promotion.promoteOne', { name })}
-                              >
-                                {t('promotion.promote')}
-                              </Button>
-                            )}
-                          </div>
+                        {/* On a phone the archive waits in the selection bar: with two buttons
+                            on every row the names were left a few letters wide */}
+                        {rowPick && canArchive && (
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            loading={busy === `archive-${p.id}`}
+                            disabled={!!busy}
+                            onClick={() => archive([p.id], `archive-${p.id}`)}
+                            aria-label={t('promotion.archiveOne', { name })}
+                            title={t('promotion.archive')}
+                            className="text-muted-foreground max-sm:hidden"
+                          >
+                            {busy !== `archive-${p.id}` && <IconArchive />}
+                          </Button>
+                        )}
+                        {rowPick && editable && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            loading={busy === p.id}
+                            disabled={!!busy}
+                            onClick={() => promote([p.id], p.id)}
+                            aria-label={t('promotion.promoteOne', { name })}
+                            className="shrink-0"
+                          >
+                            {t('promotion.promote')}
+                          </Button>
                         )}
                       </li>
                     );
                   })}
                 </ul>
-              </div>
-            ))}
-          </div>
+              </section>
+            ))
+          )}
+        </Card>
+
+        {/* Bug 8 : ceux que la liste ci-dessus ne peut pas voir */}
+        <MissingBirthDates branch={branch} />
+
+        {/* Bug 20 : طليعة d'âge à réajuster quand l'élément a vieilli */}
+        {realignList.length > 0 && (
+          <Card className="pb-1.5">
+            <div className="px-4 pt-4 sm:px-5 sm:pt-5">
+              <h2 className="text-[1.0625rem] font-semibold leading-snug">{t('promotion.realignTitle')}</h2>
+              <p className="mt-1 text-[0.8125rem] leading-snug text-muted-foreground">{t('promotion.realignHint')}</p>
+            </div>
+            {realignList.map((r) => {
+              const at = lang === 'ar' ? r.branch_name_ar : r.branch_name_fr;
+              return (
+                <section key={r.branch_id} aria-labelledby={`realign-${r.branch_id}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 pt-4 pb-1 sm:px-5">
+                    <h3 id={`realign-${r.branch_id}`} className="text-sm font-semibold">
+                      <bdi>{at}</bdi>
+                      <span className="ms-2 text-[0.8125rem] font-normal tabular-nums text-muted-foreground">{r.moves.length}</span>
+                    </h3>
+                    {realign.data?.can_apply && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        loading={busy === `realign-${r.branch_id}`}
+                        disabled={!!busy}
+                        onClick={() => applyRealign(r)}
+                        aria-label={t('promotion.realignOne', { branch: at })}
+                      >
+                        {t('promotion.realignApply', { count: r.moves.length })}
+                      </Button>
+                    )}
+                  </div>
+                  <ul className="sm:[--line-start:4.625rem]">
+                    {r.moves.map((m) => (
+                      <li key={m.id} className={cn(ITEM_LINE, 'flex min-h-15 items-center gap-3 px-4 py-2 sm:px-5')}>
+                        <Avatar photo={m.photo} name={avatarName(m)} className="size-10.5" />
+                        <div className="min-w-0 flex-1">
+                          <MemberLink canOpen={canReadMembers} to={`/members/${m.id}`}>
+                            {memberName(m)}
+                          </MemberLink>
+                          <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+                            <Transition from={m.from_group_name || t('branch.groupNone')} to={m.to_group_name} />
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </Card>
         )}
 
-        {/* شريط التأشير يلتصق بالأسفل، و فوق شريط التنقّل في الهاتف: لولا ذلك لاختفى
-            الزرّ تحته، و التأشير بلا زرّ ترفيع لا معنى له */}
-        {canPick && pickedIds.length > 0 && (
-          <div className="glass animate-fade-up sticky bottom-[var(--bottomnav-h)] z-10 flex items-center gap-1.5 rounded-b-2xl border-t border-border py-2 ps-1 pe-4 shadow-top sm:gap-2 sm:ps-3 sm:pe-5 lg:bottom-0">
+        <Card className="@container pb-1.5">
+          <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 pt-3 sm:px-5 sm:pt-4">
+            <h2 className="text-[1.0625rem] font-semibold leading-snug">
+              {t('promotion.history')}
+              {historyList.length > 0 && (
+                <span className="ms-2 text-[0.8125rem] font-normal tabular-nums text-muted-foreground">{historyList.length}</span>
+              )}
+            </h2>
+            {seasons.length > 1 && (
+              <FilterSelect
+                value={shownSeason}
+                onChange={setSeason}
+                allLabel={t('promotion.allSeasons')}
+                ariaLabel={t('promotion.season')}
+                className="w-full sm:w-auto sm:min-w-44"
+                icon={<IconCalendar className="opacity-60" />}
+                options={seasons.map((s) => ({ value: s, label: s }))}
+              />
+            )}
+          </div>
+
+          {history.error ? (
+            <div className="p-4 sm:p-5">
+              <ErrorState message={t('error.loadFailed')} onRetry={history.reload} retryLabel={t('error.retry')} />
+            </div>
+          ) : history.loading ? (
+            <div aria-hidden="true" className="px-4 pt-4 sm:px-5">
+              {Array.from({ length: 3 }, (_, i) => (
+                <div key={i} className="flex items-center gap-4 py-2.5">
+                  <Skeleton className="size-10 shrink-0 rounded-lg" />
+                  <Skeleton className="h-3.5 flex-1" />
+                </div>
+              ))}
+            </div>
+          ) : historyList.length === 0 ? (
+            <EmptyState icon={<IconAward className="h-6 w-6" />} title={t('promotion.noHistory')}>
+              {t('promotion.noHistoryHint')}
+            </EmptyState>
+          ) : (
+            months.map((m) => (
+              <section key={m.key} aria-labelledby={`history-${m.key}`}>
+                <h3 id={`history-${m.key}`} className="px-4 pt-5 pb-1 text-sm font-semibold sm:px-5">
+                  {fmtMonth(m.key, lang)}
+                </h3>
+                <ul className="[--line-start:4.5rem] sm:[--line-start:5rem]">
+                  {m.rows.map((h, i) => (
+                    <li key={h.id} className={cn(ITEM_LINE, 'flex min-h-15 items-center gap-3 px-4 py-2 sm:gap-4 sm:px-5')}>
+                      <DayMark iso={h.promoted_at} repeat={i > 0 && m.rows[i - 1].promoted_at === h.promoted_at} />
+                      <div className="min-w-0 flex-1 @3xl:grid @3xl:grid-cols-[20rem_minmax(0,1fr)] @3xl:items-center @3xl:gap-x-6">
+                        <div>
+                          <MemberLink
+                            canOpen={canReadMembers}
+                            to={`/members/${h.member_id}`}
+                            className={h.reversed_at && 'text-muted-foreground'}
+                          >
+                            {memberName(h)}
+                          </MemberLink>
+                        </div>
+                        <p className="text-[0.8125rem] leading-snug text-muted-foreground max-@3xl:mt-0.5">
+                          <MetaParts
+                            parts={[
+                              <Transition from={oldName(h)} to={newName(h)} struck={!!h.reversed_at} />,
+                              <span className="tabular-nums" title={h.matalib.join(', ')}>
+                                {matalibOf(h)}
+                              </span>,
+                              !!h.override && (
+                                <span className={cn(!h.reversed_at && 'font-semibold text-warning')}>
+                                  {t('matalib.override')}
+                                </span>
+                              ),
+                              !!h.override && h.override_reason,
+                              ...reversedParts(h),
+                            ]}
+                          />
+                        </p>
+                      </div>
+                      {editable && h.reversible && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="-me-3 shrink-0 text-muted-foreground"
+                          disabled={!!busy}
+                          onClick={() => setReversing({ h, reason: '' })}
+                          aria-label={t('promotion.reverseOne', { name: memberName(h) })}
+                        >
+                          {t('promotion.reverse')}
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))
+          )}
+        </Card>
+      </DetailSheet>
+
+      {/* شريط التأشير يلتصق بالأسفل، و يأخذ في الهاتف مكان شريط التنقّل (index.css): شريط
+          واحد تحت الإبهام، و التأشير بلا زرّ ترفيع ظاهر لا معنى له */}
+      {canPick && pickedIds.length > 0 && (
+        <div
+          data-dock=""
+          className="z-10 max-lg:pointer-events-none max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:px-3 max-lg:pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] lg:sticky lg:bottom-3"
+        >
+          <div aria-hidden="true" className="absolute inset-x-0 -top-6 bottom-0 -z-10 bg-linear-to-t from-(--bar-fade) from-55% to-transparent lg:hidden" />
+          <div className="glass animate-fade-up pointer-events-auto flex items-center gap-1.5 rounded-2xl border border-border py-2 ps-1 pe-2 shadow-lg sm:gap-2 sm:ps-3 sm:pe-3">
             <Button
               variant="ghost"
               size="icon-sm"
@@ -668,7 +809,7 @@ export default function Promotions() {
             >
               <IconX />
             </Button>
-            <span role="status" className="min-w-0 flex-1 truncate text-sm font-medium">
+            <span role="status" className="min-w-0 flex-1 text-sm font-medium leading-snug">
               {t('promotion.selected', { count: pickedIds.length })}
             </span>
             {/* The count is said once, at the start; the buttons stay short enough
@@ -689,7 +830,6 @@ export default function Promotions() {
             {editable && (
               <Button
                 size="sm"
-                variant="brand"
                 loading={busy === 'picked'}
                 disabled={!!busy}
                 onClick={() => promote(pickedIds, 'picked')}
@@ -700,215 +840,8 @@ export default function Promotions() {
               </Button>
             )}
           </div>
-        )}
-      </Card>
-
-      {/* Bug 8 : ceux que la liste ci-dessus ne peut pas voir */}
-      <MissingBirthDates branch={branch} />
-
-      {/* Bug 20 : طليعة d'âge à réajuster quand l'élément a vieilli */}
-      {realignList.length > 0 && (
-        <Card>
-          <div className="border-b border-border px-4 py-3 sm:px-5">
-            <h2 className="flex items-center gap-2 text-base font-semibold">
-              <IconUsers className="h-4 w-4 text-muted-foreground" />
-              {t('promotion.realignTitle')}
-            </h2>
-            <p className="mt-0.5 text-sm text-muted-foreground">{t('promotion.realignHint')}</p>
-          </div>
-          <div className="divide-y divide-border">
-            {realignList.map((r) => (
-              <div key={r.branch_id}>
-                <div className="flex flex-wrap items-center gap-2 bg-muted/40 px-4 py-2 sm:px-5">
-                  <bdi className="text-sm font-medium">{lang === 'ar' ? r.branch_name_ar : r.branch_name_fr}</bdi>
-                  <Count value={r.moves.length} />
-                  {realign.data?.can_apply && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="ms-auto"
-                      loading={busy === `realign-${r.branch_id}`}
-                      disabled={!!busy}
-                      onClick={() => applyRealign(r)}
-                      aria-label={t('promotion.realignOne', {
-                        branch: lang === 'ar' ? r.branch_name_ar : r.branch_name_fr,
-                      })}
-                    >
-                      {t('promotion.realignApply', { count: r.moves.length })}
-                    </Button>
-                  )}
-                </div>
-                <ul className="divide-y divide-border border-t border-border">
-                  {r.moves.map((m) => (
-                    <li key={m.id} className="flex items-center gap-3 px-4 py-2.5 sm:px-5">
-                      <Avatar
-                        photo={m.photo}
-                        name={avatarName(m)}
-                        className="h-8 w-8 bg-secondary text-secondary-foreground"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <MemberLink canOpen={canReadMembers}
-                          to={`/members/${m.id}`}
-                          dir="auto"
-                          className="focus-ring line-clamp-1 w-fit max-w-full rounded-sm text-sm font-medium hover:text-primary hover:underline"
-                        >
-                          {memberName(m)}
-                        </MemberLink>
-                        <div className="mt-0.5 flex min-w-0 text-xs text-muted-foreground">
-                          <Transition from={m.from_group_name || t('branch.groupNone')} to={m.to_group_name} />
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      <Card className="@container">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3 sm:px-5">
-          <h2 className="text-base font-semibold">{t('promotion.history')}</h2>
-          {historyList.length > 0 && <Count value={historyList.length} />}
-          {seasons.length > 1 && (
-            <FilterSelect
-              value={shownSeason}
-              onChange={setSeason}
-              allLabel={t('promotion.allSeasons')}
-              ariaLabel={t('promotion.season')}
-              className="w-full sm:ms-auto sm:w-auto sm:min-w-44"
-              icon={<IconCalendar className="opacity-60" />}
-              options={seasons.map((s) => ({ value: s, label: s }))}
-            />
-          )}
         </div>
-
-        {history.error ? (
-          <div className="p-4 sm:p-5">
-            <ErrorState message={t('error.loadFailed')} onRetry={history.reload} retryLabel={t('error.retry')} />
-          </div>
-        ) : history.loading ? (
-          <div aria-hidden="true" className="divide-y divide-border">
-            {Array.from({ length: 3 }, (_, i) => (
-              <div key={i} className="flex items-center gap-4 px-4 py-3.5 sm:px-5">
-                <Skeleton className="h-3.5 w-20" />
-                <Skeleton className="h-3.5 flex-1" />
-              </div>
-            ))}
-          </div>
-        ) : historyList.length === 0 ? (
-          <EmptyState icon={<IconAward className="h-6 w-6" />} title={t('promotion.noHistory')}>
-            {t('promotion.noHistoryHint')}
-          </EmptyState>
-        ) : (
-          <>
-            {/* Narrow cards: one stacked row per promotion */}
-            <ul className="divide-y divide-border @xl:hidden">
-              {historyList.map((h) => (
-                <li key={h.id} className="px-4 py-3 sm:px-5">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <MemberLink canOpen={canReadMembers}
-                      to={`/members/${h.member_id}`}
-                      dir="auto"
-                      className="focus-ring min-w-0 rounded-sm font-medium hover:text-primary hover:underline"
-                    >
-                      {memberName(h)}
-                    </MemberLink>
-                    <span
-                      className={cn('shrink-0 text-xs tabular-nums text-muted-foreground', h.reversed_at && 'line-through')}
-                    >
-                      {fmtDate(h.promoted_at)}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-                    <Transition from={oldName(h)} to={newName(h)} />
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums" title={h.matalib.join(', ')}>
-                      {matalibOf(h)}
-                    </span>
-                    {!!h.override && (
-                      <Badge variant="warning" title={h.override_reason || undefined}>
-                        {t('matalib.override')}
-                      </Badge>
-                    )}
-                    {reversedBadge(h)}
-                  </div>
-                  {!!h.override && h.override_reason && (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {t('matalib.overrideReason')}: <bdi>{h.override_reason}</bdi>
-                    </p>
-                  )}
-                  {reverseButton(h, '-ms-2 mt-1')}
-                </li>
-              ))}
-            </ul>
-
-            <Table className="hidden @xl:block">
-              <thead className="border-b border-border bg-muted/40">
-                <tr>
-                  <Th className="ps-4 sm:ps-5">{t('common.date')}</Th>
-                  <Th>{t('promotion.member')}</Th>
-                  <Th>{t('promotion.oldBranch')}</Th>
-                  <Th>{t('promotion.newBranch')}</Th>
-                  <Th className={cn('text-end', !anyReversible && 'pe-4 sm:pe-5')}>{t('session.requirementsShort')}</Th>
-                  {anyReversible && (
-                    <Th className="pe-4 sm:pe-5">
-                      <span className="sr-only">{t('promotion.reverse')}</span>
-                    </Th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {historyList.map((h) => {
-                  const total = totals.get(h.old_branch_id);
-                  return (
-                    <tr key={h.id} className="transition-colors hover:bg-accent/40">
-                      <Td
-                        className={cn(
-                          'whitespace-nowrap ps-4 tabular-nums text-muted-foreground sm:ps-5',
-                          h.reversed_at && 'line-through'
-                        )}
-                      >
-                        {fmtDate(h.promoted_at)}
-                      </Td>
-                      <Td>
-                        <MemberLink canOpen={canReadMembers}
-                          to={`/members/${h.member_id}`}
-                          dir="auto"
-                          className="focus-ring rounded-sm font-medium hover:text-primary hover:underline"
-                        >
-                          {memberName(h)}
-                        </MemberLink>
-                      </Td>
-                      <Td className="text-muted-foreground">
-                        <bdi>{oldName(h)}</bdi>
-                      </Td>
-                      <Td>
-                        <bdi>{newName(h)}</bdi>
-                      </Td>
-                      <Td
-                        className={cn('whitespace-nowrap text-end tabular-nums', !anyReversible && 'pe-4 sm:pe-5')}
-                        title={h.matalib.join(', ')}
-                      >
-                        {h.reversed_at && <span className="me-2">{reversedBadge(h)}</span>}
-                        {!!h.override && (
-                          <Badge variant="warning" className="me-2" title={h.override_reason || undefined}>
-                            {t('matalib.override')}
-                          </Badge>
-                        )}
-                        {h.matalib.length}
-                        {total ? <span className="text-muted-foreground"> / {total}</span> : null}
-                      </Td>
-                      {anyReversible && <Td className="pe-4 text-end sm:pe-5">{reverseButton(h)}</Td>}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </Table>
-          </>
-        )}
-      </Card>
+      )}
 
       <Dialog
         open={!!override}
@@ -921,73 +854,16 @@ export default function Promotions() {
                 count: override?.ids.length || 0,
               })
         }
-      >
-        {override && (
-          <form onSubmit={confirmOverride} className="space-y-4">
-            {/* «Promouvoir 12 éléments ?» says how many, not who: the names, with where
-                each one goes, before the button — the same list a قائد checks on paper */}
-            {override.below.length === 0 && override.ids.length > 1 && (
-              <ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-lg border border-border">
-                {pendingList
-                  .filter((p) => override.ids.includes(p.id))
-                  .map((p) => (
-                    <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-3 py-2 text-sm">
-                      <bdi className="min-w-0 truncate font-medium">{memberName(p)}</bdi>
-                      <span className="flex min-w-0 text-xs text-muted-foreground">
-                        <Transition from={branchName(p.current_branch, lang)} to={branchName(p.target_branch, lang)} />
-                      </span>
-                    </li>
-                  ))}
-              </ul>
-            )}
-            {override.below.length > 0 && (
-            <ul className="divide-y divide-border rounded-lg border border-border">
-              {override.below.map((p) => (
-                <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-                  <bdi className="min-w-0 truncate font-medium">{memberName(p)}</bdi>
-                  {progressOf(p)}
-                </li>
-              ))}
-            </ul>
-            )}
-            {override.below.length > 0 && (
-              <div className="space-y-1.5">
-                <Label htmlFor="override-reason">{t('matalib.overrideReason')}</Label>
-                <Textarea
-                  id="override-reason"
-                  rows={3}
-                  required
-                  value={override.reason}
-                  onChange={(e) => setOverride((o) => ({ ...o, reason: e.target.value }))}
-                />
-              </div>
-            )}
-            <Field
-              label={t('promotion.effectiveDate')}
-              hint={t('promotion.effectiveDateHint')}
-              error={override.date > today() ? t('promotion.dateInFuture') : null}
-            >
-              {(p) => (
-                <Input
-                  {...p}
-                  type="date"
-                  required
-                  max={today()}
-                  value={override.date}
-                  onChange={(e) => setOverride((o) => ({ ...o, date: e.target.value }))}
-                />
-              )}
-            </Field>
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button type="button" variant="outline" onClick={() => setOverride(null)}>
+        footer={
+          override && (
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setOverride(null)}>
                 {t('common.cancel')}
               </Button>
               <Button
                 type="submit"
-                variant="brand"
-                disabled={
-                  (override.below.length > 0 && !override.reason.trim()) || !override.date || override.date > today()
-                }
+                form="promotion-form"
+                disabled={(override.below.length > 0 && !override.reason.trim()) || !override.date || override.date > today()}
               >
                 <IconTrendingUp />
                 {override.below.length
@@ -995,6 +871,67 @@ export default function Promotions() {
                   : t('promotion.promote')}
               </Button>
             </div>
+          )
+        }
+      >
+        {override && (
+          <form id="promotion-form" onSubmit={confirmOverride} className="space-y-4">
+            {/* «Promouvoir 12 éléments ?» says how many, not who: the names, with where
+                each one goes, before the button — the same list a قائد checks on paper */}
+            {override.below.length === 0 && (
+              <ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-xl bg-field px-4">
+                {pendingList
+                  .filter((p) => override.ids.includes(p.id))
+                  .map((p) => (
+                    <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-2.5 text-[0.9375rem] leading-snug">
+                      <bdi className="font-medium">{memberName(p)}</bdi>
+                      <span className="text-[0.8125rem] text-muted-foreground">
+                        <Transition from={branchName(p.current_branch, lang)} to={branchName(p.target_branch, lang)} />
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            )}
+            {override.below.length > 0 && (
+              <>
+                <ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-xl bg-field px-4">
+                  {override.below.map((p) => (
+                    <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-2.5 text-[0.9375rem] leading-snug">
+                      <bdi className="font-medium">{memberName(p)}</bdi>
+                      <span className="text-[0.8125rem] tabular-nums text-muted-foreground">
+                        <MetaParts parts={[progressOf(p), t('matalib.thresholdOf', { pct: p.threshold })]} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="space-y-1.5">
+                  <Label htmlFor="override-reason">{t('matalib.overrideReason')}</Label>
+                  <Textarea
+                    id="override-reason"
+                    rows={3}
+                    required
+                    value={override.reason}
+                    onChange={(e) => setOverride((o) => ({ ...o, reason: e.target.value }))}
+                  />
+                </div>
+              </>
+            )}
+            <Field
+              label={t('promotion.effectiveDate')}
+              hint={t('promotion.effectiveDateHint')}
+              error={override.date > today() ? t('promotion.dateInFuture') : null}
+            >
+              {(p) => (
+                <DatePicker
+                  {...p}
+                  required
+                  clearable={false}
+                  max={today()}
+                  value={override.date}
+                  onChange={(e) => setOverride((o) => ({ ...o, date: e.target.value }))}
+                />
+              )}
+            </Field>
           </form>
         )}
       </Dialog>
@@ -1006,26 +943,28 @@ export default function Promotions() {
         description={
           reversing ? t('promotion.reverseHint', { name: memberName(reversing.h), branch: oldName(reversing.h) }) : ''
         }
-      >
-        {reversing && (
-          <form onSubmit={reverse} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="reverse-reason">{t('promotion.reverseReason')}</Label>
-              <Textarea
-                id="reverse-reason"
-                rows={2}
-                value={reversing.reason}
-                onChange={(e) => setReversing((r) => ({ ...r, reason: e.target.value }))}
-              />
-            </div>
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button type="button" variant="outline" onClick={() => setReversing(null)}>
+        footer={
+          reversing && (
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setReversing(null)}>
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" variant="destructive" loading={busy === `reverse-${reversing.h.id}`}>
+              <Button type="submit" form="reverse-form" variant="destructive" loading={busy === `reverse-${reversing.h.id}`}>
                 {t('promotion.reverseConfirm')}
               </Button>
             </div>
+          )
+        }
+      >
+        {reversing && (
+          <form id="reverse-form" onSubmit={reverse} className="space-y-1.5">
+            <Label htmlFor="reverse-reason">{t('promotion.reverseReason')}</Label>
+            <Textarea
+              id="reverse-reason"
+              rows={2}
+              value={reversing.reason}
+              onChange={(e) => setReversing((r) => ({ ...r, reason: e.target.value }))}
+            />
           </form>
         )}
       </Dialog>

@@ -7,12 +7,17 @@ import { fmtDate } from '../utils';
 
 const CalendarPanel = lazy(() => import('./CalendarPanel'));
 
+// Read as a title, opened as a list
+const headingSelect =
+  'w-auto shrink-0 gap-1 border-transparent bg-transparent px-2.5 text-[1.0625rem] font-semibold tracking-[-0.012em] hover:border-transparent hover:bg-accent focus-visible:border-transparent sm:h-9 sm:text-[0.9375rem]';
+
 /**
  * Single date field: shadcn Popover + react-day-picker, with month/year
  * dropdowns because birth dates are decades back and arrow-stepping is cruel.
  *
  * Speaks the native input API — `value` is an ISO date ('' = empty) and
  * `onChange` gets `{ target: { value } }` — so it drops into existing forms.
+ * `min` / `max`: the first and the last day that can be chosen, ISO dates too.
  */
 export default function DatePicker({
   id,
@@ -25,6 +30,8 @@ export default function DatePicker({
   clearable = true,
   fromYear,
   toYear,
+  min,
+  max,
   ...props
 }) {
   const { t, i18n } = useTranslation();
@@ -32,11 +39,17 @@ export default function DatePicker({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef(null);
   const thisYear = new Date().getFullYear();
-  const first = fromYear ?? thisYear - 90;
-  const last = toYear ?? thisYear + 5;
+  const minDay = toDate(min);
+  const maxDay = toDate(max);
+  const first = Math.max(fromYear ?? thisYear - 90, minDay?.getFullYear() ?? 0);
+  const last = Math.min(toYear ?? thisYear + 5, maxDay?.getFullYear() ?? 9999);
+  const startMonth = new Date(first, minDay?.getFullYear() === first ? minDay.getMonth() : 0, 1);
+  const endMonth = new Date(last, maxDay?.getFullYear() === last ? maxDay.getMonth() : 11, 1);
+  const within = (d) => (d < startMonth ? startMonth : d > endMonth ? endMonth : d);
+  const today = toISO(new Date());
 
   const selected = toDate(value);
-  const [month, setMonth] = useState(() => selected || new Date());
+  const [month, setMonth] = useState(() => selected || within(new Date()));
   // Follow the field when it is set from outside (edit form loading a record)
   useEffect(() => {
     const d = toDate(value);
@@ -47,7 +60,7 @@ export default function DatePicker({
     triggerRef.current?.removeAttribute('aria-invalid');
     onChange?.({ target: { value: iso, name, id } });
   };
-  const months = monthNames(isAr);
+  const months = monthNames(isAr, 'long');
   const years = Array.from({ length: last - first + 1 }, (_, i) => last - i);
 
   /* The month/year listboxes portal outside the popover, so their clicks read as
@@ -90,29 +103,34 @@ export default function DatePicker({
         </PopoverTrigger>
         <PopoverContent
           aria-label={t('common.pickDate')}
-          className="p-0"
           onPointerDownOutside={keepOpenForSelect}
           onFocusOutside={keepOpenForSelect}
           onInteractOutside={keepOpenForSelect}
         >
-          <div className="flex items-center gap-2 border-b border-border p-2">
+          {/* The month and the year are the calendar's own heading; its two arrows come and sit
+              at the end of this row (nav, below) */}
+          <div className="flex pe-22 sm:pe-18">
             <Select
               value={String(month.getMonth())}
-              onChange={(e) => setMonth(new Date(month.getFullYear(), Number(e.target.value), 1))}
+              onChange={(e) => setMonth(within(new Date(month.getFullYear(), Number(e.target.value), 1)))}
               aria-label={t('common.month')}
-              className="h-11 flex-1 sm:h-9"
+              className={cn(headingSelect, '[&_.truncate]:first-letter:uppercase')}
             >
               {months.map((m, i) => (
-                <option key={m} value={i}>
+                <option
+                  key={m}
+                  value={i}
+                  disabled={new Date(month.getFullYear(), i, 1) < startMonth || new Date(month.getFullYear(), i, 1) > endMonth}
+                >
                   {m}
                 </option>
               ))}
             </Select>
             <Select
               value={String(month.getFullYear())}
-              onChange={(e) => setMonth(new Date(Number(e.target.value), month.getMonth(), 1))}
+              onChange={(e) => setMonth(within(new Date(Number(e.target.value), month.getMonth(), 1)))}
               aria-label={t('common.year')}
-              className="h-11 w-24 sm:h-9 sm:w-28"
+              className={headingSelect}
             >
               {years.map((y) => (
                 <option key={y} value={y}>
@@ -121,22 +139,28 @@ export default function DatePicker({
               ))}
             </Select>
           </div>
-          <div className="p-2 sm:p-3">
-            <Suspense fallback={<Skeleton className="h-72 w-full min-w-60" />}>
-              <CalendarPanel
-                mode="single"
-                isAr={isAr}
-                month={month}
-                onMonthChange={setMonth}
-                selected={selected}
-                onSelect={pick}
-                startMonth={new Date(first, 0, 1)}
-                endMonth={new Date(last, 11, 31)}
-              />
-            </Suspense>
-          </div>
-          <div className="flex justify-between gap-2 border-t border-border p-2">
-            <Button variant="secondary" size="sm" onClick={() => pick(new Date())}>
+          <Suspense fallback={<Skeleton className="mt-2 h-72 w-full min-w-70" />}>
+            <CalendarPanel
+              mode="single"
+              isAr={isAr}
+              month={month}
+              onMonthChange={setMonth}
+              selected={selected}
+              onSelect={pick}
+              startMonth={startMonth}
+              endMonth={endMonth}
+              disabled={[minDay && { before: minDay }, maxDay && { after: maxDay }].filter(Boolean)}
+              classNames={{ month_caption: 'sr-only', nav: 'absolute end-0 bottom-full flex' }}
+            />
+          </Suspense>
+          <div className="flex justify-between gap-2 pt-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-primary"
+              disabled={(minDay && today < toISO(minDay)) || (maxDay && today > toISO(maxDay)) || false}
+              onClick={() => pick(new Date())}
+            >
               {t('common.today')}
             </Button>
             {clearable && value && (

@@ -1,39 +1,40 @@
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { usePerms } from '../auth';
 import { useFetch, useUrlField, useUrlFilters } from '../hooks';
-import { isFeminine, useSection } from '../section';
+import { useSection } from '../section';
 import { branchName, fmtAmount, todayISO } from '../utils';
-import {
-  EVENT_KINDS,
-  KIND_BADGE,
-  dayNumber,
-  eventPhase,
-  eventScopeLabels,
-  fmtDateRange,
-  fmtMonthShort,
-  signed,
-} from '../lib/events';
-import { fmtScore, scoreTone } from '../lib/evaluations';
+import { EVENT_KINDS, dayNumber, eventPhase, eventScopeLabels, fmtMonthShort, signed } from '../lib/events';
+import { fmtScore } from '../lib/evaluations';
 import EventFormDialog from '../components/EventForm';
-import { ReadinessBadge } from '../components/CampSafety';
+import { readinessFacts } from '../components/CampSafety';
+import FilterChips from '../components/FilterChips';
 import FilterSelect from '../components/FilterSelect';
 import SearchInput from '../components/SearchInput';
 import {
-  Badge,
   Button,
-  Card,
+  ChipRow,
   cn,
+  DayMark,
+  Dialog,
   EmptyState,
   ErrorState,
-  PageHeader,
-  Skeleton,
-  useToast,
-  IconFilter,
+  FilterButton,
+  HeaderAction,
   IconPlus,
+  IconShield,
   IconStar,
   IconTent,
+  ITEM_LINE,
+  Label,
+  ListSkeleton,
+  MetaParts,
+  PageHeader,
+  PageSheet,
+  Sep,
+  SheetTabs,
+  useToast,
 } from '../components/ui';
 
 // Ongoing first, then what is coming (nearest first), then the archive (latest first)
@@ -52,182 +53,175 @@ function yearOptions(today) {
   return Array.from({ length: 7 }, (_, i) => `${start - i}-${start - i + 1}`);
 }
 
-/** The filtered list in one line: how many, how many took part, and — for who sees it — the money */
-function Totals({ list, t, canFees }) {
-  const sum = (k) => list.reduce((n, e) => n + (e[k] || 0), 0);
-  const facts = [
-    t('event.totalEvents', { count: list.length }),
-    t('event.participantCount', { count: sum('participant_count') }),
-    canFees && t('event.totalCollected', { amount: fmtAmount(sum('collected')) }),
-    canFees && sum('outstanding') > 0 && t('event.totalOutstanding', { amount: fmtAmount(sum('outstanding')) }),
+const sum = (list, k) => list.reduce((n, e) => n + (e[k] || 0), 0);
+
+/** The line that places it: whose it is, what kind, until when, where, and who runs it */
+function whereParts(e, { t, lang, phase, branchList, bothSections }) {
+  // A فرقة with its طلائع can outgrow a phone row: it wraps inside its own part
+  const ink = (text) => <span className="font-medium whitespace-normal text-foreground">{text}</span>;
+  const named = eventScopeLabels(e, branchList, lang);
+  const days = dayNumber(e, e.end_date);
+  const today = todayISO();
+  // The head of the row gives the first day without its year: said here when it is not this one
+  const year = [e.start_date, e.end_date].some((d) => d.slice(0, 4) !== today.slice(0, 4)) && e.end_date.slice(0, 4);
+  const lastDay = [Number(e.end_date.slice(8, 10)), fmtMonthShort(e.end_date, lang), year].filter(Boolean).join(' ');
+  return [
+    ...(named.length ? named.map((b) => ink(b.label)) : [ink(t('event.wholeGroup'))]),
+    // All أقسام in one list: a فرقة can share its name with another قسم's (البراعم, Baraem), so
+    // whoever is not of الفتيان says which one it is, and so does a camp with no فرقة
+    bothSections && (!named.length || e.section !== 'M') && t(`section.${e.section}`),
+    t(`event.kind_${e.kind}`),
+    phase === 'ongoing' ? (
+      <span className="font-semibold text-success">
+        {t('event.todayIsDay', { n: dayNumber(e, today), total: days })}
+      </span>
+    ) : (
+      phase === 'upcoming' && (
+        <span className="font-medium text-foreground">{t('event.startsIn', { count: 1 - dayNumber(e, today) })}</span>
+      )
+    ),
+    days > 1 ? t('dashboard.agenda.until', { date: lastDay }) : year,
+    phase !== 'ongoing' && days > 1 && t('event.dayCount', { count: days }),
+    e.place?.trim(),
+    e.leader_name,
+  ];
+}
+
+// Whether money came in or went out for it: until then its row has no figures
+const moneyMoved = (e) => e.collected > 0 || e.expenses > 0 || e.donations > 0 || !!e.funded;
+
+/**
+ * Who took part, over how many sessions, the قادة's mark («★ 4,3/5»), and «Gratuit» for whoever
+ * sees the money. A zero is left out; that nobody is registered yet is said until the camp is
+ * over. The mark stays out while the reader still owes his own, the server hides the others'
+ * average from him until then.
+ */
+function peopleParts(e, { t, lang, over, canFees }) {
+  const mark = !e.eval?.pending && e.eval?.count > 0 ? e.eval.average : null;
+  return [
+    e.participant_count > 0 ? (
+      <span className="font-medium text-foreground">{t('event.participantCount', { count: e.participant_count })}</span>
+    ) : (
+      !over && t('event.noParticipants')
+    ),
+    e.session_count > 0 && t('event.sessionCount', { count: e.session_count }),
+    mark !== null && mark !== undefined && (
+      <span title={t('eval.listLabel', { count: e.eval.count })}>
+        <IconStar className="me-1 inline size-3.5 -translate-y-px" />
+        <span className="sr-only">{t('eval.listLabel', { count: e.eval.count })}</span>
+        <span dir="ltr">
+          <span className="font-medium text-foreground">{fmtScore(mark, lang)}</span>/5
+        </span>
+      </span>
+    ),
+    canFees && !e.fee && !e.expected && !moneyMoved(e) && t('event.free'),
   ].filter(Boolean);
+}
+
+/**
+ * What is still to do, in one line: before the camp what is missing to leave (E1), then what
+ * is left to collect and how many families to call (E2). «Prêt» once nothing is missing.
+ */
+function LeftToDo({ e, t, over, canFees }) {
+  const ready = over ? null : readinessFacts(t, e);
+  const left = [
+    e.eval?.pending && t('eval.toDo'),
+    ...(ready?.parts || []),
+    canFees && e.outstanding > 0 && (
+      <span>
+        {t('campFile.unpaidLine', { amount: fmtAmount(e.outstanding), count: e.unpaid_families || e.unpaid_count || 0 })}
+      </span>
+    ),
+  ].filter(Boolean);
+  if (!ready?.ready && !left.length) return null;
   return (
-    <p className="px-1 text-sm text-muted-foreground">
-      {facts.map((f, i) => (
-        <Fragment key={i}>
-          {i > 0 && ' · '}
-          <span className={cn('whitespace-nowrap tabular-nums', i === 3 && 'font-medium text-warning')}>{f}</span>
-        </Fragment>
-      ))}
+    <p className="mt-1 text-[0.8125rem] leading-snug font-semibold tabular-nums text-warning first-letter:uppercase">
+      {ready?.ready && (
+        <span className="text-success">
+          {t('safety.ready')}
+          {left.length > 0 && <Sep />}
+        </span>
+      )}
+      <MetaParts parts={left} />
     </p>
   );
 }
 
 /**
- * The money of one event at a glance: collected against expected, then what is left
- * with the donations and what the caisses gave (less what went back), once the
- * expenses are paid.
+ * The money of one event at the end of its row: how much of it came in, then what is left
+ * with the donations and what the caisses gave (less what went back), once the expenses are
+ * paid. While nothing came in, the line in amber already says what is expected.
  */
-function MoneyMeter({ e, t }) {
-  if (!e.expected && !e.expenses && !e.collected && !e.donations && !e.funded)
-    return <p className="text-xs text-muted-foreground">{t(e.fee ? 'event.noPaymentsYet' : 'event.free')}</p>;
-  const pct = e.expected ? Math.min(100, Math.round((100 * e.collected) / e.expected)) : null;
+function MoneyFigures({ e, t }) {
+  if (!moneyMoved(e)) return null;
+  const pct = e.collected > 0 && e.expected > 0 ? Math.min(100, Math.round((100 * e.collected) / e.expected)) : null;
   const balance = e.collected + e.donations + (e.funded || 0) - e.expenses;
+  const spent = e.expenses > 0 || e.donations > 0 || !!e.funded;
   // A cut amount is a wrong one: the line wraps between the figures, each kept whole
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
-          {t('event.collected')}{' '}
-          <span className="whitespace-nowrap font-medium tabular-nums text-foreground">
-            {fmtAmount(e.collected, { unit: !(e.expected > 0) })}
-          </span>
-          {e.expected > 0 && <span className="whitespace-nowrap tabular-nums"> / {fmtAmount(e.expected)}</span>}
-        </p>
-        {pct !== null && <span className="text-sm font-semibold tabular-nums">{pct}%</span>}
-      </div>
+    <div className="col-start-2 min-w-0 space-y-1.5 text-[0.8125rem] leading-snug text-muted-foreground sm:col-start-3">
       {pct !== null && (
-        <div className="flex h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-          {/* As on the camp's page: green once nothing is left to collect */}
-          <span className={e.outstanding > 0 ? 'bg-primary' : 'bg-success'} style={{ width: `${pct}%` }} />
+        <div className="flex items-center gap-3">
+          <span aria-hidden="true" className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-foreground/10">
+            <span className="block h-full rounded-e-full bg-primary" style={{ width: `${pct}%` }} />
+          </span>
+          <span dir="ltr" className="shrink-0 text-sm leading-none font-semibold tabular-nums text-foreground">
+            {pct}%
+          </span>
         </div>
       )}
-      {/* E2 : ce qui reste à encaisser, et combien de familles appeler */}
-      {e.outstanding > 0 && (
-        <p className="text-xs font-medium tabular-nums text-warning">
-          {t('campFile.unpaidLine', { amount: fmtAmount(e.outstanding), count: e.unpaid_families || e.unpaid_count || 0 })}
-        </p>
-      )}
-      {(e.expenses > 0 || e.donations > 0 || !!e.funded) && (
-        <p className="text-xs text-muted-foreground">
-          {t('event.balance')}{' '}
-          <span
-            dir="ltr"
-            className={cn('whitespace-nowrap font-medium tabular-nums', balance < 0 ? 'text-destructive' : 'text-success')}
-          >
-            {signed(balance)}
-          </span>
-        </p>
-      )}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 tabular-nums">
+        {e.collected > 0 && (
+          <p>
+            {t('event.collected')}{' '}
+            <span className="font-medium whitespace-nowrap text-foreground">
+              {fmtAmount(e.collected, { unit: !(e.expected > 0) })}
+            </span>
+            {e.expected > 0 && <span className="whitespace-nowrap"> / {fmtAmount(e.expected)}</span>}
+          </p>
+        )}
+        {spent && (
+          <p className="whitespace-nowrap sm:ms-auto">
+            {t('event.balance')}{' '}
+            <span dir="ltr" className={cn('font-medium', balance < 0 ? 'text-destructive' : 'text-foreground')}>
+              {signed(balance)}
+            </span>
+          </p>
+        )}
+      </div>
     </div>
   );
 }
 
-/**
- * The قادة's mark, among the row's badges: «★ 4,3/5». For a قائد who took part and has not
- * rated it yet, «À évaluer» instead — the server hides the others' average from him.
- */
-function EvalBadge({ e, t, lang }) {
-  const ev = e.eval;
-  if (!ev) return null;
-  if (ev.pending)
-    return (
-      <Badge variant="outline" className="border-primary/40 text-primary">
-        <IconStar className="h-3 w-3" />
-        {t('eval.toDo')}
-      </Badge>
-    );
-  if (!ev.count || ev.average === null) return null;
+function EventRow({ e, phase, lang, t, branchList, showMoney, bothSections }) {
+  const over = phase === 'past';
+  const people = peopleParts(e, { t, lang, over, canFees: showMoney });
   return (
-    <Badge variant="outline">
-      <IconStar className="h-3 w-3 text-muted-foreground" />
-      <span className="sr-only">{t('eval.listLabel', { count: ev.count })}</span>
-      <span dir="ltr" className={scoreTone(ev.average).text}>
-        {fmtScore(ev.average, lang)}
-        <span className="font-normal text-muted-foreground">/5</span>
-      </span>
-    </Badge>
-  );
-}
-
-function EventRow({ e, lang, t, branchList, showMoney, bothSections }) {
-  const days = dayNumber(e, e.end_date);
-  // The dates first, always there: digits only, so they stay un-isolated below
-  const meta = [
-    fmtDateRange(e.start_date, e.end_date),
-    days > 1 && t('event.dayCount', { count: days }),
-    e.place,
-    e.leader_name,
-  ].filter(Boolean);
-  const named = eventScopeLabels(e, branchList, lang);
-  return (
-    <li>
+    <li className={ITEM_LINE}>
       <Link
         to={`/events/${e.id}`}
         className={cn(
-          'focus-ring group grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-4 gap-y-3 px-4 py-4 transition-colors hover:bg-accent/40 sm:items-center sm:px-5',
-          showMoney ? 'sm:grid-cols-[3.25rem_minmax(0,1fr)_14rem]' : 'sm:grid-cols-[3.25rem_minmax(0,1fr)]'
+          'focus-ring grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-3 gap-y-2 px-4 py-3 transition-colors hover:bg-accent/40 sm:items-center sm:gap-x-4 sm:px-5',
+          // 21rem: «Encaissé 1 020 000 / 1 215 000 F» and its balance hold on one line
+          showMoney ? 'sm:grid-cols-[2.75rem_minmax(0,1fr)_19rem] xl:grid-cols-[2.75rem_minmax(0,1fr)_21rem]' : 'sm:grid-cols-[2.75rem_minmax(0,1fr)]'
         )}
       >
-        <div className="self-start text-center">
-          <span aria-hidden="true" className="block text-2xl font-semibold leading-none tabular-nums">
-            {Number(e.start_date.slice(8, 10))}
-          </span>
-          <span aria-hidden="true" className="mt-1 block text-xs text-muted-foreground">
-            {fmtMonthShort(e.start_date, lang)}
-          </span>
-        </div>
-
-        <div className="min-w-0 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="min-w-0 font-semibold [overflow-wrap:anywhere] group-hover:text-primary">
-              <bdi>{e.title}</bdi>
-            </span>
-            <Badge variant={KIND_BADGE[e.kind]}>{t(`event.kind_${e.kind}`)}</Badge>
-          </div>
-          {/* Wraps on a phone, where a cut place name is a lost one; one line from sm up.
-              A short fact stays whole and the dot holds on to the fact before it, like a
-              comma (no-break space), so the line breaks between two facts and never opens
-              on a lone «·». The
-              place and the قائد keep their own direction (an Arabic name on the French
-              screen); the dates stay in the line's, so the first day leads on both. */}
-          <p className="text-sm text-muted-foreground sm:truncate" title={meta.join(' · ')}>
-            {meta.map((m, i) => (
-              <Fragment key={i}>
-                {i > 0 && '\u00a0· '}
-                {i === 0 ? (
-                  <span className="whitespace-nowrap tabular-nums">{m}</span>
-                ) : (
-                  <bdi className={m.length <= 24 ? 'whitespace-nowrap' : undefined}>{m}</bdi>
-                )}
-              </Fragment>
-            ))}
+        <DayMark iso={e.start_date} sub="month" className="self-start pt-0.5" />
+        <div className={cn('min-w-0 sm:self-start', showMoney && !moneyMoved(e) && 'sm:col-span-2')}>
+          <p className="text-[1.0625rem] leading-snug font-medium [overflow-wrap:anywhere] sm:text-[0.9375rem]">
+            <bdi>{e.title}</bdi>
           </p>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {bothSections && <Badge variant={isFeminine(e.section) ? 'info' : 'outline'}>{t(`section.${e.section}`)}</Badge>}
-            {named.length ? (
-              // A فرقة with its طلائع can outgrow a phone row: it wraps inside the badge
-              named.map((b) => (
-                <Badge key={b.id} className="max-w-full whitespace-normal">
-                  {b.label}
-                </Badge>
-              ))
-            ) : (
-              <Badge variant="secondary">{t('event.wholeGroup')}</Badge>
-            )}
-            <Badge variant="outline">{t('event.participantCount', { count: e.participant_count })}</Badge>
-            <Badge variant="outline">{t('event.sessionCount', { count: e.session_count })}</Badge>
-            <EvalBadge e={e} t={t} lang={lang} />
-            {/* E1 : prêt à partir, tant que le camp n'est pas fini */}
-            {e.end_date >= todayISO() && <ReadinessBadge r={e} />}
-          </div>
+          <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+            <MetaParts parts={whereParts(e, { t, lang, phase, branchList, bothSections })} />
+          </p>
+          {people.length > 0 && (
+            <p className="mt-0.5 text-[0.8125rem] leading-snug tabular-nums text-muted-foreground">
+              <MetaParts parts={people} />
+            </p>
+          )}
+          <LeftToDo e={e} t={t} over={over} canFees={showMoney} />
         </div>
-
-        {showMoney && (
-          <div className="col-start-2 sm:col-start-3">
-            <MoneyMeter e={e} t={t} />
-          </div>
-        )}
+        {showMoney && <MoneyFigures e={e} t={t} />}
       </Link>
     </li>
   );
@@ -263,15 +257,17 @@ export default function Events() {
   const events = useFetch(`/events?${params}`);
   const branches = useFetch('/branches');
   const [creating, setCreating] = useState(false);
-  const [showFilters, setShowFilters] = useState(false);
-  const activeFilters = [kind, year, branchId, unpaidOnly].filter(Boolean).length;
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const refreshing = events.loading && !!events.data;
 
   const branchList = branches.data || [];
   // The فرق of the قسم on screen; both قسمان for an admin who sees both
   const branchOptions = branchList
     .filter((b) => !section || !b.section || b.section === section)
     .map((b) => ({ value: String(b.id), label: branchName(b, i18n.language) }));
-  const list = (events.data || []).filter((e) => !unpaidOnly || e.unpaid_count > 0);
+  const all = events.data || [];
+  const owing = all.filter((e) => e.unpaid_count > 0);
+  const list = unpaidOnly ? owing : all;
   const filtering = !!(sp.get('q') || kind || year || branchId || unpaidOnly);
   const today = todayISO();
   const groups = PHASES.map((phase) => {
@@ -280,156 +276,219 @@ export default function Events() {
     if (phase !== 'past') rows.reverse();
     return { phase, rows };
   }).filter((g) => g.rows.length > 0);
+  const people = sum(list, 'participant_count');
+  const collected = canFees ? sum(list, 'collected') : 0;
+  const outstanding = canFees ? sum(list, 'outstanding') : 0;
 
   const clear = () => {
     setQ('');
     patch({ q: '', kind: '', year: '', branch: '', pay: '' });
   };
+  const clearSheet = () => patch({ year: '', branch: '' });
+
+  const yearSelect = (className) => (
+    <FilterSelect
+      value={year}
+      onChange={(v) => patch({ year: v })}
+      allLabel={t('event.allYears')}
+      ariaLabel={t('event.scoutYear')}
+      className={className}
+      options={years.map((y) => ({ value: y, label: y }))}
+    />
+  );
+  const branchSelect = (className) =>
+    branchOptions.length > 1 && (
+      <FilterSelect
+        value={branchId}
+        onChange={(v) => patch({ branch: v })}
+        allLabel={t('event.allBranches')}
+        ariaLabel={t('event.branch')}
+        className={className}
+        icon={<IconShield className="opacity-60" />}
+        options={branchOptions}
+      />
+    );
+  // On a phone the two selects live in a sheet: what they narrow stays said under the search
+  const chips = [
+    year && { key: 'year', label: t('event.scoutYear'), value: year, isolate: true, clear: () => patch({ year: '' }) },
+    branchId && {
+      key: 'branch',
+      value: branchOptions.find((b) => b.value === branchId)?.label || t('event.branch'),
+      clear: () => patch({ branch: '' }),
+    },
+  ].filter(Boolean);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5 sm:space-y-4">
       <PageHeader
         title={t('event.title')}
-        description={filtering ? t('event.resultCount', { count: list.length }) : t('event.subtitle')}
+        description={
+          list.length > 0 ? (
+            <span className="tabular-nums">
+              <MetaParts
+                parts={[
+                  t('event.totalEvents', { count: list.length }),
+                  people > 0 && t('event.participantCount', { count: people }),
+                ]}
+              />
+            </span>
+          ) : (
+            '\u00a0'
+          )
+        }
+        beside
       >
         {editable && (
-          <Button variant="brand" onClick={() => setCreating(true)}>
-            <IconPlus />
-            {t('event.new')}
-          </Button>
+          <HeaderAction
+            variant="default"
+            icon={<IconPlus strokeWidth={2.25} />}
+            label={t('event.new')}
+            onClick={() => setCreating(true)}
+          />
         )}
       </PageHeader>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1 basis-0 sm:basis-64">
-          <SearchInput value={q} onChange={setQ} placeholder={t('event.searchPlaceholder')} />
-        </div>
-        {/* Phones: the four selects fold, as on the اجتماعات — open, they pushed the list
-            under the fold */}
-        <Button
-          variant={showFilters ? 'secondary' : 'outline'}
-          size="icon"
-          className="relative shrink-0 sm:hidden"
-          aria-expanded={showFilters}
-          aria-controls="event-filters"
-          aria-label={activeFilters > 0 ? `${t('session.filters')} (${activeFilters})` : t('session.filters')}
-          onClick={() => setShowFilters((v) => !v)}
-        >
-          <IconFilter />
-          {activeFilters > 0 && (
-            <span className="absolute -end-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[0.6875rem] font-bold text-primary-foreground">
-              {activeFilters}
-            </span>
-          )}
-        </Button>
-        <div
-          id="event-filters"
-          className={cn('w-full flex-wrap gap-2 max-sm:animate-reveal sm:contents', showFilters ? 'flex' : 'hidden')}
-        >
-          <FilterSelect
-            value={kind}
-            onChange={(v) => patch({ kind: v })}
-            allLabel={t('event.allKinds')}
-            ariaLabel={t('event.kind')}
-            className="w-full sm:w-auto sm:min-w-40"
-            options={EVENT_KINDS.map((k) => ({ value: k, label: t(`event.kind_${k}`) }))}
-          />
-          <FilterSelect
-            value={year}
-            onChange={(v) => patch({ year: v })}
-            allLabel={t('event.allYears')}
-            ariaLabel={t('event.scoutYear')}
-            className="w-full sm:w-auto sm:min-w-36"
-            options={years.map((y) => ({ value: y, label: y }))}
-          />
-          {branchOptions.length > 1 && (
-            <FilterSelect
-              value={branchId}
-              onChange={(v) => patch({ branch: v })}
-              allLabel={t('event.allBranches')}
-              ariaLabel={t('event.branch')}
-              className="w-full sm:w-auto sm:min-w-40"
-              options={branchOptions}
-            />
-          )}
-          {canFees && (
-            <FilterSelect
-              value={unpaidOnly ? 'unpaid' : ''}
-              onChange={(v) => patch({ pay: v })}
-              allLabel={t('event.allPayments')}
-              ariaLabel={t('event.payment')}
-              className="w-full sm:w-auto sm:min-w-40"
-              options={[{ value: 'unpaid', label: t('campFile.unpaidFilter') }]}
-            />
-          )}
-        </div>
+      <div className="flex items-center gap-2">
+        <SearchInput value={q} onChange={setQ} placeholder={t('event.searchPlaceholder')} className="min-w-0" />
+        <FilterButton
+          count={chips.length}
+          label={t('session.filters')}
+          className="sm:hidden"
+          onClick={() => setFiltersOpen(true)}
+        />
+        {yearSelect('hidden w-auto min-w-44 rounded-xl sm:flex sm:h-10.5')}
+        {branchSelect('hidden w-auto min-w-44 rounded-xl sm:flex sm:h-10.5')}
       </div>
+
+      <ChipRow
+        label={t('event.kind')}
+        value={kind}
+        onChange={(v) => patch({ kind: v })}
+        options={[
+          { value: '', label: t('event.allKinds') },
+          ...EVENT_KINDS.map((k) => ({ value: k, label: t(`event.kind_${k}`) })),
+        ]}
+      />
+      {chips.length > 0 && (
+        <div className="sm:hidden">
+          <FilterChips chips={chips} onClearAll={clearSheet} />
+        </div>
+      )}
 
       {events.error ? (
         <ErrorState message={t('error.loadFailed')} onRetry={events.reload} retryLabel={t('error.retry')} />
-      ) : events.loading ? (
-        <div className="space-y-3" aria-busy="true">
-          <Skeleton className="h-5 w-40" />
-          <Card className="divide-y divide-border">
-            {Array.from({ length: 3 }, (_, i) => (
-              <div key={i} className="flex gap-4 p-4">
-                <Skeleton className="h-10 w-10 shrink-0" />
-                <div className="flex-1 space-y-2">
-                  <Skeleton className="h-4 w-1/3" />
-                  <Skeleton className="h-3 w-1/2" />
-                </div>
-              </div>
-            ))}
-          </Card>
-        </div>
-      ) : list.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon={<IconTent className="h-6 w-6" />}
-            title={t(filtering ? 'common.noResults' : 'event.empty')}
-            action={
-              filtering ? (
-                <Button variant="outline" onClick={clear}>
-                  {t('common.clearFilters')}
-                </Button>
-              ) : editable ? (
-                <Button variant="brand" onClick={() => setCreating(true)}>
-                  <IconPlus />
-                  {t('event.new')}
-                </Button>
-              ) : null
-            }
-          >
-            {t(filtering ? 'common.noResultsHint' : 'event.emptyHint')}
-          </EmptyState>
-        </Card>
       ) : (
-        <div className="space-y-6">
-          <Totals list={list} t={t} canFees={canFees} />
-          {groups.map(({ phase, rows }) => (
-            <section key={phase} aria-labelledby={`phase-${phase}`} className="space-y-2">
-              <h2 id={`phase-${phase}`} className="px-1 text-base font-semibold">
-                {t(`event.phase_${phase}`)}
-              </h2>
-              <Card className="overflow-hidden">
-                <ul className="divide-y divide-border">
-                  {rows.map((e) => (
-                    <EventRow
-                      key={e.id}
-                      e={e}
-                      lang={i18n.language}
-                      t={t}
-                      branchList={branchList}
-                      showMoney={canFees}
-                      bothSections={!section}
-                    />
-                  ))}
-                </ul>
-              </Card>
-            </section>
-          ))}
-        </div>
+        <PageSheet aria-busy={events.loading || undefined} className="overflow-clip">
+          {canFees && (owing.length > 0 || unpaidOnly) && (
+            <SheetTabs
+              label={t('event.payment')}
+              value={unpaidOnly ? 'unpaid' : ''}
+              onChange={(v) => patch({ pay: v })}
+              options={[
+                { value: '', label: t('member.tabAll'), count: all.length },
+                { value: 'unpaid', label: t('campFile.unpaidFilter'), count: owing.length },
+              ]}
+            />
+          )}
+          {(collected > 0 || outstanding > 0) && (
+            <p className="px-4 pt-3 text-[0.8125rem] leading-snug tabular-nums text-muted-foreground sm:px-5">
+              <MetaParts
+                parts={[
+                  collected > 0 && t('event.totalCollected', { amount: fmtAmount(collected) }),
+                  outstanding > 0 && (
+                    <span className="font-medium text-warning">
+                      {t('event.totalOutstanding', { amount: fmtAmount(outstanding) })}
+                    </span>
+                  ),
+                ]}
+              />
+            </p>
+          )}
+          {!events.data ? (
+            <ListSkeleton rows={4} />
+          ) : list.length === 0 ? (
+            <EmptyState
+              icon={<IconTent className="h-6 w-6" />}
+              title={t(filtering ? 'common.noResults' : 'event.empty')}
+              action={
+                filtering ? (
+                  <Button variant="outline" onClick={clear}>
+                    {t('common.clearFilters')}
+                  </Button>
+                ) : editable ? (
+                  // Outline: the header's «Nouveau camp ou formation» stays the one filled action
+                  <Button variant="outline" onClick={() => setCreating(true)}>
+                    <IconPlus />
+                    {t('event.new')}
+                  </Button>
+                ) : null
+              }
+            >
+              {t(filtering ? 'common.noResultsHint' : 'event.emptyHint')}
+            </EmptyState>
+          ) : (
+            <div className={cn('transition-opacity', refreshing && 'opacity-60')}>
+              {groups.map(({ phase, rows }) => (
+                <section key={phase} aria-labelledby={`phase-${phase}`}>
+                  <h2
+                    id={`phase-${phase}`}
+                    className="sticky top-0 z-10 bg-card px-4 pt-5 pb-1.5 text-sm font-semibold sm:px-5"
+                  >
+                    {t(`event.phase_${phase}`)}
+                  </h2>
+                  <ul className="[--line-start:4.5rem] sm:[--line-start:5rem]">
+                    {rows.map((e) => (
+                      <EventRow
+                        key={e.id}
+                        e={e}
+                        phase={phase}
+                        lang={i18n.language}
+                        t={t}
+                        branchList={branchList}
+                        showMoney={canFees}
+                        bothSections={!section}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+        </PageSheet>
       )}
+
+      <Dialog
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        title={t('session.filters')}
+        autoFocus={false}
+        guard={false}
+        footer={
+          <div className="flex items-center gap-2">
+            {chips.length > 0 && (
+              <Button variant="ghost" onClick={clearSheet} className="me-auto">
+                {t('common.clearFilters')}
+              </Button>
+            )}
+            <Button onClick={() => setFiltersOpen(false)} className="ms-auto max-sm:flex-1">
+              {events.data ? t('event.showCount', { count: list.length }) : t('common.done')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4.5">
+          <div className="space-y-1.5">
+            <Label>{t('event.scoutYear')}</Label>
+            {yearSelect()}
+          </div>
+          {branchOptions.length > 1 && (
+            <div className="space-y-1.5">
+              <Label>{t('event.branch')}</Label>
+              {branchSelect()}
+            </div>
+          )}
+        </div>
+      </Dialog>
 
       {editable && (
         <EventFormDialog

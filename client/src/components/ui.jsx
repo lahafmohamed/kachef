@@ -14,8 +14,10 @@ import {
   useState,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/utils';
+import { toDate } from '../lib/date';
 import { displayError } from '../lib/errors';
 import { useBackDismiss } from '../lib/backDismiss';
 import { usePhoto } from '../lib/photos';
@@ -34,7 +36,7 @@ export { cn };
    Icons (lucide paths, inline SVG)
    ============================================================ */
 
-function Icon({ children, className, strokeWidth = 2 }) {
+function Icon({ children, className, strokeWidth = 1.75 }) {
   return (
     <svg
       className={cn('h-4 w-4 shrink-0', className)}
@@ -243,6 +245,12 @@ export const IconListChecks = (p) => (
     <path d="M13 18h8" />
   </Icon>
 );
+export const IconSquareCheck = (p) => (
+  <Icon {...p}>
+    <rect x="3.5" y="3.5" width="17" height="17" rx="4.5" />
+    <path d="m8.5 12.2 2.4 2.4 4.6-4.9" />
+  </Icon>
+);
 export const IconSun = (p) => (
   <Icon {...p}>
     <circle cx="12" cy="12" r="4" />
@@ -440,6 +448,15 @@ export const IconUserCheck = (p) => (
     <polyline points="16 11 18 13 22 9" />
   </Icon>
 );
+/** «Menu»: every page side by side — lucide «layout-grid» */
+export const IconGrid = (p) => (
+  <Icon {...p}>
+    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+    <rect x="14" y="14" width="7" height="7" rx="1.5" />
+    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+  </Icon>
+);
 export const IconMore = (p) => (
   <Icon {...p}>
     <circle cx="12" cy="12" r="1" />
@@ -587,11 +604,11 @@ export function ThemeProvider({ children }) {
     // The UA hint for what the page supports; CSS pins color-scheme per class.
     document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', pref === 'system' ? 'light dark' : pref);
     // The browser chrome (a phone's status and address bars) takes the colour of the
-    // screen's top edge — the app bar's card surface, unless a screen asks for a tint.
+    // screen's top edge — the morning sky, unless a screen asks for a tint.
     // Read after the class flips, so it resolves in the new theme, and through a
     // probe, so the meta always gets a plain rgb() whatever syntax the token uses.
     const probe = document.createElement('i');
-    probe.style.color = `var(${chromeTint || '--card'})`;
+    probe.style.color = `var(${chromeTint || '--sky-top'})`;
     document.body.appendChild(probe);
     const color = getComputedStyle(probe).color;
     probe.remove();
@@ -701,16 +718,17 @@ export function IconSwap({ on, onIcon, offIcon = null, collapse = false, classNa
   );
 }
 
-/* Solid variants carry a hairline top highlight so they read as lit surfaces
-   rather than flat swatches, and a color-matched glow instead of grey shadow. */
+/* One solid button a screen: the lagoon teal, lit by a hairline on top. Everything
+   beside it is quiet — white with a hairline where it sits on the ground, a filled
+   field where it sits on a sheet. */
 const buttonVariants = {
   default:
     'ring-inset-light bg-primary text-primary-foreground shadow-brand hover:bg-primary-hover active:scale-[0.97]',
   brand:
     'ring-inset-light bg-primary text-primary-foreground shadow-brand hover:bg-primary-hover active:scale-[0.97]',
-  secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/70 active:scale-[0.97]',
+  secondary: 'bg-field text-foreground hover:bg-secondary active:scale-[0.97]',
   outline:
-    'border border-border bg-card text-foreground shadow-xs hover:border-primary/35 hover:bg-accent hover:text-accent-foreground active:scale-[0.97]',
+    'inset-ring inset-ring-border bg-card text-foreground shadow-xs hover:bg-accent hover:text-accent-foreground active:scale-[0.97]',
   ghost: 'text-foreground hover:bg-accent hover:text-accent-foreground active:scale-[0.97]',
   destructive:
     'ring-inset-light bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90 active:scale-[0.97]',
@@ -719,9 +737,9 @@ const buttonVariants = {
 
 /* Touch targets are ≥44px on phones and tighten up on pointer devices. */
 const buttonSizes = {
-  default: 'h-11 px-4 text-sm sm:h-10',
-  sm: 'h-11 px-3 text-xs sm:h-8',
-  lg: 'h-12 px-6 text-base sm:h-11',
+  default: 'h-11 px-4.5 text-[0.9375rem] sm:h-10 sm:px-4 sm:text-sm',
+  sm: 'h-11 px-3.5 text-[0.8125rem] sm:h-8.5 sm:px-3',
+  lg: 'h-13 rounded-xl px-6 text-base sm:h-12',
   icon: 'h-11 w-11 sm:h-9 sm:w-9',
   'icon-sm': 'h-11 w-11 sm:h-8 sm:w-8',
 };
@@ -742,7 +760,7 @@ export function Button({
       aria-busy={loading || undefined}
       className={cn(
         'focus-ring inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg',
-        'font-medium tracking-[-0.005em] transition-[color,background-color,border-color,box-shadow,scale] duration-150 cursor-pointer',
+        'font-semibold transition-[color,background-color,border-color,box-shadow,scale] duration-150 cursor-pointer',
         'disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none',
         buttonVariants[variant],
         buttonSizes[size],
@@ -761,11 +779,11 @@ export function Button({
 export function Card({ className, interactive = false, ...props }) {
   return (
     <div
+      data-card=""
       className={cn(
-        // Dark mode reads depth from the surface step and the hairline, not a shadow
-        'rounded-2xl border border-border bg-card text-card-foreground shadow-sm dark:shadow-none',
-        interactive &&
-          'transition-[border-color,box-shadow,background-color] duration-200 hover:border-primary/30 hover:shadow-md active:shadow-xs',
+        // No outline: the white and a soft shadow tell it from the ground, day and night
+        'rounded-2xl bg-card text-card-foreground shadow-sm',
+        interactive && 'transition-[box-shadow,background-color] duration-200 hover:shadow-md active:shadow-xs',
         className
       )}
       {...props}
@@ -779,7 +797,7 @@ export function CardHeader({ className, ...props }) {
 
 export function CardTitle({ className, ...props }) {
   return (
-    <h2 className={cn('text-base font-semibold leading-tight', className)} {...props} />
+    <h2 className={cn('text-[1.0625rem] font-semibold leading-snug tracking-[-0.012em]', className)} {...props} />
   );
 }
 
@@ -791,8 +809,10 @@ export function CardContent({ className, ...props }) {
   return <div className={cn('p-4 pt-0 sm:p-5 sm:pt-0', className)} {...props} />;
 }
 
+// 16px on a phone, where iOS zooms into anything smaller; a value picked from a list or a
+// calendar reads at the size of a typed one
 export const fieldBase =
-  'flex h-11 w-full rounded-lg border border-input bg-card px-3.5 text-sm shadow-xs transition-colors sm:h-10 ' +
+  'flex h-11 w-full rounded-lg border border-input bg-card px-3.5 text-base transition-colors sm:h-10 sm:text-sm ' +
   'hover:border-primary focus-ring focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50 ' +
   'aria-invalid:border-destructive aria-invalid:focus-visible:border-destructive aria-invalid:focus-visible:outline-destructive';
 
@@ -809,11 +829,14 @@ export function Input({ className, ...props }) {
    min-h-20 on a desktop whatever its `rows`. It grows with its text (field-sizing) up
    to max-h-80 and only then scrolls, so a long note is not read through a slot inside a
    scrolling dialog. `rows` stays the smallest height: field-sizing alone shrinks an
-   empty one to a line. Browsers without field-sizing fall back on `rows`. */
-export function Textarea({ className, rows, style, ...props }) {
+   empty one to a line. Browsers without field-sizing fall back on `rows`.
+   `dir="auto"` waits for a text: on an empty field it means left to right, and the hint
+   of an Arabic screen went to the wrong side. */
+export function Textarea({ className, rows, style, dir, ...props }) {
   return (
     <textarea
       rows={rows}
+      dir={dir === 'auto' && !props.value ? undefined : dir}
       className={cn(
         fieldBase,
         'h-auto max-h-80 min-h-20 py-2 field-sizing-content placeholder:text-muted-foreground sm:h-auto',
@@ -869,6 +892,10 @@ export function Select({ className, children, value, onChange, id, name, require
       onOpenChange={setOpen}
       value={current === '' && hasEmptyItem ? EMPTY_VALUE : current}
       onValueChange={(v) => {
+        // A value set by code makes Radix's hidden control answer '' while its options are not
+        // there yet: it wiped what a form had just been given. Nobody can choose '' (EMPTY_VALUE
+        // stands for it), so it is never an answer
+        if (v === '') return;
         triggerRef.current?.removeAttribute('aria-invalid');
         onChange?.({ target: { value: v === EMPTY_VALUE ? '' : v, name, id } });
       }}
@@ -879,7 +906,7 @@ export function Select({ className, children, value, onChange, id, name, require
         ref={triggerRef}
         id={id}
         aria-required={required || undefined}
-        className={cn('rounded-lg px-3.5 hover:border-primary hover:bg-card', className)}
+        className={cn('rounded-lg px-3.5 text-base hover:border-primary hover:bg-card sm:text-sm', className)}
         {...props}
       >
         <SelectValue placeholder={placeholderText} />
@@ -963,22 +990,24 @@ export function Field({ label, hint, error, children, className }) {
   );
 }
 
+/* A tag is a tint and its ink, never an outline: a row can hold two or three without
+   turning into boxes. */
 const badgeVariants = {
-  default: 'bg-primary-soft text-primary border-primary/25',
-  secondary: 'bg-secondary text-secondary-foreground border-transparent',
-  destructive: 'bg-destructive-soft text-destructive border-destructive-line',
-  success: 'bg-success-soft text-success border-success-line',
-  warning: 'bg-warning-soft text-warning border-warning-line',
-  info: 'bg-info-soft text-info border-info-line',
-  outline: 'text-muted-foreground border-border bg-transparent',
-  solid: 'bg-primary text-primary-foreground border-transparent',
+  default: 'bg-primary-soft text-accent-foreground',
+  secondary: 'bg-secondary text-secondary-foreground',
+  destructive: 'bg-destructive-soft text-destructive',
+  success: 'bg-success-soft text-success',
+  warning: 'bg-warning-soft text-warning',
+  info: 'bg-info-soft text-info',
+  outline: 'bg-field text-muted-foreground',
+  solid: 'bg-primary text-primary-foreground',
 };
 
 export function Badge({ variant = 'default', className, ...props }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-xs border px-2 py-0.5 text-xs font-medium whitespace-nowrap tabular-nums',
+        'inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-xs font-semibold whitespace-nowrap tabular-nums',
         badgeVariants[variant],
         className
       )}
@@ -987,8 +1016,44 @@ export function Badge({ variant = 'default', className, ...props }) {
   );
 }
 
-/** A face, or the initials — which also stand in while the photo is on its way. */
-export function Avatar({ photo, name, className, eager }) {
+// Spelled out so Tailwind sees every class
+const TINTS = [
+  'bg-tint-1 text-tint-1-ink',
+  'bg-tint-2 text-tint-2-ink',
+  'bg-tint-3 text-tint-3-ink',
+  'bg-tint-4 text-tint-4-ink',
+  'bg-tint-5 text-tint-5-ink',
+  'bg-tint-6 text-tint-6-ink',
+];
+
+/** One of the six tints, always the same for the same key: a person keeps their colour on every screen. */
+export function tintOf(key) {
+  let h = 7;
+  for (const c of String(key ?? '')) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return TINTS[h % TINTS.length];
+}
+
+/** A tinted square behind an icon: what a line is about, at a glance. `tint` 1–6. */
+export function IconTile({ tint = 6, className, children }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'flex size-10.5 shrink-0 items-center justify-center rounded-[0.8125rem] [&_svg]:size-5',
+        TINTS[tint - 1],
+        className
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
+ * A face, or the initials — which also stand in while the photo is on its way.
+ * `joined`: the two Arabic letters written as one word, as the paper sheets print them.
+ */
+export function Avatar({ photo, name, className, eager, joined = false }) {
   const base = 'h-10 w-10 shrink-0 rounded-full';
   const { ref, src, pending } = usePhoto(photo, { eager });
   if (src) {
@@ -1006,7 +1071,8 @@ export function Avatar({ photo, name, className, eager }) {
     .split(/\s+/)
     .map((s) => s[0])
     .slice(0, 2)
-    .join('')
+    // Two Arabic letters side by side join into a word that is nobody's name («كم»)
+    .join(!joined && /[\u0600-\u06FF]/.test(name || '') ? '\u2009' : '')
     .toUpperCase();
   return (
     <div
@@ -1016,7 +1082,8 @@ export function Avatar({ photo, name, className, eager }) {
       data-photo-pending={pending ? '' : undefined}
       className={cn(
         base,
-        'bg-primary ring-inset-light flex items-center justify-center text-xs font-semibold text-primary-foreground',
+        'flex items-center justify-center text-[0.8125rem] font-semibold leading-none',
+        joined ? 'bg-primary ring-inset-light text-xs leading-4 text-primary-foreground' : tintOf(name),
         className
       )}
     >
@@ -1029,38 +1096,71 @@ export function Skeleton({ className }) {
   return <div className={cn('skeleton rounded-md', className)} />;
 }
 
-/** Standard page-level loading placeholder: header + rows. */
-export function SkeletonPage({ rows = 5 }) {
+/** The shape of a dated list (a month of minutes, of cards), so nothing jumps when it arrives. */
+export function ListSkeleton({ rows = 6 }) {
   return (
-    <div className="space-y-4" aria-busy="true" aria-live="polite">
-      <Skeleton className="h-8 w-48" />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        <Skeleton className="h-24" />
-        <Skeleton className="h-24" />
-        <Skeleton className="h-24" />
-        <Skeleton className="h-24" />
-      </div>
-      <Card className="divide-y divide-border">
-        {Array.from({ length: rows }, (_, i) => (
-          <div key={i} className="flex items-center gap-3 p-4">
-            <Skeleton className="h-10 w-10 rounded-full" />
-            <div className="flex-1 space-y-2">
-              <Skeleton className="h-3.5 w-2/5" />
-              <Skeleton className="h-3 w-1/4" />
-            </div>
-            <Skeleton className="h-6 w-16 rounded-full" />
+    <div aria-hidden="true" className="px-4 pt-6 sm:px-5">
+      <Skeleton className="mb-2 h-3.5 w-28" />
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex items-center gap-4 py-4">
+          <Skeleton className="size-10 shrink-0 rounded-lg" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3.5 w-2/5" />
+            <Skeleton className="h-3 w-3/5" />
           </div>
-        ))}
-      </Card>
+          <Skeleton className="h-3 w-20" />
+        </div>
+      ))}
     </div>
   );
 }
 
-export function ProgressBar({ value, className, label }) {
+/**
+ * A page on its way, in the shape it will have, so nothing jumps when it arrives: its title,
+ * the search field, the sheet and its rows. `detail`: a page about one thing — the way back,
+ * its face, its name.
+ */
+export function SkeletonPage({ rows = 5, detail = false }) {
+  return (
+    <div className="space-y-4 sm:space-y-5" aria-busy="true" aria-live="polite">
+      {detail ? (
+        <div className="space-y-3 sm:space-y-4">
+          <div className="flex h-9 items-center">
+            <Skeleton className="h-4 w-20" />
+          </div>
+          <div className="flex items-center gap-4">
+            <Skeleton className="size-14 shrink-0 rounded-2xl" />
+            <div className="min-w-0 flex-1 space-y-2.5">
+              <Skeleton className="h-7 w-3/5 max-w-80" />
+              <Skeleton className="h-4 w-4/5 max-w-96" />
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="space-y-2.5">
+            <Skeleton className="h-8 w-44 sm:h-9" />
+            <Skeleton className="h-4 w-60" />
+          </div>
+          <div className="flex gap-2">
+            <div className="h-12 flex-1 rounded-xl bg-card shadow-sm sm:h-10.5" />
+            <div className="h-12 w-12 rounded-xl bg-card shadow-sm sm:h-10.5 sm:w-28" />
+          </div>
+        </>
+      )}
+      <PageSheet>
+        <ListSkeleton rows={rows} />
+      </PageSheet>
+    </div>
+  );
+}
+
+/** `sun`: the one progress a screen is about (a plan carried out, the مطالب earned); lagoon elsewhere. */
+export function ProgressBar({ value, className, label, sun = false }) {
   const pct = Math.max(0, Math.min(100, value || 0));
   return (
     <div
-      className={cn('h-2.5 overflow-hidden rounded-full bg-muted', className)}
+      className={cn('h-2 overflow-hidden rounded-full bg-foreground/10', className)}
       role="progressbar"
       aria-valuenow={pct}
       aria-valuemin={0}
@@ -1068,7 +1168,10 @@ export function ProgressBar({ value, className, label }) {
       aria-label={label}
     >
       <div
-        className="animate-grow-x bg-primary h-full origin-left rounded-full transition-[width] duration-500 ease-out rtl:origin-right"
+        className={cn(
+          'animate-grow-x h-full origin-left rounded-full transition-[width] duration-500 ease-out rtl:origin-right',
+          sun ? 'bg-sun' : 'bg-primary'
+        )}
         style={{ width: `${pct}%` }}
       />
     </div>
@@ -1309,6 +1412,9 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         // A select/popover layer is open on top — that one owns the Escape,
         // otherwise closing a dropdown would throw the whole form away.
         if (document.querySelector('[data-radix-popper-content-wrapper]')) return;
+        // So does a field opened in place of its button (an amount on a child's line):
+        // closing the window would save what Escape was meant to give up
+        if (e.target.closest?.('[data-inline-field]')) return;
         e.stopPropagation();
         // Answered here: the browser must not pass it on to the dialog underneath
         // as a close request of its own (useBackDismiss)
@@ -1393,7 +1499,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
           // A plain scrim, no backdrop blur: blurring the whole page behind a sheet
           // that is sliding in drops frames on the low-end phones leaders carry.
           // A step darker in dark mode, where the page under it is already dark.
-          'absolute inset-0 bg-black/50 dark:bg-black/65',
+          'absolute inset-0 bg-[rgb(10_24_28/0.44)] dark:bg-[rgb(3_8_10/0.64)]',
           leaving ? 'animate-overlay-out' : 'animate-overlay-in'
         )}
         onPointerDown={onBackdropPointerDown}
@@ -1409,32 +1515,33 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         className={cn(
           'relative flex max-h-(--sheet-max,92dvh) w-full flex-col',
           leaving ? 'animate-sheet-out sm:animate-dialog-out' : 'animate-sheet-in sm:animate-dialog-in',
-          'rounded-t-3xl border border-border bg-card shadow-xl outline-none',
-          'sm:max-h-[88dvh] sm:rounded-2xl',
+          'rounded-t-3xl bg-card shadow-xl outline-none',
+          'sm:max-h-[88dvh] sm:rounded-3xl',
           widths[size]
         )}
       >
         {/* Handle and title row: where a phone takes hold of the sheet to pull it down */}
         <div {...grab} className="shrink-0 touch-none select-none sm:touch-auto sm:select-auto">
-          <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-border sm:hidden" />
-          <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3 sm:px-5 sm:py-4">
+          <div className="mx-auto mt-2.5 h-1 w-9 rounded-full bg-border sm:hidden" />
+          <div className="flex items-start justify-between gap-3 px-4 pt-3.5 pb-2 sm:px-5 sm:pt-5 sm:pb-2.5">
             <div className="min-w-0">
-              <h2 id={titleId} className="line-clamp-2 font-semibold [overflow-wrap:anywhere]">
+              <h2 id={titleId} className="line-clamp-2 text-[1.25rem] font-semibold leading-tight tracking-[-0.018em] [overflow-wrap:anywhere]">
                 {frame.title}
               </h2>
               {frame.description && (
-                <p id={descriptionId} className="mt-0.5 text-sm text-muted-foreground">{frame.description}</p>
+                <p id={descriptionId} className="mt-1 text-sm text-muted-foreground">{frame.description}</p>
               )}
             </div>
             {/* shrink-0: a long title squeezed it under 30px wide. The negative margins
                 keep the 44px (phone) / 32px hit area but centre the X on the title's
-                first line instead of hanging below it */}
+                first line instead of hanging below it. The disc behind the X is drawn 4px
+                smaller than the hit area on phones, where 44px would weigh as much as the title */}
             <Button
               variant="ghost"
               size="icon-sm"
               onClick={onClose}
               aria-label={t('common.close')}
-              className="-my-2.5 shrink-0 sm:-my-1"
+              className="relative isolate -my-2.5 -me-1.5 shrink-0 text-muted-foreground before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-field before:transition-colors before:content-[''] hover:bg-transparent hover:before:bg-accent sm:-my-1 sm:before:inset-0"
             >
               <IconX />
             </Button>
@@ -1456,7 +1563,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         </div>
         {frame.footer && (
           // max(): safe-b alone would zero the padding on phones without a home indicator
-          <div data-dialog-footer="" className="shrink-0 border-t border-border bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:rounded-b-2xl sm:px-5">
+          <div data-dialog-footer="" className="shrink-0 border-t border-border bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:rounded-b-3xl sm:px-5">
             {frame.footer}
           </div>
         )}
@@ -1605,7 +1712,7 @@ export function Th({ className, ...props }) {
     <th
       scope="col"
       className={cn(
-        'h-10 whitespace-nowrap px-3 text-start align-middle text-xs font-medium text-muted-foreground',
+        'h-10 whitespace-nowrap px-3 text-start align-middle text-[0.8125rem] font-medium text-muted-foreground',
         className
       )}
       {...props}
@@ -1636,11 +1743,11 @@ export function EmptyState({ icon, title, children, action, className, headingAs
       )}
     >
       {icon && (
-        <div className="bg-brand-soft flex h-14 w-14 items-center justify-center rounded-xl text-primary ring-1 ring-primary/15">
+        <div className="mb-1 flex h-14 w-14 items-center justify-center rounded-2xl bg-tint-6 text-tint-6-ink">
           {icon}
         </div>
       )}
-      {title && <Heading className="font-medium text-foreground">{title}</Heading>}
+      {title && <Heading className="text-[1.0625rem] font-semibold text-foreground">{title}</Heading>}
       {children && <p className="max-w-sm text-sm text-muted-foreground">{children}</p>}
       {action}
     </div>
@@ -1651,7 +1758,7 @@ export function EmptyState({ icon, title, children, action, className, headingAs
 export function ErrorState({ message, onRetry, retryLabel, alert = true }) {
   const { t } = useTranslation();
   return (
-    <Card className="border-destructive-line bg-destructive-soft">
+    <Card className="bg-destructive-soft shadow-none">
       <CardContent className="flex flex-wrap items-center gap-3 p-4 sm:p-5">
         <IconAlert className="h-5 w-5 text-destructive" />
         <p role={alert ? 'alert' : undefined} className="min-w-40 flex-1 text-sm font-medium text-destructive">{displayError(message)}</p>
@@ -1669,18 +1776,420 @@ export function ErrorState({ message, onRetry, retryLabel, alert = true }) {
    Composed patterns
    ============================================================ */
 
-/** Sticky page title row with optional actions. */
-/** `beside`: the page's one action is an icon — on a phone it stays on the title's row. */
+/** The pages that share a menu entry with this one (Layout): [{ to, label }], none on a page alone. */
+export const SiblingPages = createContext([]);
+
+/** The قسم the whole app is narrowed to by the switcher (Layout), or null: a phone has no sidebar to name it. */
+export const PageScope = createContext(null);
+
+/**
+ * Page title, on the morning sky, with the page's actions. Where no sidebar lists them, its
+ * sister pages (Calendrier · Camps · Réunions) stand beside it as quieter titles: one line
+ * says where you are and what is next door.
+ * `beside`: the page's one action is an icon — on a phone it stays on the title's row.
+ */
 export function PageHeader({ title, description, children, beside = false, className }) {
+  const siblings = useContext(SiblingPages);
+  const scope = useContext(PageScope);
+  const sisters = siblings.length > 0;
   return (
-    <div className={cn('flex flex-wrap items-start justify-between gap-3', className)}>
-      {/* basis-full below sm: the actions always take the row under the title, rather
-          than jumping up beside it whenever a filter swaps in a shorter description */}
-      <div className={cn('min-w-0 sm:flex-initial sm:basis-auto', beside ? 'flex-1' : 'basis-full')}>
-        <h1 className="text-2xl font-medium sm:text-3xl">{title}</h1>
-        {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
+    <div
+      className={cn(
+        'grid grid-cols-[minmax(0,1fr)_auto] gap-x-4',
+        // Phones: the titles own the first row, whole. `beside` seats the actions at the end
+        // of the line under it (of the title's own line when it stands alone); otherwise
+        // they take a row of their own.
+        className
+      )}
+    >
+      <div className={cn('min-w-0', beside && !sisters ? 'col-start-1' : 'col-span-2', sisters ? 'lg:col-span-1' : 'sm:col-span-1')}>
+        {scope && <p className="text-[0.8125rem] font-medium text-muted-foreground lg:hidden">{scope}</p>}
+        <div
+          className={cn(
+            'flex items-baseline gap-x-5',
+            // Wider than the phone: the row slides under the finger, to the screen's edge
+            sisters && 'no-scrollbar -mx-(--gutter) overflow-x-auto px-(--gutter) sm:mx-0 sm:px-0 lg:overflow-visible'
+          )}
+        >
+          <h1 className={cn('text-[1.75rem] font-semibold leading-[1.2] sm:text-[2rem]', sisters && 'max-lg:shrink-0 max-lg:whitespace-nowrap')}>
+            {title}
+          </h1>
+          {siblings.map(({ to, label }) => (
+            <Link
+              key={to}
+              to={to}
+              className="focus-ring relative shrink-0 whitespace-nowrap rounded text-[1.0625rem] font-medium text-muted-foreground transition-colors before:absolute before:-inset-x-2 before:-inset-y-2.5 before:content-[''] hover:text-foreground lg:hidden"
+            >
+              {label}
+            </Link>
+          ))}
+        </div>
       </div>
-      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+      {description && (
+        <p
+          className={cn(
+            'mt-1 min-w-0 text-sm text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-2 sm:self-start',
+            beside && sisters ? 'col-start-1 row-start-2 self-center' : 'col-span-2'
+          )}
+        >
+          {description}
+        </p>
+      )}
+      {children && (
+        <div
+          className={cn(
+            'flex flex-wrap items-center gap-2 sm:col-span-1 sm:col-start-2 sm:justify-end sm:self-start',
+            // The titles of a whole theme and three buttons share no row on a tablet
+            sisters ? 'sm:row-start-2 sm:mt-1 lg:row-start-1 lg:row-span-2 lg:mt-0' : 'sm:row-start-1 sm:row-span-2 sm:mt-0',
+            beside ? cn('col-start-2 justify-end', sisters ? 'row-start-2 mt-2' : 'row-start-1') : 'col-span-2 mt-3'
+          )}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * An action of the page header. On phones an icon tile, its words read aloud; from tablet
+ * up, icon and words. The page's own action takes variant="default", the others stay white.
+ */
+export function HeaderAction({ icon, label, className, ...props }) {
+  return (
+    <Button
+      variant="outline"
+      aria-label={label}
+      title={label}
+      className={cn('max-sm:w-11 max-sm:px-0 max-sm:[&_svg]:size-5', className)}
+      {...props}
+    >
+      {icon}
+      <span className="max-sm:hidden">{label}</span>
+    </Button>
+  );
+}
+
+/** «Filtres» beside a search box: opens the sheet that holds them, and says how many are on. */
+export function FilterButton({ count = 0, label, className, ...props }) {
+  return (
+    <Button
+      variant="outline"
+      aria-haspopup="dialog"
+      aria-label={count > 0 ? `${label} (${count})` : label}
+      className={cn('relative h-12 shrink-0 rounded-xl shadow-sm max-sm:w-12 max-sm:px-0 sm:h-10.5', className)}
+      {...props}
+    >
+      <IconFilter className="size-4.5" />
+      <span className="max-sm:sr-only">{label}</span>
+      {count > 0 && (
+        <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold tabular-nums text-primary-foreground max-sm:absolute max-sm:-end-1 max-sm:-top-1">
+          {count}
+        </span>
+      )}
+    </Button>
+  );
+}
+
+/**
+ * The first line of a PageSheet: the few questions asked of the list below («Tous · À
+ * relancer · En retard»), the chosen one underlined in ink, and room for one quiet action
+ * at the end (`children`). `options`: [{ value, label, count, title }]. They filter one
+ * list; tabs that change the panel are UnderlineTabs.
+ */
+export function SheetTabs({ options, value, onChange, label, lead, children, className }) {
+  return (
+    <div className={cn('flex items-center gap-3 px-4 pt-2 sm:px-5', className)}>
+      {lead}
+      <div role="group" aria-label={label} className="no-scrollbar -ms-2 flex min-w-0 flex-1 gap-5 overflow-x-auto ps-2">
+        {options.map((o) => {
+          const on = o.value === value;
+          return (
+            <button
+              key={o.value || 'all'}
+              type="button"
+              aria-pressed={on}
+              title={o.title}
+              onClick={() => onChange(o.value)}
+              className={cn(
+                // The ::before gives a two-letter word a whole thumb
+                'focus-ring relative h-11 shrink-0 cursor-pointer whitespace-nowrap rounded text-[0.9375rem] transition-colors before:absolute before:-inset-x-2 before:inset-y-0 before:content-[""] sm:text-sm',
+                on
+                  ? 'font-semibold text-foreground after:absolute after:inset-x-0 after:bottom-1 after:h-0.5 after:rounded-full after:bg-foreground after:content-[""]'
+                  : 'font-medium text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {o.label}
+              {o.count != null && <span className="ms-1.5 text-[0.8125rem] tabular-nums">{o.count}</span>}
+            </button>
+          );
+        })}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The day at the head of a dated row, as on a wall calendar: its number over the weekday
+ * (sub="month" where the list runs over several months without a heading for each).
+ * `repeat`: the second row of the same day keeps the place and leaves it empty.
+ */
+export function DayMark({ iso, sub = 'weekday', repeat = false, className }) {
+  const { i18n } = useTranslation();
+  const fmt = (options) =>
+    new Intl.DateTimeFormat(i18n.language === 'ar' ? 'ar-LB-u-nu-latn' : 'fr-FR', options).format(toDate(iso));
+  return (
+    <span className={cn('block w-11 shrink-0 text-center', repeat && 'invisible', className)}>
+      <span className="sr-only">{fmt({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+      <span aria-hidden="true" className="block text-[1.375rem] font-semibold leading-none tracking-[-0.02em]">
+        {Number(iso.slice(8, 10))}
+      </span>
+      {/* leading-tight: «تشرين الثاني» takes two lines */}
+      <span aria-hidden="true" className="mt-1 block text-xs leading-tight text-muted-foreground">
+        {fmt({ [sub]: 'short' })}
+      </span>
+    </span>
+  );
+}
+
+/** The «·» between two parts of a line of text. It goes where the line breaks (index.css). */
+export function Sep() {
+  return <span className="dot-space"> </span>;
+}
+
+/**
+ * The quiet line under a name: «13 سنة · برية · Alghadir». Each part keeps its own direction
+ * and, when short, stays whole; the dot between two of them goes where the line breaks.
+ */
+export function MetaParts({ parts }) {
+  return parts.filter(Boolean).map((p, i) => (
+    <span key={i}>
+      {i > 0 && <Sep />}
+      <bdi className={typeof p !== 'string' || p.length <= 24 ? 'whitespace-nowrap' : undefined}>{p}</bdi>
+    </span>
+  ));
+}
+
+/** One of several answers in a form, ink once ticked: whom the قادة met, the فرق of a نشاط. */
+export function ChoiceChip({ on, onClick, className, children }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cn(
+        'focus-ring inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl px-4 py-1.5 text-[0.9375rem] font-medium transition-[color,background-color,scale] duration-150 active:scale-[0.97] sm:min-h-9.5 sm:px-3.5 sm:text-sm',
+        on ? 'bg-foreground text-background' : 'bg-field text-muted-foreground hover:text-foreground',
+        className
+      )}
+    >
+      <IconSwap on={on} onIcon={<IconCheck className="size-4" />} className="size-4" collapse />
+      {children}
+    </button>
+  );
+}
+
+/** The hairline above a <li>, from under its text to the edge: the face or the day at its head
+    stands clear of it. `[--line-start:1.25rem]` on the list when a row opens on its text. */
+export const ITEM_LINE =
+  'relative before:absolute before:inset-e-4 before:inset-s-(--line-start,4.375rem) before:top-0 before:h-px before:bg-border before:content-[""] first:before:hidden sm:before:inset-e-5';
+
+/** One line of a short list of what was written (a dépense, a file): a tile, what it is, then
+    its end; ENTRY_TAP when it opens. The list sets [--line-start:4.375rem]
+    sm:[--line-start:4.625rem], where the text starts. */
+export const ENTRY_LINE =
+  'focus-ring flex min-h-15 w-full min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-start text-[0.9375rem] transition-colors focus-visible:[outline-offset:-2px]! sm:px-5';
+export const ENTRY_TAP = 'cursor-pointer hover:bg-accent/40';
+
+/**
+ * The way to add one, written as the last line of its list: at hand, without weighing more
+ * than what is already there. `hint`: what may be added; `busy`: it is on its way.
+ */
+export function AddLine({ onClick, disabled, busy, hint, children }) {
+  return (
+    <li className={ITEM_LINE}>
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={disabled}
+        className={cn(ENTRY_LINE, ENTRY_TAP, 'disabled:cursor-default disabled:hover:bg-transparent')}
+      >
+        <span className="flex size-10.5 shrink-0 items-center justify-center rounded-[0.8125rem] bg-field text-primary">
+          {busy ? <Spinner className="size-5" /> : <IconPlus className="size-5" />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium text-primary sm:text-sm">{children}</span>
+          {hint && <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">{hint}</span>}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** The hairline above a table row, drawn cell by cell (a pseudo-element on a <tr> would count
+    as one more cell): on every <td>, with `group` on the <tr>. */
+export const ROW_LINE =
+  'relative before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-border before:content-[""] group-first:before:hidden';
+
+/**
+ * The white sheet a list page rests on. On a phone it runs from edge to edge and down to
+ * the tab bar, its top corners rounded over the sky; from tablet up it is a card.
+ */
+export function PageSheet({ className, ...props }) {
+  return (
+    <div
+      data-page-sheet=""
+      className={cn(
+        '-mx-(--gutter) min-h-[45dvh] rounded-t-3xl bg-card text-card-foreground',
+        // Reaches under the floating tab bar, whatever the list's length
+        '-mb-[calc(var(--bottomnav-h)+1.5rem)] pb-[calc(var(--bottomnav-h)+2rem)]',
+        'sm:mx-0 sm:mb-0 sm:min-h-0 sm:rounded-2xl sm:pb-2 sm:shadow-sm',
+        className
+      )}
+      {...props}
+    />
+  );
+}
+
+/**
+ * A detail page under its title. On a phone one white sheet from edge to edge, on which the
+ * page's cards lie flat, a hairline between them (index.css, [data-page-sheet=flat]); from
+ * tablet up nothing of its own: the cards rest on the ground.
+ */
+export function DetailSheet({ className, ...props }) {
+  return (
+    <div
+      data-page-sheet="flat"
+      className={cn(
+        '-mx-(--gutter) min-h-[45dvh] space-y-5 rounded-t-3xl bg-card px-(--gutter) pt-5 max-sm:[--tabs-ground:var(--card)]',
+        '-mb-[calc(var(--bottomnav-h)+1.5rem)] pb-[calc(var(--bottomnav-h)+2rem)]',
+        'sm:mx-0 sm:mb-0 sm:min-h-0 sm:rounded-none sm:bg-transparent sm:p-0',
+        className
+      )}
+      {...props}
+    />
+  );
+}
+
+/**
+ * The top of a detail page, on the sky: the way back and the actions, then who or what the
+ * page is about. `lead`: its face (Avatar) or its IconTile. `meta`: the line that places it.
+ */
+export function DetailHeader({ backLabel, onBack, actions, lead, title, titleId, meta, children }) {
+  return (
+    <header className="space-y-3 sm:space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button variant="ghost" size="sm" onClick={onBack} className="-ms-2.5">
+          <IconBack className="rtl:rotate-180" />
+          {backLabel}
+        </Button>
+        {actions && <div className="ms-auto flex flex-wrap items-center justify-end gap-2">{actions}</div>}
+      </div>
+      <div className="flex items-center gap-4">
+        {lead}
+        <div className="min-w-0 flex-1">
+          {/* The name isolated, the heading in the page's direction: an Arabic name on the
+              French page starts beside its face, above the line that places it */}
+          <h1 id={titleId} className="text-2xl font-semibold leading-tight tracking-[-0.022em] [overflow-wrap:anywhere] sm:text-[1.875rem]">
+            <bdi>{title}</bdi>
+          </h1>
+          {meta && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[0.9375rem] leading-snug text-muted-foreground sm:text-sm">
+              {meta}
+            </div>
+          )}
+        </div>
+      </div>
+      {children}
+    </header>
+  );
+}
+
+/** The key figures of a page: two by two on a phone, in one strip from tablet up. */
+export function Figures({ className, ...props }) {
+  return (
+    <div
+      className={cn(
+        'grid grid-cols-2 gap-2 sm:flex sm:gap-0 sm:divide-x sm:divide-border sm:overflow-hidden sm:rounded-2xl sm:bg-card sm:shadow-sm',
+        className
+      )}
+      {...props}
+    />
+  );
+}
+
+/**
+ * One of them: what it is, the figure, and under it what makes it readable (a bar, the
+ * last activities, «sur 1 215 000 F»). `wide` takes the whole row on a phone.
+ */
+export function Figure({ label, value, unit, context, wide = false, className, children }) {
+  return (
+    <div
+      className={cn(
+        'min-w-0 rounded-xl bg-field px-4 py-3.5 sm:flex-1 sm:rounded-none sm:bg-transparent sm:px-5 sm:py-4',
+        // A whole row to itself on a phone: what goes with the figure sits at its end
+        wide && 'max-sm:col-span-2 max-sm:flex max-sm:items-end max-sm:justify-between max-sm:gap-4',
+        className
+      )}
+    >
+      <div className="min-w-0">
+        <p className="text-[0.8125rem] leading-snug text-muted-foreground">{label}</p>
+        {/* 22px on a 360px phone: a figure in millions has 128px there */}
+        <p className="mt-0.5 text-[1.625rem] font-semibold leading-tight tracking-[-0.025em] max-[380px]:text-[1.375rem]">
+          {value}
+          {unit && <span className="text-base font-medium tracking-normal text-muted-foreground"> {unit}</span>}
+        </p>
+        {context && <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">{context}</p>}
+      </div>
+      {children && <div className={cn('mt-2', wide && 'max-sm:mt-0 max-sm:min-w-1/3 max-sm:pb-1')}>{children}</div>}
+    </div>
+  );
+}
+
+/**
+ * A row of choices that filter a list (a فرقة, a kind): the chosen one is ink on paper.
+ * `options`: [{ value, label, count }]. Slides sideways on a phone.
+ */
+export function ChipRow({ options, value, onChange, label, className }) {
+  const row = useRef(null);
+  // The chosen one in view, sideways only: a page opened on the twelfth فرقة showed a row
+  // where nothing was chosen
+  useEffect(() => {
+    const box = row.current;
+    const on = box?.querySelector('[aria-pressed="true"]');
+    if (!on || box.scrollWidth <= box.clientWidth) return;
+    const a = box.getBoundingClientRect();
+    const b = on.getBoundingClientRect();
+    if (b.left < a.left + 12 || b.right > a.right - 12)
+      box.scrollBy({ left: b.left + b.width / 2 - (a.left + a.width / 2) });
+    // Again when the counts arrive: they widen every chip, and push the chosen one out
+  }, [value, options.length, options[0]?.count == null]);
+  return (
+    <div
+      ref={row}
+      role="group"
+      aria-label={label}
+      className={cn('no-scrollbar -mx-(--gutter) flex gap-2 overflow-x-auto px-(--gutter) py-0.5 sm:mx-0 sm:flex-wrap sm:px-0', className)}
+    >
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              'focus-ring inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-[0.9375rem] font-medium transition-[color,background-color,scale] duration-150 active:scale-[0.97] sm:h-9.5 sm:px-3.5 sm:text-sm',
+              on ? 'bg-foreground text-background' : 'bg-card/65 text-muted-foreground hover:bg-card hover:text-foreground dark:bg-card'
+            )}
+          >
+            <bdi>{o.label}</bdi>
+            {o.count != null && <span className="text-[0.8125rem] tabular-nums">{o.count}</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -1691,6 +2200,7 @@ export function PageHeader({ title, description, children, beside = false, class
  */
 export function SegmentedControl({ options, value, onChange, label, size = 'default', columns, className }) {
   const tones = {
+    primary: 'bg-primary text-primary-foreground',
     success: 'bg-success text-success-foreground border-success',
     destructive: 'bg-destructive text-destructive-foreground border-destructive',
     warning: 'bg-warning text-warning-foreground border-warning',
@@ -1698,25 +2208,25 @@ export function SegmentedControl({ options, value, onChange, label, size = 'defa
     // solid fill would turn into a wall of colour
     'destructive-soft': 'bg-destructive-soft text-destructive border-destructive-line',
     'warning-soft': 'bg-warning-soft text-warning border-warning-line',
-    default: 'bg-primary text-primary-foreground border-primary',
+    // Night: the chosen one is lighter than its track, as in the day; the card is darker
+    default: 'bg-card text-foreground shadow-xs dark:bg-foreground/15',
   };
   /* min-h instead of h so long labels (Arabic/French) wrap instead of clipping */
   const pad =
     size === 'sm'
-      ? 'min-h-11 px-2.5 py-1 text-xs sm:min-h-8'
-      : 'min-h-11 px-3 py-1.5 text-xs sm:min-h-9 sm:text-sm';
+      ? 'min-h-9.5 px-2.5 py-1 text-[0.8125rem] sm:min-h-7.5 sm:text-xs'
+      : 'min-h-9.5 px-3 py-1.5 text-[0.8125rem] sm:min-h-8.5 sm:text-sm';
   return (
     <div
       role="group"
       aria-label={label}
-      // `columns`: a grid instead of one row, for more options than a row can hold. The
-      // 1px gap over the border colour draws the lines between cells, across rows too.
+      // `columns`: a grid instead of one row, for more options than a row can hold.
       // The grid goes last so a caller's «flex w-full» cannot undo it (cn keeps the last)
       className={cn(
-        'overflow-hidden rounded-lg border border-border',
+        'gap-0.5 rounded-xl bg-secondary p-[3px]',
         !columns && 'inline-flex',
         className,
-        columns && 'grid gap-px bg-border'
+        columns && 'grid'
       )}
       style={columns ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}
     >
@@ -1729,21 +2239,17 @@ export function SegmentedControl({ options, value, onChange, label, size = 'defa
             aria-pressed={active}
             onClick={() => onChange(o.value)}
             className={cn(
-              // Focus drawn inside the button, in its own text colour: the group clips
-              // its children (overflow-hidden, for the rounded corners), so the usual
-              // ring outside the edge was cut away on the end buttons, and the teal
-              // ring vanished on a selected teal button. currentColor is the label's,
-              // which passes AA on every tone, selected or not.
-              'inline-flex flex-1 cursor-pointer items-center justify-center text-center leading-tight font-medium',
+              // Focus drawn inside the button, in its own text colour, which passes AA on
+              // every tone, selected or not. The ::after takes the 38px row to a thumb's 44.
+              'relative inline-flex flex-1 cursor-pointer items-center justify-center rounded-[0.8125rem] text-center leading-tight font-medium after:absolute after:inset-x-0 after:-inset-y-[3px] after:content-[""] sm:after:content-none',
               'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-current focus-visible:-outline-offset-4',
               'transition-[color,background-color,border-color,scale] duration-150 active:scale-[0.97]',
               pad,
-              !columns && i > 0 && 'border-s border-border',
               // A count the grid cannot fill evenly: the first option («Tout») takes a whole row
               columns && i === 0 && options.length % columns && 'col-span-full',
               active
                 ? tones[o.tone || 'default']
-                : 'bg-card text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+                : 'text-muted-foreground hover:text-foreground'
             )}
           >
             {o.label}
@@ -1779,10 +2285,8 @@ export function RequirementGrid({ total, selected = [], onToggle, label, labels 
         const text = labels?.get(n)?.label;
         const named = text ? { title: `${n}. ${text}`, 'aria-label': `${n}. ${text}` } : {};
         const cls = cn(
-          'flex h-11 items-center justify-center rounded-md border text-xs font-semibold transition-[color,background-color,border-color,box-shadow] sm:h-9',
-          on
-            ? 'border-primary bg-primary text-primary-foreground shadow-xs'
-            : 'border-border bg-muted text-muted-foreground'
+          'flex h-11 items-center justify-center rounded-md text-[0.8125rem] font-semibold tabular-nums transition-[color,background-color] sm:h-9',
+          on ? 'bg-primary text-primary-foreground' : 'bg-field text-muted-foreground'
         );
         return onToggle ? (
           <button
@@ -1799,7 +2303,7 @@ export function RequirementGrid({ total, selected = [], onToggle, label, labels 
               'focus-ring cursor-pointer',
               on
                 ? popped === n && 'animate-pop'
-                : 'hover:border-primary/40 hover:bg-accent hover:text-accent-foreground'
+                : 'hover:bg-secondary hover:text-foreground'
             )}
           >
             {n}
@@ -1825,8 +2329,8 @@ export function MatalibLegend({ items = [], selected, only, summary, majalLabel 
   const rows = keep ? items.filter((it) => keep.has(it.number)) : items;
   if (!rows.length) return null;
   return (
-    <details className="group rounded-lg border border-border">
-      <summary className="focus-ring flex min-h-11 cursor-pointer select-none list-none items-center gap-2 px-3 py-2 text-sm font-medium hover:bg-accent/40 [&::-webkit-details-marker]:hidden">
+    <details className="group rounded-xl bg-field">
+      <summary className="focus-ring flex min-h-11 cursor-pointer select-none list-none items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
         <IconChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
         {summary}
       </summary>
@@ -1858,7 +2362,7 @@ export function MatalibLegend({ items = [], selected, only, summary, majalLabel 
 /** Big number tile. Optional `to` turns the whole tile into a link target. */
 export function StatTile({ icon, label, value, hint, tone = 'brand', className }) {
   const tones = {
-    brand: 'text-primary',
+    brand: 'text-foreground',
     success: 'text-success',
     destructive: 'text-destructive',
     warning: 'text-warning',
@@ -1867,24 +2371,24 @@ export function StatTile({ icon, label, value, hint, tone = 'brand', className }
   // The icon chip takes the value's tone, so a figure in orange does not sit
   // beside a teal badge saying something else; brand and plain keep the teal
   const chips = {
-    success: 'bg-success-soft text-success ring-success-line',
-    destructive: 'bg-destructive-soft text-destructive ring-destructive-line',
-    warning: 'bg-warning-soft text-warning ring-warning-line',
+    success: 'bg-success-soft text-success',
+    destructive: 'bg-destructive-soft text-destructive',
+    warning: 'bg-warning-soft text-warning',
   };
   return (
     <div className={cn('flex items-center gap-4', className)}>
       {icon && (
         <div
           className={cn(
-            'flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ring-1',
-            chips[tone] || 'bg-brand-soft text-primary ring-primary/15'
+            'flex h-12 w-12 shrink-0 items-center justify-center rounded-xl',
+            chips[tone] || 'bg-tint-6 text-tint-6-ink'
           )}
         >
           {icon}
         </div>
       )}
       <div className="min-w-0">
-        <div className={cn('tabular text-3xl font-bold leading-none tracking-tight', tones[tone])}>
+        <div className={cn('tabular text-[1.75rem] font-semibold leading-none tracking-[-0.025em]', tones[tone])}>
           {value}
         </div>
         <div className="mt-1.5 truncate text-sm text-muted-foreground">{label}</div>

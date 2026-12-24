@@ -1,5 +1,32 @@
 @import "tailwindcss";
 
+/* Self-hosted, one file per script (src/fonts, SIL Open Font License beside them): an
+   Arabic phone downloads 66 KB of type in all, once. */
+@font-face {
+  font-family: "Figtree";
+  src: url("./fonts/figtree-latin-wght-normal.woff2") format("woff2");
+  font-weight: 300 900;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Figtree";
+  src: url("./fonts/figtree-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 300 900;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB,
+    U+20AD-20C0, U+2113;
+}
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("./fonts/vazirmatn-arabic-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011,
+    U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
 /* Class-based dark mode (toggled on <html>) */
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -8,15 +35,140 @@
 
 /* ============================================================
    Design tokens
-   Solid-color system built around the logo's dominant teal (the lake).
-   One accent color carries every interactive surface; everything else
-   is a quiet neutral so data stays the loudest thing on screen.
-   Logo orange is reserved for warnings, logo plum for info.
+   «Aube»: see docs/design-aube.md. The picture of the emblem's lake is the only place
+   with many colours; the chrome stays neutral with one teal accent.
    Raw values live here so light/dark can swap at runtime.
    Tailwind utilities read them through the @theme inline block.
    ============================================================ */
 
-:root,
+:root {
+  /* Aube: the app takes the light of the hour. Soft white sheets on a morning sky,
+     one lagoon teal for what can be touched, one small sun. No outlines around
+     surfaces: a card is told from the ground by its white and a soft shadow. */
+
+  /* Surfaces */
+  --background: #f4f7f7;
+  --foreground: #10262c;
+  --card: #ffffff;
+  --card-foreground: #10262c;
+  --popover: #ffffff;
+  --popover-foreground: #10262c;
+  --sidebar: var(--background);
+  /* Filled controls and quiet panels inside a white sheet */
+  --field: #eef3f3;
+
+  /* The lagoon: the one accent */
+  --primary: #0b7580;
+  --primary-foreground: #ffffff;
+  --primary-hover: #095f69;
+  --primary-soft: #dcf0f0;
+  /* The sun: progress and today's mark, never text */
+  --sun: #f7b23b;
+
+  /* Neutrals, tinted toward the lake */
+  --secondary: #e8eff0;
+  --secondary-foreground: #1c3a42;
+  --muted: #e8eff0;
+  --muted-foreground: #536a71;
+  --accent: #eaf3f4;
+  --accent-foreground: #0a5f68;
+
+  /* Semantic: text colours pass AA on white and on their own -soft surface */
+  --success: #17704a;
+  --success-foreground: #ffffff;
+  --success-soft: #d8efe3;
+  --success-line: #b5dcc8;
+  --warning: #8f4f08;
+  --warning-foreground: #ffffff;
+  --warning-soft: #fff0d9;
+  --warning-line: #f2d5a6;
+  --destructive: #ad332b;
+  --destructive-foreground: #ffffff;
+  --destructive-soft: #fce6e3;
+  --destructive-line: #f1c5bf;
+  --info: #563f91;
+  --info-foreground: #ffffff;
+  --info-soft: #ebe4f8;
+  --info-line: #d6caef;
+  /* WhatsApp brand green — on the glyph only, never a button surface */
+  --whatsapp: #25d366;
+
+  /* Six quiet tints for faces and icon tiles, each with the ink that reads on it.
+     They tell neighbours apart; none of them carries a meaning. */
+  --tint-1: #fbe7cc;
+  --tint-1-ink: #7a4708;
+  --tint-2: #d8efe3;
+  --tint-2-ink: #14563b;
+  --tint-3: #d7eaf6;
+  --tint-3-ink: #104e6c;
+  --tint-4: #e8e0f6;
+  --tint-4-ink: #513a89;
+  --tint-5: #fbdfdf;
+  --tint-5-ink: #8b2f3a;
+  --tint-6: #d2edee;
+  --tint-6-ink: #0a5860;
+
+  /* Lines & focus */
+  --border: #e4ebec;
+  /* The edge of what can be filled or ticked: 3:1 on white */
+  --input: #7d9296;
+  --ring: #0b7580;
+  --scrollbar-thumb: #7a8e94;
+
+  /* The morning sky behind the top of every page */
+  --sky:
+    radial-gradient(90% 130% at 12% -20%, #ffd9b8 0%, rgb(255 217 184 / 0) 62%),
+    radial-gradient(90% 120% at 95% -10%, #e4d8f3 0%, rgb(228 216 243 / 0) 60%),
+    linear-gradient(#e3eef5, var(--background));
+  /* What the phone's status bar takes from it */
+  --sky-top: #efe5ea;
+  /* The top of the emblem's landscape (home, sign-in) */
+  --scene-top: #a7cfec;
+
+  /* Radii: a sheet 28, a card 22, a control 14, a tag 8 */
+  --radius-xs: 0.5rem;
+  --radius-sm: 0.625rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.375rem;
+  --radius-3xl: 1.75rem;
+
+  /* Elevation: a close contact and a far, soft one. sm is a card at rest */
+  --shadow-xs: 0 1px 2px rgb(16 38 44 / 0.06);
+  --shadow-sm: 0 1px 2px rgb(16 38 44 / 0.05), 0 6px 20px -10px rgb(16 38 44 / 0.14);
+  --shadow-md: 0 1px 3px rgb(16 38 44 / 0.06), 0 12px 28px -12px rgb(16 38 44 / 0.22);
+  --shadow-lg: 0 2px 6px rgb(16 38 44 / 0.06), 0 18px 40px -16px rgb(16 38 44 / 0.28);
+  --shadow-xl: 0 4px 12px rgb(16 38 44 / 0.08), 0 32px 64px -20px rgb(16 38 44 / 0.36);
+  --shadow-brand: 0 1px 2px rgb(16 38 44 / 0.2);
+  --shadow-top: 0 -8px 16px -12px rgb(16 38 44 / 0.2);
+
+  /* Motion — one curve for everything, no overshoot */
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+
+  /* Layout. No bar sits above a page any more: --header-h stays for what sticks to the
+     top of the screen. The tab bar floats, so --bottomnav-h is its height, the gap under
+     it and the home-indicator inset: whatever sits at the bottom clears all three. */
+  /* The sidebar's 15rem sheet and its margin. A row is 34px and a gap 10; both tighten on a
+     laptop's short window, where the eleven pages must stay in sight without scrolling. */
+  --sidebar-w: 15.75rem;
+  --side-row: 2.125rem;
+  --side-gap: 0.625rem;
+  --tabbar-h: 4.125rem;
+  --bottomnav-h: calc(var(--tabbar-h) + 0.75rem + env(safe-area-inset-bottom, 0px));
+  --header-h: 0rem;
+  /* Which way «forward» points: 1 left to right, -1 in Arabic. Multiplied into a
+     translate, so one rule slides the right way in both languages. */
+  --dir: 1;
+
+  color-scheme: light;
+}
+
+/* The paper sheets keep the look they had: every value they read is pinned here, so
+   neither a change of the app's colours nor a phone in night mode reaches a PDF. */
 .print-light {
   /* Surfaces — the logo's cream field as paper, pure white cards on it. The
      sidebar shares the paper so the emblem sits on the same ground as on the
@@ -131,72 +283,100 @@
   --scene-ink: #5e2f75;
 
   color-scheme: light;
+
+  /* Tokens the sheets never had, pinned to what stood in their place */
+  --field: var(--muted);
+  --sun: var(--warning);
+  --sky: none;
+  --sky-top: var(--card);
+  --scene-top: var(--card);
+  --tint-1: var(--primary);
+  --tint-1-ink: var(--primary-foreground);
+  --tint-2: var(--primary);
+  --tint-2-ink: var(--primary-foreground);
+  --tint-3: var(--primary);
+  --tint-3-ink: var(--primary-foreground);
+  --tint-4: var(--primary);
+  --tint-4-ink: var(--primary-foreground);
+  --tint-5: var(--primary);
+  --tint-5-ink: var(--primary-foreground);
+  --tint-6: var(--primary);
+  --tint-6-ink: var(--primary-foreground);
 }
 
 .dark {
-  /* Charcoal ground, cards one visible step above it, sidebar one step below */
-  --background: hsl(220 12% 7%);
-  --foreground: hsl(220 10% 92%);
-  --card: hsl(220 10% 13%);
-  --card-foreground: hsl(220 10% 92%);
-  --popover: hsl(220 10% 15%);
-  --popover-foreground: hsl(220 10% 92%);
-  --sidebar: hsl(220 12% 9%);
+  /* Aube at night: the lake after sunset, the same sheets one step above the ground */
+  --background: #0c1519;
+  --foreground: #e8f0f1;
+  --card: #152127;
+  --card-foreground: #e8f0f1;
+  --popover: #1a282f;
+  --popover-foreground: #e8f0f1;
+  --sidebar: var(--background);
+  --field: #1d2b32;
 
-  --primary: hsl(188 70% 48%);
-  --primary-foreground: hsl(210 30% 8%);
-  --primary-hover: hsl(188 76% 56%);
-  --primary-soft: hsl(188 30% 17%);
+  --primary: #55c7cf;
+  --primary-foreground: #06262b;
+  --primary-hover: #7bd8de;
+  --primary-soft: #16383d;
+  --sun: #f6bd55;
 
-  --secondary: hsl(220 8% 19%);
-  --secondary-foreground: hsl(220 10% 90%);
-  --muted: hsl(220 8% 19%);
-  --muted-foreground: hsl(220 6% 64%);
-  --accent: hsl(195 25% 18%);
-  --accent-foreground: hsl(190 65% 72%);
+  --secondary: #203038;
+  --secondary-foreground: #dfeaeb;
+  --muted: #203038;
+  --muted-foreground: #9bb0b6;
+  --accent: #1c2f36;
+  --accent-foreground: #8adfe4;
 
-  --success: hsl(140 50% 52%);
-  --success-foreground: hsl(150 40% 8%);
-  --success-soft: hsl(140 30% 16%);
-  --success-line: hsl(140 30% 26%);
-  --warning: hsl(36 90% 62%);
-  --warning-foreground: hsl(30 45% 10%);
-  --warning-soft: hsl(36 40% 16%);
-  --warning-line: hsl(36 40% 28%);
-  /* 72% (was 64%) so badge text clears 4.5:1 on its soft surface */
-  --destructive: hsl(0 80% 72%);
-  --destructive-foreground: hsl(0 50% 10%);
-  --destructive-soft: hsl(0 35% 17%);
-  --destructive-line: hsl(0 35% 28%);
-  --info: hsl(280 34% 72%);
-  --info-foreground: hsl(280 30% 10%);
-  --info-soft: hsl(280 25% 18%);
-  --info-line: hsl(280 25% 30%);
+  --success: #74d2a4;
+  --success-foreground: #06281a;
+  --success-soft: #17352a;
+  --success-line: #285443;
+  --warning: #f2bf78;
+  --warning-foreground: #2c1a02;
+  --warning-soft: #3a2a14;
+  --warning-line: #5d4624;
+  --destructive: #f7a197;
+  --destructive-foreground: #3a0f0b;
+  --destructive-soft: #40211f;
+  --destructive-line: #683632;
+  --info: #c6b6f0;
+  --info-foreground: #1f1436;
+  --info-soft: #2c2645;
+  --info-line: #473d6c;
 
-  --border: hsl(220 8% 23%);
-  --input: hsl(220 8% 47%);
-  --ring: hsl(188 70% 54%);
-  /* 3.5:1 on muted, 4.2:1 on card, 4.9:1 on the ground */
-  --scrollbar-thumb: hsl(220 7% 52%);
+  --tint-1: #3d2c16;
+  --tint-1-ink: #f3c98d;
+  --tint-2: #17352a;
+  --tint-2-ink: #97d9bb;
+  --tint-3: #16313f;
+  --tint-3-ink: #97cdea;
+  --tint-4: #2b2542;
+  --tint-4-ink: #c3b2ee;
+  --tint-5: #41232a;
+  --tint-5-ink: #f0aab2;
+  --tint-6: #13363a;
+  --tint-6-ink: #8fdbe0;
 
-  --shadow-xs: 0 1px 2px 0 hsl(0 0% 0% / 0.35);
-  --shadow-sm: 0 1px 3px 0 hsl(0 0% 0% / 0.45), 0 1px 2px -1px hsl(0 0% 0% / 0.35);
-  --shadow-md: 0 4px 14px -3px hsl(0 0% 0% / 0.5), 0 2px 5px -2px hsl(0 0% 0% / 0.35);
-  --shadow-lg: 0 14px 32px -8px hsl(0 0% 0% / 0.6), 0 4px 10px -4px hsl(0 0% 0% / 0.4);
-  --shadow-xl: 0 28px 56px -14px hsl(0 0% 0% / 0.75);
-  --shadow-brand: 0 4px 14px -3px hsl(0 0% 0% / 0.5), 0 2px 5px -2px hsl(0 0% 0% / 0.35);
-  --shadow-top: 0 -8px 16px -12px hsl(0 0% 0% / 0.5);
+  --border: #25343b;
+  --input: #6e858c;
+  --ring: #55c7cf;
+  --scrollbar-thumb: #6e858c;
 
-  /* The same scene at night: plum sky, a dimmed sun, deeper water */
-  --scene-sky: #1b1124;
-  --scene-field: #261833;
-  --scene-sun: #dfae4f;
-  --scene-peak: #6b4482;
-  --scene-shadow: #35184a;
-  --scene-lake: #0f8d9c;
-  --scene-line: #e27a1f;
-  --scene-keyline: #1b1124;
-  --scene-ink: #eadbb8;
+  --sky:
+    radial-gradient(90% 130% at 12% -20%, #4a2f4a 0%, rgb(74 47 74 / 0) 62%),
+    radial-gradient(90% 120% at 95% -10%, #2b2a55 0%, rgb(43 42 85 / 0) 60%),
+    linear-gradient(#15233a, var(--background));
+  --sky-top: #232641;
+  --scene-top: #090c22;
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -10px rgb(0 0 0 / 0.5);
+  --shadow-md: 0 2px 6px rgb(0 0 0 / 0.35), 0 14px 32px -12px rgb(0 0 0 / 0.6);
+  --shadow-lg: 0 2px 8px rgb(0 0 0 / 0.35), 0 20px 44px -14px rgb(0 0 0 / 0.7);
+  --shadow-xl: 0 4px 14px rgb(0 0 0 / 0.4), 0 34px 70px -18px rgb(0 0 0 / 0.8);
+  --shadow-brand: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-top: 0 -8px 16px -12px rgb(0 0 0 / 0.5);
 
   color-scheme: dark;
 }
@@ -239,13 +419,24 @@
   --color-info-soft: var(--info-soft);
   --color-info-line: var(--info-line);
   --color-whatsapp: var(--whatsapp);
+  --color-field: var(--field);
+  --color-sun: var(--sun);
+  --color-tint-1: var(--tint-1);
+  --color-tint-1-ink: var(--tint-1-ink);
+  --color-tint-2: var(--tint-2);
+  --color-tint-2-ink: var(--tint-2-ink);
+  --color-tint-3: var(--tint-3);
+  --color-tint-3-ink: var(--tint-3-ink);
+  --color-tint-4: var(--tint-4);
+  --color-tint-4-ink: var(--tint-4-ink);
+  --color-tint-5: var(--tint-5);
+  --color-tint-5-ink: var(--tint-5-ink);
+  --color-tint-6: var(--tint-6);
+  --color-tint-6-ink: var(--tint-6-ink);
 
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-
-  --color-scene-sky: var(--scene-sky);
-  --color-scene-ink: var(--scene-ink);
 
   --radius-xs: var(--radius-xs);
   --radius-sm: var(--radius-sm);
@@ -287,10 +478,10 @@
   --animate-sun-rise: sun-rise 1400ms var(--ease-out-soft) both;
   --animate-spin-slow: spin 900ms linear infinite;
 
-  /* Inter has no Arabic glyphs, so Arabic falls through to Noto Sans Arabic
-     per-glyph; both load as self-hosted variable woff2 (see main.jsx). */
-  --font-sans: "Inter Variable", "Noto Sans Arabic Variable", "Segoe UI Variable Text",
-    "Segoe UI", system-ui, -apple-system, "Noto Sans Arabic", Tahoma, sans-serif;
+  /* Figtree draws the Latin letters and every digit, Vazirmatn the Arabic: both from
+     src/fonts, one variable file per script. */
+  --font-sans: "Figtree", "Vazirmatn", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system,
+    "Noto Sans Arabic", Tahoma, sans-serif;
 }
 
 /* ============================================================
@@ -301,11 +492,64 @@ html[dir="rtl"] {
   --dir: -1;
 }
 
+@media (min-width: 64rem) and (max-height: 45rem) {
+  :root {
+    --side-row: 2rem;
+    --side-gap: 0.5rem;
+  }
+}
+
+/* What the page fades into under the floating tab bar: the ground, or the white of a
+   list's sheet when one runs down to it (PageSheet) */
+:root {
+  --bar-fade: var(--background);
+}
+/* A filter floats on the ground without an edge; on a white sheet it would vanish, so there
+   it has the edge of any field (FilterSelect). */
+[role='dialog'],
+[data-card],
+[data-page-sheet] {
+  --float-edge: var(--input);
+  --float-lift: 0 0 #0000;
+}
+
+/* A detail page on a phone is one white sheet (DetailSheet): its cards lie flat on it, edge
+   to edge, a hairline between two of them. A card inside a card, or one marked
+   data-card="keep", stays as it is. */
+@media (max-width: 639.98px) {
+  [data-page-sheet="flat"] [data-card=""]:not([data-card] [data-card]) {
+    margin-inline: calc(var(--gutter) * -1);
+    border-radius: 0;
+    background-color: transparent;
+    box-shadow: none;
+  }
+  [data-page-sheet="flat"] [data-card=""]:not([data-card] [data-card]) + [data-card=""] {
+    border-top: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 639.98px) {
+  :root:has([data-page-sheet]) {
+    --bar-fade: var(--card);
+  }
+  /* A list of three still reaches the foot of the screen: the last 45% of the page is paper,
+     and no sheet is shorter than that (PageSheet, DetailSheet) */
+  #main:has([data-page-sheet]) {
+    min-height: 100dvh;
+    background: linear-gradient(var(--card), var(--card)) bottom / 100% 45dvh no-repeat;
+  }
+}
+/* An open roll call has a bar of its own, of the same height: one bar at a time */
+@media (max-width: 1023.98px) {
+  :root:has([data-dock]) [data-tabbar] {
+    display: none;
+  }
+}
+
 /* A phone held sideways leaves ~360px of height, and the two bars took 132 of them:
    both go slimmer, the tab labels moving beside their icons (Layout). */
 @media (max-width: 1023.98px) and (max-height: 480px) and (orientation: landscape) {
   :root {
-    --header-h: 3rem;
     --tabbar-h: 3rem;
   }
 }
@@ -325,8 +569,6 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overscroll-behavior-y: none;
-  /* Proportional figures read better in prose; tables opt back into tabular */
-  font-feature-settings: "cv02", "cv03", "cv04", "ss01";
   text-rendering: optimizeLegibility;
 }
 
@@ -384,7 +626,7 @@ html[dir="ltr"] [dir="auto"]:is(.truncate, .line-clamp-2) {
 }
 /* Only the page title is large enough to tighten; card titles and the small day
    labels keep the font's own spacing */
-h1 { letter-spacing: -0.02em; }
+h1 { letter-spacing: -0.028em; }
 
 /* Descriptions and body copy: keep a short word off the last line alone.
    In the base layer on purpose: `text-wrap` also sets text-wrap-mode, and an
@@ -446,6 +688,12 @@ body[data-scroll-locked] {
   textarea {
     font-size: 1rem !important;
   }
+}
+
+/* In a form Radix keeps a hidden <select> after the trigger: no longer the last of its
+   group, the trigger got the gap of space-y under it and stood 6px above its neighbours */
+button[role="combobox"]:has(+ select[aria-hidden="true"]:last-child) {
+  margin-block-end: 0;
 }
 
 /* A sheet without a `footer` keeps its buttons at the end of the form: on a phone
@@ -587,6 +835,14 @@ input[type="radio"] {
 @utility safe-x {
   padding-left: max(var(--gutter, 0px), env(safe-area-inset-left, 0px));
   padding-right: max(var(--gutter, 0px), env(safe-area-inset-right, 0px));
+}
+
+/* The «·» between two parts of a line (Sep): a real space with the dot painted on it. Where
+   the line breaks, the space goes and the dot with it, so no line opens or ends on a stray
+   «·». The dot stands at the middle of the small letters. */
+@utility dot-space {
+  word-spacing: 0.45em;
+  background: radial-gradient(circle at 50% 0.68em, currentColor 0.05em, transparent 0.08em) no-repeat;
 }
 
 /* Hide a scrollbar while keeping the element scrollable (filter chip rows) */
@@ -747,7 +1003,9 @@ input[type="radio"] {
 .skeleton {
   position: relative;
   overflow: hidden;
-  background: var(--muted);
+  /* A tint of the ink: it shows alike on paper, on the sky and at night. The home's picture
+     asks for a light one (--skeleton) */
+  background: var(--skeleton, color-mix(in oklab, var(--foreground) 8%, transparent));
 }
 .skeleton::after {
   content: "";
@@ -934,10 +1192,15 @@ input[type="radio"] {
 .print-sheet {
   /* Static faces, imported by PrintReport: a variable font reaches the PDF as Type 3
      drawings — slow to print, heavy to download */
-  font-family: "Inter", "Noto Sans Arabic", var(--font-sans);
+  font-family: "Inter", "Noto Sans Arabic", "Segoe UI", system-ui, sans-serif;
+  /* What it used to inherit from the page */
+  font-feature-settings: "cv02", "cv03", "cv04", "ss01";
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
+
+.print-sheet h1 { letter-spacing: -0.02em; }
+html[lang="ar"] .print-sheet h1 { letter-spacing: 0; }
 
 @media print {
   @page {

@@ -5,19 +5,22 @@ import { api } from '../api';
 import AuthLayout, { AuthHeader } from '../components/AuthLayout';
 import DatePicker from '../components/DatePicker';
 import { CodeTag } from '../components/MemberParts';
-import { fmtDate } from '../utils';
+import { fmtDate, fmtPhone } from '../utils';
 import {
   Button,
   Field,
   Input,
+  MetaParts,
+  ChoiceChip,
   SegmentedControl,
-  Spinner,
+  Skeleton,
   Textarea,
   cn,
   IconAlert,
   IconCheck,
   IconLock,
   IconPencil,
+  IconUnlink,
 } from '../components/ui';
 
 /*
@@ -96,24 +99,41 @@ export default function Fiche() {
   }, [t]);
 
   const { data, error, loading } = state;
-  const name = data ? `${data.person.first_name} ${data.person.last_name}`.trim() : '';
+  const person = data?.person;
+  const name = data ? `${person.first_name} ${person.last_name}`.trim() : '';
   const branch = !data
     ? ''
     : data.kind === 'leader'
       ? t('fiche.leaderLine')
       : data.kind === 'leader_signup'
-        ? t(`section.name${data.person.section}`)
-        : i18n.language === 'ar' ? data.person.branch_ar : data.person.branch_fr;
+        ? t(`section.name${person.section}`)
+        : i18n.language === 'ar' ? person.branch_ar : person.branch_fr;
+  const code = person?.code && <CodeTag code={person.code} />;
+  const about = data && <MetaParts parts={[name, branch, code]} />;
 
   let body;
-  if (loading) body = <div className="flex justify-center py-16 text-muted-foreground"><Spinner className="size-6" /></div>;
+  if (loading)
+    body = (
+      <div aria-busy="true" className="space-y-8">
+        <h1 className="sr-only">{t('fiche.docTitle')}</h1>
+        <div className="space-y-3">
+          <Skeleton className="h-4 w-36" />
+          <Skeleton className="h-9 w-44" />
+          <Skeleton className="h-4 w-52" />
+        </div>
+        <Skeleton className="h-22 rounded-xl" />
+        <Skeleton className="h-11" />
+        <Skeleton className="h-11" />
+      </div>
+    );
   else if (error)
     body =
       error.status === 404 ? (
-        <Notice tone="muted" title={t('fiche.notFoundTitle')}>{t('fiche.notFoundBody')}</Notice>
+        <Notice icon={IconUnlink} title={t('fiche.notFoundTitle')}>{t('fiche.notFoundBody')}</Notice>
       ) : (
         <Notice
           tone="error"
+          icon={IconAlert}
           title={t('fiche.loadError')}
           action={<Button variant="outline" onClick={load}>{t('error.retry')}</Button>}
         >
@@ -121,73 +141,89 @@ export default function Fiche() {
         </Notice>
       );
   else if (['submitted', 'applied', 'confirmed', 'rejected'].includes(data.status))
-    body = <Notice tone="success" title={t('fiche.submittedTitle')}>{t('fiche.submittedBody', { name })}</Notice>;
+    body = (
+      <Notice tone="success" icon={IconCheck} title={t('fiche.submittedTitle')} about={about}>
+        {t('fiche.submittedBody', { name })}
+      </Notice>
+    );
   else if (data.status === 'disabled')
     body = (
-      <Notice tone="muted" title={t('fiche.disabledTitle')}>
+      <Notice icon={IconLock} title={t('fiche.disabledTitle')} about={about}>
         {t(data.kind === 'leader_signup' ? 'fiche.disabledBodyLeader' : 'fiche.disabledBody')}
       </Notice>
     );
   else if (data.status !== 'open')
     body = (
-      <Notice tone="muted" title={t('fiche.closedTitle')}>
+      <Notice icon={IconUnlink} title={t('fiche.closedTitle')} about={about}>
         {t(data.kind === 'leader' || data.kind === 'leader_signup' ? 'fiche.closedBodyLeader' : 'fiche.closedBody')}
       </Notice>
     );
   else if (!data.fields.length)
-    body = <Notice tone="success" title={t('fiche.completeTitle')}>{t('fiche.completeBody')}</Notice>;
-  else body = <FicheForm key={round} token={token} data={data} onAnother={data.shared && data.kind === 'signup' ? () => setRound((n) => n + 1) : null} />;
+    body = (
+      <Notice tone="success" icon={IconCheck} title={t('fiche.completeTitle')} about={about}>
+        {t('fiche.completeBody')}
+      </Notice>
+    );
+  else
+    body = (
+      <FicheForm
+        key={round}
+        token={token}
+        data={data}
+        about={about}
+        header={
+          data.kind === 'signup' || data.kind === 'leader_signup' ? (
+            <AuthHeader title={t(data.kind === 'signup' ? 'fiche.signupTitle' : 'fiche.signupTitleLeader')}>{branch}</AuthHeader>
+          ) : (
+            // The first name large: a parent sees whose file it is before reading a word
+            <AuthHeader
+              title={
+                <>
+                  <span className="block text-[0.9375rem] font-medium tracking-normal text-muted-foreground">
+                    {data.kind === 'leader' ? branch : t('fiche.docTitle')}
+                  </span>
+                  <span className="mt-1 block text-[2.25rem] tracking-[-0.02em]">
+                    <bdi>{person.first_name || name}</bdi>
+                  </span>
+                </>
+              }
+            >
+              <MetaParts parts={[person.last_name, data.kind !== 'leader' && branch, code]} />
+            </AuthHeader>
+          )
+        }
+        onAnother={data.shared && data.kind === 'signup' ? () => setRound((n) => n + 1) : null}
+      />
+    );
 
-  return (
-    <AuthLayout>
-      <div className="space-y-7">
-        <AuthHeader title={
-            !data
-              ? t('fiche.docTitle')
-              : data.kind === 'signup'
-                ? t('fiche.signupTitle')
-                : data.kind === 'leader_signup'
-                  ? t('fiche.signupTitleLeader')
-                  : t('fiche.title', { name })
-          }
-        >
-          {data ? branch : null}
-          {data?.person.code && (
-            <>
-              {' · '}
-              <CodeTag code={data.person.code} />
-            </>
-          )}
-        </AuthHeader>
-        {body}
-      </div>
-    </AuthLayout>
-  );
+  return <AuthLayout>{body}</AuthLayout>;
 }
 
-/** A closed or finished state: one short message, nothing to fill. */
-function Notice({ tone, title, children, action }) {
-  const Icon = tone === 'success' ? IconCheck : IconAlert;
+const SEAL = {
+  success: 'bg-success-soft text-success',
+  error: 'bg-destructive-soft text-destructive',
+  muted: 'bg-field text-muted-foreground',
+};
+
+/**
+ * A finished or closed state: one short message, nothing to fill. On a phone its seal sits
+ * astride the landscape and the sheet: there is nothing else to look at.
+ */
+function Notice({ tone = 'muted', icon: Icon, title, about, children, action }) {
   return (
-    <div role={tone === 'error' ? 'alert' : 'status'} className="space-y-4">
-      <div className="flex gap-3">
-        <span
-          className={
-            tone === 'success'
-              ? 'flex size-9 shrink-0 items-center justify-center rounded-full bg-success-soft text-success'
-              : tone === 'error'
-                ? 'flex size-9 shrink-0 items-center justify-center rounded-full bg-destructive-soft text-destructive'
-                : 'flex size-9 shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground'
-          }
-        >
-          <Icon className="size-4.5" />
-        </span>
-        <div className="min-w-0 pt-1.5">
-          <p className="font-semibold text-foreground">{title}</p>
-          {children && <p className="mt-1 text-[0.9375rem] text-muted-foreground">{children}</p>}
-        </div>
-      </div>
-      {action}
+    <div role={tone === 'error' ? 'alert' : 'status'} className="flex flex-col items-center text-center">
+      <span
+        className={cn(
+          'flex size-18 shrink-0 items-center justify-center rounded-full ring-8 ring-card max-md:-mt-16',
+          SEAL[tone]
+        )}
+      >
+        <Icon className="size-8" />
+      </span>
+      <h1 className="mt-5 text-[1.875rem] font-semibold leading-tight text-balance">{title}</h1>
+      {about && <p className="mt-2 text-[0.9375rem] font-medium">{about}</p>}
+      {children && <p className="mt-3 text-[1.0625rem] leading-relaxed text-pretty text-muted-foreground">{children}</p>}
+      {action && <div className="mt-7">{action}</div>}
     </div>
   );
 }
@@ -196,7 +232,8 @@ function Notice({ tone, title, children, action }) {
 const sameAs = (current, v) =>
   current !== null && current !== undefined && (typeof v === 'boolean' ? current === v : String(current).trim() === String(v).trim());
 
-function FicheForm({ token, data, onAnother }) {
+/** `header`: the page's title, which leaves with the form once it is sent; `about`: whose file it was. */
+function FicheForm({ token, data, header, about, onAnother }) {
   const { t, i18n } = useTranslation();
   const asked = new Set(data.fields);
   const missing = new Set(data.missing || data.fields);
@@ -257,8 +294,8 @@ function FicheForm({ token, data, onAnother }) {
     if (key === 'can_swim') return t(v ? 'fiche.yes' : 'fiche.no');
     if (key === 'marital_status') return t(`leader.${v}`);
     if (key === 'birth_date') return fmtDate(v);
-    if (PHONES.includes(key) || key === 'blood_type' || key === 'join_year')
-      return <span dir="ltr" className="tabular-nums">{v}</span>;
+    if (PHONES.includes(key)) return <span dir="ltr" className="tabular-nums">{fmtPhone(v)}</span>;
+    if (key === 'blood_type' || key === 'join_year') return <span dir="ltr" className="tabular-nums">{v}</span>;
     return String(v);
   }
 
@@ -335,10 +372,12 @@ function FicheForm({ token, data, onAnother }) {
     return (
       <Notice
         tone="success"
+        icon={IconCheck}
         title={t('fiche.doneTitle')}
+        about={about}
         action={
           onAnother && (
-            <Button variant="outline" className="w-full sm:w-auto" onClick={onAnother}>
+            <Button variant="outline" onClick={onAnother}>
               {t('fiche.another')}
             </Button>
           )
@@ -445,7 +484,7 @@ function FicheForm({ token, data, onAnother }) {
           placeholder={key === 'join_year' ? '2015' : '0'}
           value={values[key] || ''}
           onChange={(e) => setValues((s) => ({ ...s, [key]: e.target.value.replace(/\D/g, '') }))}
-          className="max-w-32 sm:h-11"
+          className="max-w-32"
         />
       );
     if (key === 'education')
@@ -494,50 +533,61 @@ function FicheForm({ token, data, onAnother }) {
         onChange={set(key)}
         maxLength={MAX[key]}
         autoComplete="off"
-        className="sm:h-11"
       />
     );
   }
 
   return (
-    <form ref={formRef} onSubmit={submit} noValidate className="space-y-8">
-      <p className="text-[0.9375rem] text-muted-foreground">
-        {t(leaderSignup ? 'fiche.introLeaderSignup' : leader ? 'fiche.introLeader' : signup ? 'fiche.introSignup' : 'fiche.intro')}
-      </p>
+    <form ref={formRef} onSubmit={submit} noValidate className="space-y-10">
+      <div className="space-y-4">
+        {header}
+        <p className="text-[0.9375rem] leading-relaxed text-pretty text-muted-foreground">
+          {t(leaderSignup ? 'fiche.introLeaderSignup' : leader ? 'fiche.introLeader' : signup ? 'fiche.introSignup' : 'fiche.intro')}
+        </p>
+      </div>
 
       {!leader && (
-      <fieldset className="space-y-2">
-        <legend className="mb-2 text-sm font-medium">{t('fiche.who')}</legend>
-        <div data-who>
-          <SegmentedControl
-            label={t('fiche.who')}
-            columns={2}
-            options={[
-              { value: 'self', label: t(female ? 'fiche.whoSelfF' : 'fiche.whoSelf') },
-              { value: 'father', label: t('fiche.whoFather') },
-              { value: 'mother', label: t('fiche.whoMother') },
-              { value: 'other', label: t('fiche.whoOther') },
-            ]}
-            value={respondent}
-            onChange={(v) => {
-              setRespondent(v);
-              if (formError === 'fiche.whoMissing') setFormError(null);
-            }}
-            className="w-full"
-          />
-        </div>
-      </fieldset>
+        <fieldset>
+          <legend className="mb-3 text-[1.0625rem] font-semibold">{t('fiche.who')}</legend>
+          {/* Four answers to pick from, not a switch already set on one */}
+          <div data-who role="group" aria-label={t('fiche.who')} className="grid grid-cols-2 gap-2">
+            {[
+              ['self', female ? 'fiche.whoSelfF' : 'fiche.whoSelf'],
+              ['father', 'fiche.whoFather'],
+              ['mother', 'fiche.whoMother'],
+              ['other', 'fiche.whoOther'],
+            ].map(([v, key]) => (
+              <ChoiceChip
+                key={v}
+                on={respondent === v}
+                onClick={() => {
+                  setRespondent(v);
+                  if (formError === 'fiche.whoMissing') setFormError(null);
+                }}
+                className="min-h-12 justify-center px-3 text-center leading-tight"
+              >
+                {t(key)}
+              </ChoiceChip>
+            ))}
+          </div>
+          {/* Said here, where the focus goes: the button that was tapped is a long scroll below */}
+          {formError === 'fiche.whoMissing' && (
+            <p role="alert" className="mt-2 text-[0.8125rem] font-medium text-destructive">
+              {t(formError)}
+            </p>
+          )}
+        </fieldset>
       )}
 
       {SECTIONS[data.kind in SECTIONS ? data.kind : 'member'].map(([title, keys]) => {
         const shown = keys.filter((k) => asked.has(k));
         if (!shown.length) return null;
         return (
-          <section key={title} className="space-y-4">
-            <h2 className="border-b border-border pb-2 text-base font-semibold">{t(`fiche.${title}`)}</h2>
+          <section key={title} className="space-y-5">
+            <h2 className="text-[1.0625rem] font-semibold">{t(`fiche.${title}`)}</h2>
             {shown.map((key) =>
               open(key) ? (
-                <div key={key} data-field={key} className={cn(editing.has(key) && 'rounded-xl border border-primary/25 bg-primary/5 p-3')}>
+                <div key={key} data-field={key} className={cn(editing.has(key) && 'rounded-xl bg-field p-4')}>
                   <Field
                     label={label(key)}
                     hint={
@@ -550,9 +600,9 @@ function FicheForm({ token, data, onAnother }) {
                     {(f) => control(key, f)}
                   </Field>
                   {editing.has(key) && (
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 text-[0.8125rem] text-muted-foreground">
                       <span>{t('fiche.currentValue')} {display(key, current[key])}</span>
-                      <Button variant="ghost" size="sm" onClick={() => cancelEdit(key)}>
+                      <Button variant="ghost" size="sm" className="-me-3.5 sm:-me-3" onClick={() => cancelEdit(key)}>
                         {t('fiche.cancelCorrection')}
                       </Button>
                     </div>
@@ -560,14 +610,14 @@ function FicheForm({ token, data, onAnother }) {
                 </div>
               ) : (
                 // Already on the file: read it, and open it only to correct it
-                <div key={key} data-field={key} className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 pt-0.5">
-                    <p className="text-sm font-medium">{label(key)}</p>
-                    <p className="mt-0.5 break-words text-[0.9375rem] text-muted-foreground" lang={i18n.language}>
+                <div key={key} data-field={key} className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[0.8125rem] text-muted-foreground">{label(key)}</p>
+                    <p className="mt-0.5 break-words text-[1.0625rem] font-medium leading-snug" lang={i18n.language}>
                       {display(key, current[key])}
                     </p>
                   </div>
-                  <Button variant="ghost" size="sm" className="shrink-0 text-primary" onClick={() => startEdit(key)}>
+                  <Button variant="ghost" size="sm" className="-me-3.5 shrink-0 text-primary sm:-me-3" onClick={() => startEdit(key)}>
                     <IconPencil className="h-3.5 w-3.5" />
                     {t('fiche.correct')}
                   </Button>
@@ -578,25 +628,25 @@ function FicheForm({ token, data, onAnother }) {
         );
       })}
 
-      <div className="space-y-4 border-t border-border pt-6">
-        <p className="flex gap-2.5 text-sm text-muted-foreground">
-          <IconLock className="mt-0.5 shrink-0" />
+      <div className="space-y-4">
+        <p className="flex gap-3 rounded-xl bg-field px-4 py-3.5 text-[0.8125rem] leading-relaxed text-muted-foreground">
+          <IconLock className="mt-0.5 size-4.5 shrink-0" />
           <span>
             {t(leaderSignup ? 'fiche.privacyLeaderSignup' : leader ? 'fiche.privacyLeader' : 'fiche.privacy')}
             {/* A permanent link has no end date */}
             {data.expires_at && ` ${t('fiche.validUntil', { date: fmtDate(data.expires_at.slice(0, 10)) })}`}
           </span>
         </p>
-        {formError && (
+        {formError && formError !== 'fiche.whoMissing' && (
           <div
             role="alert"
-            className="animate-fade-up flex gap-2.5 rounded-lg bg-destructive-soft px-3.5 py-3 text-sm font-medium text-destructive"
+            className="animate-fade-up flex gap-3 rounded-xl bg-destructive-soft px-4 py-3.5 text-sm font-medium text-destructive"
           >
-            <IconAlert className="mt-0.5" />
+            <IconAlert className="mt-0.5 shrink-0" />
             <p>{t(formError)}</p>
           </div>
         )}
-        <Button type="submit" variant="brand" className="w-full sm:h-11" loading={busy}>
+        <Button type="submit" variant="brand" size="lg" className="w-full" loading={busy}>
           {signup ? t('fiche.submitSignup') : changes ? t('fiche.submit') : t('fiche.confirm')}
         </Button>
       </div>

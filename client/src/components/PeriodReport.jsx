@@ -8,7 +8,7 @@ import { branchName, todayISO } from '../utils';
 import { monthRange, periodLabel, previousMonth, quarterRange, recentQuarters } from '../lib/periodReport';
 import ExportPdfButton from './ExportPdfButton';
 import DatePicker from './DatePicker';
-import { Button, Dialog, Field, Input, SegmentedControl, Select, cn, useToast, IconFileText } from './ui';
+import { Button, Dialog, Field, HeaderAction, Input, Label, SegmentedControl, Select, useToast, IconFileText } from './ui';
 
 const RECIPIENT_KEY = 'periodReport.recipient';
 // The server's own bound (REPORT_MAX_DAYS): a longer span would only come back refused
@@ -97,94 +97,109 @@ export default function PeriodReportButton({ branchId = null, month = null, comp
   }
 
   const list = (branches.data || []).slice();
+  const openReport = () => setOpen(true);
   return (
     <>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => setOpen(true)}
-        className={cn(compact && 'w-11 px-0 sm:w-auto sm:px-3', className)}
-      >
-        <IconFileText />
-        {compact ? <span className="sr-only sm:not-sr-only">{t('periodReport.button')}</span> : t('periodReport.button')}
-      </Button>
+      {compact ? (
+        <HeaderAction
+          size="sm"
+          icon={<IconFileText />}
+          label={t('periodReport.button')}
+          onClick={openReport}
+          className={className}
+        />
+      ) : (
+        <Button variant="outline" size="sm" onClick={openReport} className={className}>
+          <IconFileText />
+          {t('periodReport.button')}
+        </Button>
+      )}
       <Dialog
         open={open}
         onClose={() => setOpen(false)}
         title={t('periodReport.title')}
         description={t('periodReport.description')}
-        size="sm"
+        // Nothing to type first, and nothing to lose on the way out: the destinataire is kept as it is typed
+        autoFocus={false}
+        guard={false}
+        footer={
+          range ? (
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+              <Button variant="outline" onClick={() => navigate(`/print/period/${id}?${query}`)}>
+                {t('periodReport.preview')}
+              </Button>
+              <ExportPdfButton kind="period" id={id} query={query} variant="default" size="default" />
+            </div>
+          ) : (
+            // In the place of the two buttons, why there is nothing to download
+            <p role="alert" className="flex min-h-11 items-center text-sm font-medium text-destructive sm:min-h-10">
+              {t('periodReport.invalidPeriod')}
+            </p>
+          )
+        }
       >
         <div className="space-y-4">
-          <Field label={t('periodReport.period')}>
-            {() => (
-              <SegmentedControl
-                className="w-full"
-                columns={3}
-                label={t('periodReport.period')}
-                value={mode}
-                onChange={setMode}
-                options={[
-                  { value: 'month', label: t('periodReport.month') },
-                  { value: 'quarter', label: t('periodReport.quarter') },
-                  { value: 'custom', label: t('periodReport.custom') },
-                ]}
+          <div className="space-y-2">
+            <Label>{t('periodReport.period')}</Label>
+            <SegmentedControl
+              className="w-full"
+              columns={3}
+              label={t('periodReport.period')}
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: 'month', label: t('periodReport.month') },
+                { value: 'quarter', label: t('periodReport.quarter') },
+                { value: 'custom', label: t('periodReport.custom') },
+              ]}
+            />
+            {/* Named by the choice above it: a second «Mois» would only repeat it */}
+            {mode === 'month' && (
+              <Input
+                type="month"
+                aria-label={t('periodReport.month')}
+                max={todayISO().slice(0, 7)}
+                value={monthValue}
+                onChange={(e) => setMonthValue(e.target.value)}
               />
             )}
-          </Field>
-          {mode === 'month' && (
-            <Field label={t('periodReport.month')}>
-              {(p) => (
-                <Input
-                  {...p}
-                  type="month"
-                  max={todayISO().slice(0, 7)}
-                  value={monthValue}
-                  onChange={(e) => setMonthValue(e.target.value)}
-                />
-              )}
-            </Field>
-          )}
-          {mode === 'quarter' && (
-            <Field label={t('periodReport.quarter')}>
-              {(p) => (
-                <Select {...p} value={quarter} onChange={(e) => setQuarter(e.target.value)}>
-                  {quarters.map((x) => {
-                    const r = quarterRange(x);
-                    return (
-                      <option key={x} value={x}>
-                        {periodLabel(r.from, r.to, t, lng)}
-                      </option>
-                    );
-                  })}
-                </Select>
-              )}
-            </Field>
-          )}
-          {mode === 'custom' && (
-            <div className="grid grid-cols-2 gap-3">
-              <Field label={t('periodReport.from')}>
-                {(p) => (
-                  <DatePicker
-                    {...p}
-                    value={custom.from}
-                    clearable={false}
-                    onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))}
-                  />
-                )}
-              </Field>
-              <Field label={t('periodReport.to')}>
-                {(p) => (
-                  <DatePicker
-                    {...p}
-                    value={custom.to}
-                    clearable={false}
-                    onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))}
-                  />
-                )}
-              </Field>
-            </div>
-          )}
+            {mode === 'quarter' && (
+              <Select aria-label={t('periodReport.quarter')} value={quarter} onChange={(e) => setQuarter(e.target.value)}>
+                {quarters.map((x) => {
+                  const r = quarterRange(x);
+                  return (
+                    <option key={x} value={x}>
+                      {periodLabel(r.from, r.to, t, lng)}
+                    </option>
+                  );
+                })}
+              </Select>
+            )}
+            {mode === 'custom' && (
+              <div className="grid grid-cols-2 gap-x-3 pt-1">
+                <Field label={t('periodReport.from')}>
+                  {(p) => (
+                    <DatePicker
+                      {...p}
+                      value={custom.from}
+                      clearable={false}
+                      onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))}
+                    />
+                  )}
+                </Field>
+                <Field label={t('periodReport.to')}>
+                  {(p) => (
+                    <DatePicker
+                      {...p}
+                      value={custom.to}
+                      clearable={false}
+                      onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))}
+                    />
+                  )}
+                </Field>
+              </div>
+            )}
+          </div>
           {!branchId && (
             <Field label={t('periodReport.scope')}>
               {(p) => (
@@ -199,30 +214,23 @@ export default function PeriodReportButton({ branchId = null, month = null, comp
               )}
             </Field>
           )}
-          <Field label={t('periodReport.recipient')} hint={t('periodReport.recipientHint')}>
-            {(p) => (
-              <Input
-                {...p}
-                maxLength={120}
-                value={recipient}
-                placeholder={t('campFile.toValue')}
-                onChange={(e) => setRecipient(e.target.value)}
-              />
-            )}
-          </Field>
-          {user?.role === 'admin' && recipient.trim() && recipient.trim() !== (setting.data?.recipient || '') && (
-            <Button type="button" variant="ghost" size="sm" onClick={saveDefault} className="-mt-2">
-              {t('periodReport.saveDefault')}
-            </Button>
-          )}
-          {!range && <p className="text-sm text-destructive">{t('periodReport.invalidPeriod')}</p>}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
-            {range && (
-              <Button variant="ghost" onClick={() => navigate(`/print/period/${id}?${query}`)}>
-                {t('periodReport.preview')}
+          <div>
+            <Field label={t('periodReport.recipient')} hint={t('periodReport.recipientHint')}>
+              {(p) => (
+                <Input
+                  {...p}
+                  maxLength={120}
+                  value={recipient}
+                  placeholder={t('campFile.toValue')}
+                  onChange={(e) => setRecipient(e.target.value)}
+                />
+              )}
+            </Field>
+            {user?.role === 'admin' && recipient.trim() && recipient.trim() !== (setting.data?.recipient || '') && (
+              <Button variant="ghost" size="sm" onClick={saveDefault} className="-ms-3.5 mt-1 text-primary sm:-ms-3">
+                {t('periodReport.saveDefault')}
               </Button>
             )}
-            {range && <ExportPdfButton kind="period" id={id} query={query} variant="brand" size="default" />}
           </div>
         </div>
       </Dialog>

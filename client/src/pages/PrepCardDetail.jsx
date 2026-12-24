@@ -5,48 +5,47 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import { usePerms } from '../auth';
 import { useBack, useFetch } from '../hooks';
-import ExportPdfButton from '../components/ExportPdfButton';
+import { fmtLongDate } from '../lib/meetings';
 import { branchName, fmtDate, fmtTime, todayISO } from '../utils';
+import ExportPdfButton from '../components/ExportPdfButton';
+import { MatalibNamed } from '../components/MatalibCatalog';
 import PrepCardForm from '../components/PrepCardForm';
 import {
-  Badge,
   Button,
   Card,
-  CardContent,
-  CardHeader,
   CardTitle,
   cn,
-  Dialog,
+  DetailHeader,
+  DetailSheet,
   EmptyState,
+  ENTRY_LINE,
+  ENTRY_TAP,
   ErrorState,
+  HeaderAction,
+  IconTile,
+  MetaParts,
   SkeletonPage,
   useConfirm,
   useToast,
+  IconArrow,
   IconBack,
   IconCalendar,
   IconClipboard,
-  IconClock,
   IconPencil,
-  IconPin,
-  IconShield,
   IconTrash,
 } from '../components/ui';
-import { MatalibNamed } from '../components/MatalibCatalog';
 
 // created_at / updated_at are UTC "YYYY-MM-DD HH:MM:SS" — show the local date
 const stampDate = (v) => (v ? fmtDate(v.slice(0, 10)) : '');
 
-// «Label : value» — French puts a no-break space before the colon, Arabic none
-const colon = (lng) => (lng === 'fr' ? '\u00a0: ' : ': ');
-
-// «Dupliquer» — two stacked sheets, drawn as the shared icons are (24 grid, 2px stroke)
+// «Dupliquer» — two stacked sheets, drawn as the shared icons are (24 grid)
 const IconCopy = ({ className }) => (
   <svg
     className={cn('h-4 w-4 shrink-0', className)}
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth={2}
+    strokeWidth={1.75}
     strokeLinecap="round"
     strokeLinejoin="round"
     aria-hidden="true"
@@ -61,10 +60,114 @@ const IconCopy = ({ className }) => (
 // screens keep the text's own box
 const TAP = 'relative max-sm:after:absolute max-sm:after:-inset-x-1 max-sm:after:-inset-y-3';
 
+/* ============================================================
+   The text, read standing up: laid out from the way it was typed — every word kept,
+   nothing asked of the قائد who writes it
+   ============================================================ */
+
+// «- », «-», «• »: how a list is typed on a phone
+const DASH = /^[-–—•*]\s*(?=\S)/;
+// «1- », «٢) »: the author's own numbers, which ours would only double
+const NUMBER = /^[\d\u0660-\u0669]{1,2}\s*[-–.):]/;
+// «الفقرة الأولى : لعبة من أنا»: what stands before a colon is what the eye looks for. Not
+// 15:30, not https://, nor behind a number of the author's: the numbers already guide the eye
+const LABEL = /^(?![\d\u0660-\u0669])[^:]{2,40}:(?![\d/])/;
+
+/** Its lines, in the blocks that a blank line sets apart */
+function blocksOf(text) {
+  const blocks = [[]];
+  for (const raw of (text || '').split('\n')) {
+    const line = raw.trim();
+    if (line) blocks.at(-1).push({ text: line.replace(DASH, ''), item: DASH.test(line) });
+    else if (blocks.at(-1).length) blocks.push([]);
+  }
+  return blocks.filter((b) => b.length);
+}
+
+// «- الفقرة الثانية …» on top of its block: the step's number takes the dash's place
+const withoutLoneDash = ([first, ...rest]) => [{ ...first, item: first.item && rest.some((l) => l.item) }, ...rest];
+
+const arabic = (text) => (text.match(/[\u0600-\u06ff]/g) || []).length;
+const latin = (text) => (text.match(/[a-zà-ÿ]/gi) || []).length;
+// An Arabic text reads from the right on the French screen too, its headings with it
+const sideOf = (text) => (arabic(text) > latin(text) ? 'rtl' : 'ltr');
+
+function Lines({ lines, as: Tag = 'p' }) {
+  return lines.map((l, i) => {
+    const label = l.text.match(LABEL)?.[0] || '';
+    // A line in one script runs its own way; one that mixes the two follows the whole text:
+    // «Chasse au trésor مع كرت» in an Arabic card starts on the right
+    const Run = arabic(l.text) && latin(l.text) ? 'span' : 'bdi';
+    return (
+      <Tag
+        key={i}
+        className={cn(
+          l.item &&
+            'relative ps-5 before:absolute before:inset-s-0.5 before:top-[0.65em] before:size-1.5 before:rounded-full before:bg-muted-foreground before:content-[""]'
+        )}
+      >
+        <Run>
+          {label && <span className="font-medium">{label}</span>}
+          {l.text.slice(label.length)}
+        </Run>
+      </Tag>
+    );
+  });
+}
+
+function Prose({ text }) {
+  return blocksOf(text).map((lines, i) => (
+    <div key={i} className="space-y-1">
+      <Lines lines={lines} />
+    </div>
+  ));
+}
+
+/**
+ * الفقرات: numbered where a blank line sets them apart, unless the author did it. Written in
+ * one block they stay as typed: a line there may be a فقرة as well as the second verse of a
+ * صرخة, and a number on it would be a guess.
+ */
+function Steps({ text }) {
+  const steps = blocksOf(text).map(withoutLoneDash);
+  if (steps.length < 2) return <Prose text={text} />;
+  const numbered = steps.filter(([first]) => NUMBER.test(first.text)).length < 2;
+  return (
+    <ol role="list" className="space-y-5">
+      {steps.map((lines, i) => (
+        <li key={i} className={cn(numbered && 'grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-2')}>
+          {numbered && <span className="font-semibold tabular-nums">{i + 1}</span>}
+          <div className="space-y-1">
+            <Lines lines={lines} />
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** One thing to bring a line, whether or not dashes were typed */
+function Things({ text }) {
+  const lines = blocksOf(text).flat();
+  const typed = lines.some((l) => l.item);
+  return (
+    <ul role="list" className="space-y-1.5">
+      <Lines as="li" lines={lines.map((l) => ({ ...l, item: lines.length > 1 && (l.item || !typed) }))} />
+    </ul>
+  );
+}
+
+const SECTIONS = [
+  ['goals', Prose],
+  ['segments', Steps],
+  ['tools', Things],
+  ['notes', Prose],
+];
+
 /**
  * بطاقة تحضير واحدة كما كتبها القائد: الترويسة (العنوان، الزمان، المكان، الفرقة،
- * المُعدّ، المطالب) ثم الأقسام النصية — قسمٌ فارغ لا يُعرض. التعديل مفتوح في أي
- * وقت لمن يملك صلاحية إنشاء الأنشطة، و الحذف للأدمن وحده.
+ * المُعدّ) ثم الأقسام النصية — قسمٌ فارغ لا يُعرض. التعديل مفتوح في أي وقت لمن يملك
+ * صلاحية إنشاء الأنشطة، و الحذف للأدمن وحده.
  */
 export default function PrepCardDetail() {
   const { id } = useParams();
@@ -96,25 +199,21 @@ export default function PrepCardDetail() {
     }
   }
 
-  const backButton = (
-    <Button variant="ghost" size="sm" onClick={back} className="-ms-2 me-auto">
-      <IconBack className="rtl:rotate-180" />
-      {t('common.back')}
-    </Button>
-  );
-
-  if (loading) return <SkeletonPage rows={4} />;
+  if (loading) return <SkeletonPage detail rows={4} />;
   // The way back stays above the error: an installed app has no browser «back». A card
   // that is gone says so — «check your connection» and a retry would lead nowhere
   if (error)
     return (
       <div className="space-y-4">
-        <div className="flex">{backButton}</div>
+        <Button variant="ghost" size="sm" onClick={back} className="-ms-2.5">
+          <IconBack className="rtl:rotate-180" />
+          {t('nav.prepCardsShort')}
+        </Button>
         {/* A card deleted since the link was shared, or outside this account's قسم (the
             server's 404 / 403): no retry brings it back */}
         {errorStatus === 404 || errorStatus === 403 ? (
           <Card>
-            <EmptyState icon={<IconClipboard className="h-6 w-6" />} title={t('error.notFoundTitle')}>
+            <EmptyState icon={<IconClipboard className="h-6 w-6" />} title={t('error.notFoundTitle')} headingAs="h1">
               {t('error.notFoundBody')}
             </EmptyState>
           </Card>
@@ -124,223 +223,193 @@ export default function PrepCardDetail() {
       </div>
     );
 
-  const sections = [
-    ['goals', 'prep.goals'],
-    ['segments', 'prep.segments'],
-    ['tools', 'prep.tools'],
-    ['notes', 'prep.notes'],
-  ].filter(([key]) => card[key]);
-
-  // سطر الأرشيف: من أنشأها و متى، و آخر تعديل إن اختلف
-  const stamp = [
-    card.created_by && t('prep.createdBy', { name: card.created_by, date: stampDate(card.created_at) }),
-    card.updated_at !== card.created_at && t('prep.updatedAt', { date: stampDate(card.updated_at) }),
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const sections = SECTIONS.filter(([key]) => card[key]?.trim());
+  const ink = (text) => <span className="font-medium text-foreground">{text}</span>;
 
   return (
-    <div className="space-y-4">
-      {/* Phones: back and the icon-only actions share one line, and «create the
-          activity» — the card's next step — gets a full-width line of its own under
-          them instead of wrapping the header into three ragged rows */}
-      <div className="flex flex-wrap items-center gap-2">
-        {backButton}
-        {/* البطاقة كُتبت قبل النشاط: من هنا يُنشأ النشاط مملوءًا منها و مربوطًا بها */}
-        {canCreateSession && !card.session_id && (
-          <Button
-            variant="brand"
-            size="sm"
-            onClick={() => navigate('/sessions', { state: { prepCard: card } })}
-            className="order-last w-full sm:order-none sm:w-auto"
-          >
-            <IconCalendar />
-            {t('prep.createSession')}
-          </Button>
-        )}
-        <ExportPdfButton kind="prep" id={card.id} compact />
-        {/* A card that worked, written again for another day: same content, dated today,
-            by the account's own قائد and tied to no نشاط yet */}
-        {editable && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              const { id: _id, session_id: _s, leader_id: _l, ...rest } = card;
-              navigate('/prep-cards', { state: { prepDefaults: { ...rest, date: todayISO() } } });
-            }}
-            aria-label={t('prep.duplicate')}
-            className="w-11 px-0 sm:w-auto sm:px-3"
-          >
-            <IconCopy />
-            <span className="sr-only sm:not-sr-only">{t('prep.duplicate')}</span>
-          </Button>
-        )}
-        {editable && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setEditing(true)}
-            aria-label={t('common.edit')}
-            className="w-11 px-0 sm:w-auto sm:px-3"
-          >
-            <IconPencil />
-            <span className="sr-only sm:not-sr-only">{t('common.edit')}</span>
-          </Button>
-        )}
-        {canDelete && (
-          <Button
-            variant="destructive-ghost"
-            size="sm"
-            onClick={remove}
-            aria-label={t('common.delete')}
-            className="w-11 px-0 sm:w-auto sm:px-3"
-          >
-            <IconTrash />
-            <span className="sr-only sm:not-sr-only">{t('common.delete')}</span>
-          </Button>
-        )}
-      </div>
+    <div className="space-y-5">
+      <DetailHeader
+        backLabel={t('common.back')}
+        onBack={back}
+        actions={
+          <>
+            <ExportPdfButton kind="prep" id={card.id} compact />
+            {/* A card that worked, written again for another day: same content, dated today,
+                by the account's own قائد and tied to no نشاط yet */}
+            {editable && (
+              <HeaderAction
+                icon={<IconCopy />}
+                label={t('prep.duplicate')}
+                onClick={() => {
+                  const { id: _id, session_id: _s, leader_id: _l, ...rest } = card;
+                  navigate('/prep-cards', { state: { prepDefaults: { ...rest, date: todayISO() } } });
+                }}
+              />
+            )}
+            {editable && <HeaderAction icon={<IconPencil />} label={t('common.edit')} onClick={() => setEditing(true)} />}
+            {canDelete && (
+              <Button
+                variant="destructive-ghost"
+                size="icon"
+                onClick={remove}
+                aria-label={t('common.delete')}
+                title={t('common.delete')}
+                className="sm:size-10"
+              >
+                <IconTrash />
+              </Button>
+            )}
+          </>
+        }
+        lead={
+          <IconTile className="size-14 self-start rounded-2xl sm:self-center [&_svg]:size-7">
+            <IconClipboard />
+          </IconTile>
+        }
+        title={card.title}
+        meta={
+          <span>
+            <MetaParts parts={[ink(fmtLongDate(card.date, lng)), fmtTime(card.start_time), card.place]} />
+          </span>
+        }
+      >
+        <p className="text-[0.9375rem] leading-relaxed text-muted-foreground sm:-mt-2.5 sm:ps-18 sm:text-sm">
+          <MetaParts
+            parts={[
+              ink(branchName(card, lng)),
+              card.leader && (
+                <span className="whitespace-normal">
+                  {t('prep.author')}{' '}
+                  {card.leader_id ? (
+                    <Link
+                      to={`/leaders/${card.leader_id}`}
+                      className={cn('focus-ring rounded font-medium text-foreground hover:text-primary hover:underline', TAP)}
+                    >
+                      <bdi>{card.leader}</bdi>
+                    </Link>
+                  ) : (
+                    <bdi className="font-medium text-foreground">{card.leader}</bdi>
+                  )}
+                </span>
+              ),
+            ]}
+          />
+        </p>
+      </DetailHeader>
 
-      <Card className="overflow-hidden">
-        <div className="bg-primary h-1.5" />
-        <CardContent className="p-4 sm:p-5">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {t('prep.cardLabel')}
-          </p>
-          {/* <bdi>: an Arabic title keeps its letter order on the French screen (a Latin one
-              on the Arabic screen) and stays aligned with the page */}
-          <h1 className="mt-1 text-xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">
-            <bdi>{card.title}</bdi>
-          </h1>
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-            <span className="flex items-center gap-1.5 tabular-nums">
-              <IconCalendar className="h-4 w-4 text-muted-foreground" />
-              {fmtDate(card.date)}
-            </span>
-            {card.start_time && (
-              <span className="flex items-center gap-1.5 tabular-nums">
-                <IconClock className="h-4 w-4 text-muted-foreground" />
-                {fmtTime(card.start_time)}
+      {/* On a phone the text starts as high as it can: the line above it keeps close. A card
+          with nothing written still reaches the bottom bar */}
+      <DetailSheet className="max-sm:min-h-[calc(100dvh-12rem)] max-sm:space-y-1.5 max-sm:pt-2 lg:grid lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr] lg:items-start lg:gap-4.5 lg:space-y-0">
+        {/* النشاط الذي حُضِّرت له — the same line the نشاط shows for its card, so the link
+            reads alike both ways. The card is written before the نشاط: one is made from here,
+            filled from it and tied to it */}
+        <Card className="overflow-hidden lg:col-start-2 lg:row-start-1">
+          {card.session_id ? (
+            <Link to={`/sessions/${card.session_id}`} className={cn(ENTRY_LINE, ENTRY_TAP)}>
+              <IconTile>
+                <IconCalendar />
+              </IconTile>
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium leading-snug">{t('prep.session')}</span>
+                <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+                  {/* Many نشاطات share a title («نشاط السبت»): the day tells which one */}
+                  <MetaParts
+                    parts={[
+                      card.session_title,
+                      card.session_date && card.session_date !== card.date && fmtDate(card.session_date),
+                    ]}
+                  />
+                </span>
               </span>
-            )}
-            {card.place && (
-              <span className="flex items-center gap-1.5">
-                <IconPin className="h-4 w-4 shrink-0 text-muted-foreground" />
-                <bdi>{card.place}</bdi>
-              </span>
-            )}
-            <span className="flex items-center gap-1.5">
-              <IconShield className="h-4 w-4 text-muted-foreground" />
-              <Badge>{branchName(card, lng)}</Badge>
-            </span>
-          </div>
-          {card.leader && (
-            <p className="mt-3 text-sm text-muted-foreground">
-              {t('prep.author')}
-              {colon(lng)}
-              {card.leader_id ? (
-                <Link
-                  to={`/leaders/${card.leader_id}`}
-                  className={cn('focus-ring rounded font-medium text-foreground hover:text-primary hover:underline', TAP)}
-                >
-                  <bdi>{card.leader}</bdi>
-                </Link>
-              ) : (
-                <bdi className="font-medium text-foreground">{card.leader}</bdi>
-              )}
-            </p>
-          )}
-          {card.matalib.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <span className="text-sm text-muted-foreground">
-                {t('prep.matalib')}
-                {colon(lng)}
-              </span>
-              {card.matalib.map((n) => (
-                <Badge key={n} variant="warning" className="tabular-nums">
-                  {n}
-                </Badge>
-              ))}
-            </div>
-          )}
-          {card.matalib.length > 0 && card.branch_id && (
-            <div className="mt-2">
-              <MatalibNamed branchId={card.branch_id} numbers={card.matalib} />
-            </div>
-          )}
-          {/* النشاط الذي حُضِّرت له — the same chip the نشاط shows for its card, so the link
-              reads alike both ways, and a 44px target on a phone */}
-          {card.session_id && (
-            <Link
-              to={`/sessions/${card.session_id}`}
-              className="focus-ring mt-4 flex min-h-11 w-fit max-w-full items-center gap-1.5 rounded-full border border-primary/25 bg-primary-soft px-3.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/15 sm:min-h-10"
-            >
-              <IconCalendar className="h-3.5 w-3.5 shrink-0" />
-              <span className="min-w-0 [overflow-wrap:anywhere]">
-                {t('prep.session')}
-                {colon(lng)}
-                <bdi>{card.session_title}</bdi>
-                {/* Many نشاطات share a title («نشاط السبت»): the day tells which one */}
-                {card.session_date && card.session_date !== card.date && (
-                  <span className="tabular-nums"> · {fmtDate(card.session_date)}</span>
-                )}
-              </span>
+              <IconArrow className="shrink-0 text-muted-foreground rtl:rotate-180" />
             </Link>
+          ) : (
+            <div className="flex min-h-15 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5 sm:px-5">
+              <p className="text-sm text-muted-foreground">{t('prep.noSession')}</p>
+              {canCreateSession && (
+                <Button onClick={() => navigate('/sessions', { state: { prepCard: card } })}>
+                  <IconCalendar />
+                  {t('prep.createSession')}
+                </Button>
+              )}
+            </div>
           )}
-        </CardContent>
-      </Card>
-
-      {sections.length > 0 ? (
-        sections.map(([key, labelKey]) => (
-          <Card key={key}>
-            <CardHeader>
-              <CardTitle>{t(labelKey)}</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {/* auto: Arabic text keeps its own direction on the French screen, and vice
-                  versa; anywhere: one pasted link must not push the page past a phone's edge */}
-              <p dir="auto" className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
-                {card[key]}
-              </p>
-            </CardContent>
-          </Card>
-        ))
-      ) : (
-        // Every section is optional: a card saved with its heading alone says what comes here
-        <Card>
-          <EmptyState icon={<IconClipboard className="h-6 w-6" />} title={t('prep.emptyCard')}>
-            {t('prep.emptyCardHint')}
-          </EmptyState>
         </Card>
-      )}
 
-      {stamp && <p className="text-xs text-muted-foreground">{stamp}</p>}
+        <Card className="lg:col-start-1 lg:row-span-3 lg:row-start-1">
+          {sections.length > 0 ? (
+            <article
+              dir={sideOf(sections.map(([key]) => card[key]).join())}
+              // anywhere: one pasted link must not push the page past a phone's edge
+              className="space-y-8 px-4 py-5 text-[1.0625rem] leading-[1.6] [overflow-wrap:anywhere] sm:px-7 sm:py-6"
+            >
+              {sections.map(([key, Body]) => (
+                <section key={key} aria-labelledby={`prep-${key}`} className="space-y-3">
+                  <CardTitle id={`prep-${key}`}>{t(`prep.${key}`)}</CardTitle>
+                  <Body text={card[key]} />
+                </section>
+              ))}
+            </article>
+          ) : (
+            // Every section is optional: a card saved with its heading alone says what comes here
+            <EmptyState
+              icon={<IconClipboard className="h-6 w-6" />}
+              title={t('prep.emptyCard')}
+              action={
+                editable && (
+                  <Button variant="outline" onClick={() => setEditing(true)}>
+                    <IconPencil />
+                    {t('common.edit')}
+                  </Button>
+                )
+              }
+            >
+              {t('prep.emptyCardHint')}
+            </EmptyState>
+          )}
+        </Card>
 
-      <Dialog open={editing} onClose={() => setEditing(false)} title={t('prep.editCard')}>
-        {branches.error || leaders.error ? (
-          <ErrorState
-            message={t('error.loadFailed')}
-            onRetry={() => {
-              if (branches.error) branches.reload();
-              if (leaders.error) leaders.reload();
-            }}
-            retryLabel={t('error.retry')}
-          />
-        ) : (
-          <PrepCardForm
-            initial={card}
-            branches={branches.data || []}
-            leaders={leaders.data || []}
-            onCancel={() => setEditing(false)}
-            onSaved={(updated) => {
-              setEditing(false);
-              setCard(updated);
-              toast.success(t('prep.updated'));
-            }}
-          />
+        {card.matalib.length > 0 && (
+          <Card className="space-y-3 p-4 sm:p-5 lg:col-start-2 lg:row-start-2">
+            <CardTitle>{t('prep.matalib')}</CardTitle>
+            {/* Drawn as on the grid: a lone «24» in text reads as a count */}
+            <ul className="flex flex-wrap gap-1.5">
+              {card.matalib.map((n) => (
+                <li
+                  key={n}
+                  className="flex h-7 min-w-9 items-center justify-center rounded-md bg-field px-1.5 text-[0.8125rem] font-semibold tabular-nums"
+                >
+                  {n}
+                </li>
+              ))}
+            </ul>
+            {card.branch_id && <MatalibNamed branchId={card.branch_id} numbers={card.matalib} />}
+          </Card>
         )}
-      </Dialog>
+
+        {/* سطر الأرشيف: من أنشأها و متى، و آخر تعديل إن اختلف */}
+        <p className="text-[0.8125rem] leading-relaxed text-muted-foreground empty:hidden sm:px-5 lg:col-span-2">
+          <MetaParts
+            parts={[
+              card.created_by && t('prep.createdBy', { name: card.created_by, date: stampDate(card.created_at) }),
+              card.updated_at !== card.created_at && t('prep.updatedAt', { date: stampDate(card.updated_at) }),
+            ]}
+          />
+        </p>
+      </DetailSheet>
+
+      <PrepCardForm
+        open={editing}
+        onClose={() => setEditing(false)}
+        initial={card}
+        branches={branches}
+        leaders={leaders}
+        onSaved={(updated) => {
+          setEditing(false);
+          setCard(updated);
+          toast.success(t('prep.updated'));
+        }}
+      />
     </div>
   );
 }

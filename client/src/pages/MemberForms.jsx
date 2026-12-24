@@ -11,21 +11,28 @@ import { personMatches } from '../lib/nameSearch';
 import DatePicker from '../components/DatePicker';
 import FilterSelect from '../components/FilterSelect';
 import SearchInput from '../components/SearchInput';
-import { copyText } from '../components/MemberBulkBar';
+import { PickBox, copyText } from '../components/MemberBulkBar';
 import { UnderlineTabs, phoneNumbers, waHref } from '../components/MemberParts';
 import {
   Avatar,
-  Badge,
   Button,
   Card,
+  CardTitle,
+  ChipRow,
+  DetailSheet,
   Dialog,
   EmptyState,
   ErrorState,
+  ITEM_LINE,
   Input,
   Label,
+  MetaParts,
   PageHeader,
+  PageSheet,
   SegmentedControl,
   Select,
+  Sep,
+  SheetTabs,
   Skeleton,
   Textarea,
   cn,
@@ -37,6 +44,7 @@ import {
   IconInbox,
   IconLink,
   IconPlus,
+  IconUsers,
   IconWhatsApp,
 } from '../components/ui';
 
@@ -50,6 +58,7 @@ import {
 const BLOOD_TYPES = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const PHONE_KEYS = ['member_phone', 'father_phone', 'mother_phone', 'emergency_phone', 'phone'];
 const NUMBER_KEYS = ['join_year', 'years_ghadir', 'years_total'];
+const LONG_KEYS = ['allergies', 'treatment', 'education'];
 // The two kinds of file: an عنصر's (his family answers) and a قائد's (he answers himself,
 // the admin reviews — the قادة's files are the admin's alone)
 const KINDS = {
@@ -76,14 +85,29 @@ const KINDS = {
 };
 const LIVE = ['draft', 'sent', 'opened'];
 
-const statusTone = { draft: 'outline', sent: 'info', opened: 'info', submitted: 'warning', expired: 'secondary', revoked: 'secondary', applied: 'success', confirmed: 'success', rejected: 'secondary' };
+// The tabs rest on a white sheet: with little on it, it still runs down the phone
+const SHEET = 'max-sm:min-h-[calc(100dvh-12rem)]';
+// A name at the head of a row, as in the members' list
+const ROW_NAME = 'text-[1.0625rem] font-medium leading-snug [overflow-wrap:anywhere] sm:text-[0.9375rem]';
 
-function StatusBadge({ form, prefix = 'memberForms.status' }) {
+// Where a link stands, in a word: coloured when it says something to know or to do
+const statusTone = {
+  sent: 'font-semibold text-info',
+  opened: 'font-semibold text-info',
+  submitted: 'font-semibold text-warning',
+  applied: 'font-semibold text-success',
+  confirmed: 'font-semibold text-success',
+};
+
+function FormStatus({ form, prefix = 'memberForms.status' }) {
   const { t } = useTranslation();
-  if (!form) return null;
   const when = { opened: form.opened_at, applied: form.reviewed_at, confirmed: form.reviewed_at }[form.status] ?? form.sent_at;
   const date = fmtDate(when?.slice(0, 10));
-  return <Badge variant={statusTone[form.status]}>{t([`${prefix}.${form.status}`, `memberForms.status.${form.status}`], { date })}</Badge>;
+  return (
+    <span className={statusTone[form.status]}>
+      {t([`${prefix}.${form.status}`, `memberForms.status.${form.status}`], { date })}
+    </span>
+  );
 }
 
 export default function MemberForms() {
@@ -92,11 +116,23 @@ export default function MemberForms() {
   const [sp, patch] = useUrlFilters();
   const isAdmin = user?.role === 'admin';
   const who = isAdmin && sp.get('who') === 'leaders' ? 'leaders' : 'members';
+  // Fetched up here, one list per kind and only the one on screen: the header counts them too
+  const lists = {
+    members: useFetch(KINDS.members.api, { skip: who !== 'members' }),
+    leaders: useFetch(KINDS.leaders.api, { skip: who !== 'leaders' }),
+  };
+  const people = lists[who].data?.people;
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5 sm:space-y-4">
       <PageHeader
         title={t('memberForms.title')}
-        description={t(who === 'leaders' ? 'memberForms.descriptionLeaders' : 'memberForms.description')}
+        description={
+          people?.length
+            ? t('memberForms.completeOf', { count: people.filter((m) => !m.missing.length).length, total: people.length })
+            : '\u00a0'
+        }
+        // On a phone the switch sits at the end of the figures' line, not on a row of its own
+        className="max-sm:[&>p]:col-span-1 max-sm:[&>p]:self-center max-sm:*:last:col-span-1 max-sm:*:last:mt-0"
       >
         {isAdmin && (
           <SegmentedControl
@@ -110,13 +146,13 @@ export default function MemberForms() {
           />
         )}
       </PageHeader>
-      {/* Keyed: each kind fetches its own lists */}
-      <FormsPanel key={who} kind={KINDS[who]} who={who} />
+      {/* Keyed: each kind fetches its own answers and demandes */}
+      <FormsPanel key={who} kind={KINDS[who]} who={who} overview={lists[who]} />
     </div>
   );
 }
 
-function FormsPanel({ kind, who }) {
+function FormsPanel({ kind, who, overview }) {
   const { t } = useTranslation();
   const { has } = usePerms();
   const [sp, patch] = useUrlFilters();
@@ -125,7 +161,6 @@ function FormsPanel({ kind, who }) {
   const sk = SIGNUPS[who];
   const canSignup = who === 'leaders' || has('members.create');
   const tab = ['review', 'signups'].includes(sp.get('tab')) && (sp.get('tab') !== 'signups' || canSignup) ? sp.get('tab') : 'send';
-  const overview = useFetch(kind.api);
   const pending = useFetch(`${kind.api}/pending`);
   const signups = useFetch(sk.api, { skip: !canSignup });
   const sharedLinks = useFetch(sk.linkApi, { skip: !canSignup });
@@ -148,29 +183,37 @@ function FormsPanel({ kind, who }) {
   ];
 
   return (
-    <div className="space-y-4">
-        <UnderlineTabs
-          items={tabs}
-          value={tab}
-          onChange={(id) => patch({ tab: id === 'send' ? '' : id })}
-          label={t('memberForms.title')}
-          idPrefix="mf-tab"
-          panelId="mf-panel"
-        />
-        <div id="mf-panel" role="tabpanel" aria-labelledby={`mf-tab-${tab}`}>
-          {tab === 'send' ? (
-            <SendList kind={kind} who={who} overview={overview} onChanged={reloadAll} onReview={() => patch({ tab: 'review' })} />
-          ) : tab === 'signups' ? (
-            <Signups sk={sk} list={signups} pending={signupsPending} shared={sharedLinks} onChanged={reloadAll} />
-          ) : (
-            <ReviewList kind={kind} pending={pending} onChanged={reloadAll} />
-          )}
-        </div>
+    <div className="space-y-3.5 sm:space-y-4">
+      <UnderlineTabs
+        items={tabs}
+        value={tab}
+        onChange={(id) => patch({ tab: id === 'send' ? '' : id })}
+        label={t('memberForms.title')}
+        idPrefix="mf-tab"
+        panelId="mf-panel"
+        sticky={false}
+      />
+      <div id="mf-panel" role="tabpanel" aria-labelledby={`mf-tab-${tab}`}>
+        {tab === 'send' ? (
+          <SendList kind={kind} who={who} overview={overview} onChanged={reloadAll} onReview={() => patch({ tab: 'review' })} />
+        ) : tab === 'signups' ? (
+          <Signups sk={sk} list={signups} pending={signupsPending} shared={sharedLinks} onChanged={reloadAll} />
+        ) : (
+          <ReviewList kind={kind} pending={pending} onChanged={reloadAll} />
+        )}
+      </div>
     </div>
   );
 }
 
 // ---------- À compléter ----------
+
+const isLive = (m) => !!m.form && LIVE.includes(m.form.status) && m.form.status !== 'draft';
+// «Tous» takes in complete files too: a family can still check and correct them
+function isIn(show, m) {
+  const waiting = isLive(m) || m.form?.status === 'submitted';
+  return show === 'all' || (show === 'waiting' ? waiting : m.missing.length > 0 && !waiting);
+}
 
 function SendList({ kind, who, overview, onChanged, onReview }) {
   const { t, i18n } = useTranslation();
@@ -182,78 +225,110 @@ function SendList({ kind, who, overview, onChanged, onReview }) {
   const branch = sp.get('branch') || '';
   const show = ['todo', 'waiting', 'all'].includes(sp.get('show')) ? sp.get('show') : 'todo';
 
+  const people = overview.data?.people;
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    // «Tous» takes in complete files too: a family can still check and correct them
-    return (overview.data?.people || []).filter((m) => {
-      if (branch && String(m.branch_id) !== branch) return false;
-      if (needle && !personMatches(needle, m)) return false;
-      const live = m.form && LIVE.includes(m.form.status) && m.form.status !== 'draft';
-      if (show === 'todo') return m.missing.length > 0 && !live && m.form?.status !== 'submitted';
-      if (show === 'waiting') return live || m.form?.status === 'submitted';
-      return true;
-    });
-  }, [overview.data, branch, show, q]);
+    return (people || []).filter(
+      (m) => isIn(show, m) && (!branch || String(m.branch_id) === branch) && (!needle || personMatches(needle, m))
+    );
+  }, [people, branch, show, q]);
 
   const branchById = useMemo(() => new Map((branches.data || []).map((b) => [b.id, b])), [branches.data]);
+  // How many each choice would list, whatever the search holds
+  const countIn = (value, id) => people?.filter((m) => isIn(value, m) && (!id || String(m.branch_id) === id)).length;
 
   if (overview.error) return <ErrorState message={overview.error} onRetry={() => overview.reload()} retryLabel={t('error.retry')} />;
-  if (!overview.data)
-    return (
-      <div className="space-y-2">
-        {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-16 w-full" />)}
-      </div>
-    );
 
-  const anyMissing = overview.data.people.some((m) => m.missing.length);
+  const manyBranches = who === 'members' && (branches.data?.length || 0) > 1;
+  const filtered = !!(q.trim() || branch);
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <SearchInput value={q} onChange={setQ} placeholder={t('member.name')} className="min-w-48 flex-1" autoFocusHotkey={false} />
-        {who === 'members' && (branches.data?.length || 0) > 1 && (
+    <div className="space-y-3.5 sm:space-y-4">
+      <div className="flex items-center gap-2">
+        <SearchInput value={q} onChange={setQ} placeholder={t('member.name')} className="min-w-0" autoFocusHotkey={false} />
+        {manyBranches && (
           <FilterSelect
             value={branch}
             onChange={(v) => patch({ branch: v })}
             allLabel={t('member.allBranches')}
             ariaLabel={t('member.branch')}
             options={branches.data.map((b) => ({ value: String(b.id), label: branchName(b, i18n.language) }))}
-            className="w-auto"
+            className="hidden w-auto min-w-52 rounded-xl sm:flex sm:h-10.5"
           />
         )}
-        <SegmentedControl
-          label={t('memberForms.show')}
-          size="sm"
+      </div>
+      {manyBranches && (
+        <ChipRow
+          className="sm:hidden"
+          label={t('member.branch')}
+          value={branch}
+          onChange={(v) => patch({ branch: v })}
+          // The فرق with nobody to list wait at the end of the row
           options={[
-            { value: 'todo', label: t('memberForms.showTodo') },
-            { value: 'waiting', label: t('memberForms.showWaiting') },
-            { value: 'all', label: t('memberForms.showAll') },
+            { value: '', label: t('member.tabAll'), count: countIn(show) },
+            ...branches.data
+              .map((b) => ({ value: String(b.id), label: branchName(b, i18n.language), count: countIn(show, String(b.id)) }))
+              .sort((a, b) => (a.count === 0) - (b.count === 0)),
+          ]}
+        />
+      )}
+
+      <PageSheet className="relative overflow-hidden" aria-busy={!people || undefined}>
+        <SheetTabs
+          label={t('memberForms.show')}
+          options={[
+            { value: 'todo', label: t('memberForms.toSend'), title: t('memberForms.showTodo'), count: countIn('todo', branch) },
+            { value: 'waiting', label: t('memberForms.awaited'), title: t('memberForms.showWaiting'), count: countIn('waiting', branch) },
+            { value: 'all', label: t('memberForms.showAll'), count: countIn('all', branch) },
           ]}
           value={show}
           onChange={(v) => patch({ show: v === 'todo' ? '' : v })}
         />
-      </div>
-
-      {!anyMissing && show === 'todo' ? (
-        <EmptyState icon={<IconCheckAll className="h-6 w-6" />} title={t('memberForms.noneMissingTitle')}>
-          {t(who === 'leaders' ? 'memberForms.noneMissingBodyLeaders' : 'memberForms.noneMissingBody')}
-        </EmptyState>
-      ) : !rows.length ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">{t('memberForms.noMatch')}</p>
-      ) : (
-        <Card className="divide-y divide-border overflow-hidden">
-          {rows.map((m) => (
-            <MemberRow
-              key={m.id}
-              kind={kind}
-              m={m}
-              branch={branchById.get(m.branch_id)}
-              onSend={() => setSending(m)}
-              onReview={onReview}
-            />
-          ))}
-        </Card>
-      )}
+        {!people ? (
+          <RowsSkeleton />
+        ) : show === 'todo' && !people.some((m) => m.missing.length) ? (
+          <EmptyState icon={<IconCheckAll className="h-6 w-6" />} title={t('memberForms.noneMissingTitle')}>
+            {t(who === 'leaders' ? 'memberForms.noneMissingBodyLeaders' : 'memberForms.noneMissingBody')}
+          </EmptyState>
+        ) : !rows.length ? (
+          <EmptyState
+            icon={<IconUsers className="h-6 w-6" />}
+            title={t('memberForms.noMatch')}
+            action={
+              filtered && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setQ('');
+                    patch({ branch: '' });
+                  }}
+                >
+                  {t('common.clearFilters')}
+                </Button>
+              )
+            }
+          >
+            {/* Nothing sent yet: the place to say how it goes */}
+            {!filtered &&
+              show === 'waiting' &&
+              t(who === 'leaders' ? 'memberForms.descriptionLeaders' : 'memberForms.description')}
+          </EmptyState>
+        ) : (
+          <ul>
+            {rows.map((m) => (
+              <MemberRow
+                key={m.id}
+                kind={kind}
+                m={m}
+                // Inside one فرقة its name goes without saying
+                branch={!branch && branchById.get(m.branch_id)}
+                onSend={() => setSending(m)}
+                onReview={onReview}
+              />
+            ))}
+          </ul>
+        )}
+      </PageSheet>
 
       <SendDialog
         kind={kind}
@@ -265,44 +340,137 @@ function SendList({ kind, who, overview, onChanged, onReview }) {
   );
 }
 
+function RowsSkeleton() {
+  return (
+    <div aria-hidden="true" className="divide-y divide-border">
+      {Array.from({ length: 8 }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 px-4 py-3 sm:px-5">
+          <Skeleton className="size-10.5 rounded-full sm:size-9" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3.5 w-2/5" />
+            <Skeleton className="h-3 w-3/5" />
+          </div>
+          <Skeleton className="h-9 w-20" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function MemberRow({ kind, m, branch, onSend, onReview }) {
   const { t, i18n } = useTranslation();
-  const labels = m.missing.map((k) => t(`fiche.fields.${k}`));
   const submitted = m.form?.status === 'submitted';
-  const live = m.form && LIVE.includes(m.form.status) && m.form.status !== 'draft';
+  const live = isLive(m);
+  const status = m.form && <FormStatus form={m.form} />;
+  const place = branch && branchName(branch, i18n.language);
+  const missing = m.missing.length ? t('memberForms.missingShort', { count: m.missing.length }) : t('memberForms.complete');
+  const fields = m.missing.map((k) => t(`fiche.fields.${k}`)).join(i18n.language === 'ar' ? '، ' : ', ');
+  // Two lines at most under the name on a phone: where the link stands when there is one,
+  // then what is missing, cut short — the dialog names every field
+  const rest = status ? [missing, fields].filter(Boolean).join('\u00a0— ') : fields;
   return (
-    <div className="flex items-center gap-3 px-3 py-3 sm:px-4">
-      <Avatar photo={m.photo} name={avatarName(m)} />
+    <li className={cn(ITEM_LINE, 'group flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-accent/40 sm:px-5')}>
+      <Avatar photo={m.photo} name={avatarName(m)} className="size-10.5 sm:size-9 sm:text-xs" />
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Link to={kind.profile(m.id)} dir="auto" className="focus-ring line-clamp-2 rounded font-medium hover:underline sm:block sm:truncate">
-            {memberName(m)}
-          </Link>
-          <StatusBadge form={m.form} />
-        </div>
-        <p className="mt-0.5 truncate text-xs text-muted-foreground">
-          {[branch && branchName(branch, i18n.language), m.missing.length ? t('memberForms.missingCount', { count: m.missing.length }) : t('memberForms.complete')]
-            .filter(Boolean)
-            .join(' · ')}
-          {labels.length > 0 && <span className="max-sm:hidden"> — {labels.join(i18n.language === 'ar' ? '، ' : ', ')}</span>}
+        {/* The name is the link, and its ::after takes in the whole row, up to the button */}
+        <Link
+          to={kind.profile(m.id)}
+          dir="auto"
+          className={cn(ROW_NAME, "focus-ring rounded-sm after:absolute after:inset-0 after:content-[''] group-hover:text-primary")}
+        >
+          {memberName(m)}
+        </Link>
+        <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground sm:line-clamp-1">
+          <MetaParts parts={status ? [status, place] : [place, missing]} />
+          {rest && (
+            <>
+              <span className="max-sm:hidden">{status ? <Sep /> : '\u00a0— '}</span>
+              <span className="max-sm:mt-0.5 max-sm:line-clamp-1">{rest}</span>
+            </>
+          )}
         </p>
-        {/* On a phone the line above has no room for them: which fields, on a line of their own */}
-        {labels.length > 0 && (
-          <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground sm:hidden">
-            {labels.join(i18n.language === 'ar' ? '، ' : ', ')}
-          </p>
-        )}
       </div>
-      {submitted ? (
-        <Button size="sm" variant="outline" onClick={onReview}>
-          {t('memberForms.review')}
-        </Button>
-      ) : (
-        <Button size="sm" variant="outline" onClick={onSend}>
-          <IconWhatsApp className={cn('h-4 w-4', !live && 'text-whatsapp')} />
-          {t(live ? 'memberForms.resend' : 'memberForms.send')}
-        </Button>
+      <Button size="sm" variant="ghost" className="relative -me-2 shrink-0 text-primary" onClick={submitted ? onReview : onSend}>
+        {!submitted && <IconWhatsApp className="h-4 w-4 max-sm:hidden" />}
+        {t(submitted ? 'memberForms.review' : live ? 'memberForms.resend' : 'memberForms.send')}
+      </Button>
+    </li>
+  );
+}
+
+// ---------- What the three sending dialogs share ----------
+
+/** The message goes, and the form opens, in the language of the family. */
+function LangPicker({ value, onChange }) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-1.5">
+      <Label>{t('memberForms.language')}</Label>
+      <SegmentedControl
+        label={t('memberForms.language')}
+        size="sm"
+        options={[
+          { value: 'ar', label: 'العربية' },
+          { value: 'fr', label: 'Français' },
+        ]}
+        value={value}
+        onChange={onChange}
+      />
+    </div>
+  );
+}
+
+function MessagePreview({ lang, message, children }) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-1.5">
+      <Label>{t('memberForms.preview')}</Label>
+      <p
+        dir={lang === 'ar' ? 'rtl' : 'ltr'}
+        lang={lang}
+        className="whitespace-pre-line break-words rounded-xl bg-field px-4 py-3 text-sm leading-relaxed"
+      >
+        {message}
+      </p>
+      {children}
+    </div>
+  );
+}
+
+/** Copy the message, or open it in WhatsApp — a plain link, which no popup blocker stops. */
+function SendActions({ href, onCopy, onOpen }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex justify-end gap-2">
+      <Button variant="outline" onClick={onCopy} className="max-sm:flex-1 max-sm:px-3">
+        <IconLink />
+        {t('memberForms.copyLink')}
+      </Button>
+      {href && (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          onClick={onOpen}
+          className="focus-ring ring-inset-light inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-primary px-4 text-[0.9375rem] font-semibold text-primary-foreground shadow-brand transition-[background-color,scale] duration-150 hover:bg-primary-hover active:scale-[0.97] max-sm:flex-1 max-sm:px-3 sm:h-10 sm:text-sm"
+        >
+          <IconWhatsApp className="h-4 w-4" />
+          {t('memberForms.openWhatsApp')}
+        </a>
       )}
+    </div>
+  );
+}
+
+/** Until when the link opens, and the way to close it before. */
+function LinkLife({ expiresAt, onRevoke }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-2 text-[0.8125rem] text-muted-foreground">
+      <span>{t('memberForms.validUntil', { date: fmtDate(expiresAt.slice(0, 10)) })}</span>
+      <Button variant="destructive-ghost" size="sm" onClick={onRevoke} className="-me-3">
+        {t('memberForms.revoke')}
+      </Button>
     </div>
   );
 }
@@ -400,35 +568,22 @@ function SendDialog({ kind, member, onClose, onChanged }) {
       description={
         // bdi: an Arabic name inside a French line keeps the count where it belongs
         <>
-          <bdi>{memberName(member)}</bdi> ·{' '}
+          <bdi>{memberName(member)}</bdi><Sep />
           {member.missing.length ? t('memberForms.missingCount', { count: member.missing.length }) : t('memberForms.complete')}
         </>
       }
       footer={
         form && (
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={copy} className="max-sm:flex-1">
-              <IconLink />
-              {t('memberForms.copyLink')}
-            </Button>
-            {phone && (
-              <a
-                href={`${waHref(phone)}?text=${encodeURIComponent(message)}`}
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => markSent('whatsapp')}
-                className="focus-ring inline-flex h-11 items-center max-sm:flex-1 justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-[background-color,scale] duration-150 hover:bg-primary-hover active:scale-[0.97] sm:h-10"
-              >
-                <IconWhatsApp className="h-4 w-4" />
-                {t('memberForms.openWhatsApp')}
-              </a>
-            )}
-          </div>
+          <SendActions
+            href={phone && `${waHref(phone)}?text=${encodeURIComponent(message)}`}
+            onCopy={copy}
+            onOpen={() => markSent('whatsapp')}
+          />
         )
       }
     >
       {errorText ? (
-        <p role="alert" className="rounded-lg bg-destructive-soft px-3.5 py-3 text-sm font-medium text-destructive">{errorText}</p>
+        <p role="alert" className="rounded-xl bg-destructive-soft px-4 py-3 text-sm font-medium text-destructive">{errorText}</p>
       ) : !form ? (
         <div className="space-y-3">
           <Skeleton className="h-10 w-full" />
@@ -446,7 +601,7 @@ function SendDialog({ kind, member, onClose, onChanged }) {
                   label: (
                     <span className="flex flex-col items-center leading-tight">
                       <span>{t(`memberForms.${key}`)}</span>
-                      <span dir="ltr" className="text-[0.6875rem] font-normal opacity-80 tabular-nums">
+                      <span dir="ltr" className="whitespace-nowrap text-xs font-normal tabular-nums">
                         {fmtPhone(phoneNumbers(member.phones[k])[0])}
                       </span>
                     </span>
@@ -454,49 +609,25 @@ function SendDialog({ kind, member, onClose, onChanged }) {
                 }))}
                 value={recipient}
                 onChange={setRecipient}
-                className="flex w-full"
+                // Three numbers side by side on a small phone: the room goes to the digits
+                className="flex w-full max-sm:[&>button]:px-1"
               />
             ) : (
               <p className="text-sm text-muted-foreground">{t('memberForms.noPhone')}</p>
             )}
           </div>
 
-          <div className="space-y-1.5">
-            <Label>{t('memberForms.language')}</Label>
-            <SegmentedControl
-              label={t('memberForms.language')}
-              size="sm"
-              options={[
-                { value: 'ar', label: 'العربية' },
-                { value: 'fr', label: 'Français' },
-              ]}
-              value={lang}
-              onChange={setLang}
-            />
-          </div>
+          <LangPicker value={lang} onChange={setLang} />
 
-          <div className="space-y-1.5">
-            <Label>{t('memberForms.preview')}</Label>
-            <p
-              dir={lang === 'ar' ? 'rtl' : 'ltr'}
-              lang={lang}
-              className="whitespace-pre-line break-words rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-sm"
-            >
-              {message}
-            </p>
+          <MessagePreview lang={lang} message={message}>
             {member.missing.length > 0 && (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[0.8125rem] leading-snug text-muted-foreground">
                 {t('memberForms.asked')} : {member.missing.map((k) => t(`fiche.fields.${k}`)).join(i18n.language === 'ar' ? '، ' : ', ')}
               </p>
             )}
-          </div>
+          </MessagePreview>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-            <span>{t('memberForms.validUntil', { date: fmtDate(form.expires_at.slice(0, 10)) })}</span>
-            <Button variant="destructive-ghost" size="sm" onClick={revoke}>
-              {t('memberForms.revoke')}
-            </Button>
-          </div>
+          <LinkLife expiresAt={form.expires_at} onRevoke={revoke} />
         </div>
       )}
     </Dialog>
@@ -508,19 +639,20 @@ function SendDialog({ kind, member, onClose, onChanged }) {
 function ReviewList({ kind, pending, onChanged }) {
   const { t } = useTranslation();
   if (pending.error) return <ErrorState message={pending.error} onRetry={() => pending.reload()} retryLabel={t('error.retry')} />;
-  if (!pending.data) return <Skeleton className="h-64 w-full" />;
-  if (!pending.data.length)
-    return (
-      <EmptyState icon={<IconInbox className="h-6 w-6" />} title={t('memberForms.noPendingTitle')}>
-        {t('memberForms.noPendingBody')}
-      </EmptyState>
-    );
   return (
-    <div className="space-y-4">
-      {pending.data.map((f) => (
-        <ReviewCard key={f.id} kind={kind} f={f} onDone={onChanged} />
-      ))}
-    </div>
+    <DetailSheet className={SHEET} aria-busy={!pending.data || undefined}>
+      {!pending.data ? (
+        <Skeleton className="h-64 w-full" />
+      ) : !pending.data.length ? (
+        <Card>
+          <EmptyState icon={<IconInbox className="h-6 w-6" />} title={t('memberForms.noPendingTitle')}>
+            {t('memberForms.noPendingBody')}
+          </EmptyState>
+        </Card>
+      ) : (
+        pending.data.map((f) => <ReviewCard key={f.id} kind={kind} f={f} onDone={onChanged} />)
+      )}
+    </DetailSheet>
   );
 }
 
@@ -585,14 +717,19 @@ function ReviewCard({ kind, f, onDone }) {
             : v;
 
   return (
-    <Card className="overflow-hidden">
-      <div className="flex items-center gap-3 border-b border-border px-4 py-3">
-        <Avatar photo={f.person.photo} name={avatarName(f.person)} />
+    // On a phone the first one starts where the sheet does, the next ones under their hairline
+    <Card className="max-sm:not-first:pt-6">
+      <div className="flex items-center gap-3 px-4 sm:px-5 sm:pt-5">
+        <Avatar photo={f.person.photo} name={avatarName(f.person)} className="size-10.5" />
         <div className="min-w-0 flex-1">
-          <Link to={kind.profile(f.person.id)} dir="auto" className="focus-ring block truncate rounded font-medium hover:underline">
+          <Link
+            to={kind.profile(f.person.id)}
+            dir="auto"
+            className="focus-ring relative rounded-sm text-[1.0625rem] font-semibold leading-snug [overflow-wrap:anywhere] before:absolute before:-inset-y-3 before:inset-x-0 before:content-[''] hover:text-primary"
+          >
             {memberName(f.person)}
           </Link>
-          <p className="text-xs text-muted-foreground">
+          <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
             {t('memberForms.filledBy', {
               who: t(kind.fk === 'leader_id' ? 'memberForms.who.leader' : `memberForms.who.${f.respondent}`),
               date: fmtDate(f.submitted_at.slice(0, 10)),
@@ -601,29 +738,32 @@ function ReviewCard({ kind, f, onDone }) {
         </div>
       </div>
 
-      <ul className="divide-y divide-border">
+      {/* The boxes stand under the face, the answers under the name */}
+      <ul className="space-y-5 px-4 pt-5 sm:px-5">
         {f.answers.map((a) => {
           const on = picked.has(a.key);
           const id = `mf${f.id}-${a.key}`;
           return (
-            <li key={a.key} className={cn('flex gap-3 px-4 py-3 transition-colors', !on && 'bg-muted/30')}>
-              <input
-                id={`${id}-pick`}
-                type="checkbox"
-                checked={on}
-                onChange={() => toggle(a.key)}
-                className="mt-2.5 size-4.5 shrink-0 cursor-pointer accent-[var(--primary)]"
-              />
+            <li key={a.key} className="flex gap-3">
+              <span className="flex w-10.5 shrink-0 justify-center self-start">
+                {/* Named by the label beside it */}
+                <PickBox id={`${id}-pick`} checked={on} onChange={() => toggle(a.key)} />
+              </span>
               <div className="min-w-0 max-w-xl flex-1 space-y-1.5">
-                <label htmlFor={`${id}-pick`} className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium">
+                <label
+                  htmlFor={`${id}-pick`}
+                  className={cn('flex cursor-pointer flex-wrap items-baseline gap-x-2 text-sm font-medium', !on && 'text-muted-foreground')}
+                >
                   {t(`fiche.fields.${a.key}`)}
-                  {!blank(a.current) && <Badge variant="warning">{t('memberForms.correction')}</Badge>}
+                  {!blank(a.current) && (
+                    <span className="text-[0.8125rem] font-semibold text-warning">{t('memberForms.correction')}</span>
+                  )}
                 </label>
                 <ValueEditor id={id} k={a.key} value={values[a.key]} onChange={(v) => setValue(a.key, v)} disabled={!on} />
                 {!blank(a.current) && (
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-[0.8125rem] leading-snug text-muted-foreground">
                     {t('memberForms.current', { value: '' })}
-                    <span className="line-through decoration-destructive/60">{show(a.key, a.current)}</span>
+                    <bdi className="line-through">{show(a.key, a.current)}</bdi>
                   </p>
                 )}
               </div>
@@ -632,9 +772,12 @@ function ReviewCard({ kind, f, onDone }) {
         })}
       </ul>
 
-      {f.hidden > 0 && <p className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">{t('memberForms.hidden', { count: f.hidden })}</p>}
+      {f.hidden > 0 && (
+        <p className="px-4 pt-4 text-[0.8125rem] text-muted-foreground sm:px-5">{t('memberForms.hidden', { count: f.hidden })}</p>
+      )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-card px-4 py-3">
+      {/* As wide as the answers: the buttons end where the fields do */}
+      <div className="flex flex-wrap items-center justify-end gap-2 px-4 pt-5 pb-1 sm:max-w-2xl sm:px-5 sm:pb-5">
         {error && (
           <p role="alert" className="me-auto text-sm font-medium text-destructive">
             {error}
@@ -694,7 +837,7 @@ function ValueEditor({ id, k, value, onChange, disabled }) {
     );
   if (k === 'birth_date')
     return <DatePicker id={id} toYear={new Date().getFullYear()} value={value || ''} onChange={(e) => onChange(e.target.value)} disabled={disabled} />;
-  if (k === 'allergies' || k === 'treatment' || k === 'education')
+  if (LONG_KEYS.includes(k))
     return <Textarea id={id} rows={1} value={value || ''} onChange={(e) => onChange(e.target.value)} disabled={disabled} maxLength={1000} />;
   if (k === 'marital_status')
     return (
@@ -786,20 +929,25 @@ function Signups({ sk, list, pending, shared, onChanged }) {
 
   if (list.error || pending.error)
     return <ErrorState message={list.error || pending.error} onRetry={() => (list.reload(), pending.reload())} retryLabel={t('error.retry')} />;
-  if (!list.data || !pending.data) return <Skeleton className="h-64 w-full" />;
+  if (!list.data || !pending.data)
+    return (
+      <DetailSheet className={SHEET} aria-busy="true">
+        <Skeleton className="h-64 w-full" />
+      </DetailSheet>
+    );
   const links = list.data.filter((f) => f.status !== 'submitted' && !f.link_id);
   const sharedById = new Map((shared.data || []).map((l) => [l.id, l]));
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <DetailSheet className={SHEET}>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
         <p className="min-w-0 flex-1 basis-64 text-sm text-muted-foreground">{t(tk(sk, 'signupsIntro'))}</p>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => setSharedDialog({ link: null })}>
+        <div className="flex flex-wrap gap-2 max-sm:w-full">
+          <Button variant="outline" onClick={() => setSharedDialog({ link: null })} className="max-sm:flex-1 max-sm:px-3">
             <IconLink />
             {t('memberForms.newShared')}
           </Button>
-          <Button variant="brand" onClick={() => setDialog({ form: null })}>
+          <Button variant="brand" onClick={() => setDialog({ form: null })} className="max-sm:flex-1 max-sm:px-3">
             <IconPlus />
             {t('memberForms.newSignup')}
           </Button>
@@ -807,79 +955,84 @@ function Signups({ sk, list, pending, shared, onChanged }) {
       </div>
 
       {shared.data?.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-sm font-semibold">{t('memberForms.sharedTitle')}</h2>
-          <Card className="divide-y divide-border overflow-hidden">
-            {shared.data.map((l) => (
-              <SharedLinkRow
-                key={l.id}
-                sk={sk}
-                l={l}
-                where={scopes.get(l[sk.scope])}
-                onShare={() => setSharedDialog({ link: l })}
-                onChanged={onChanged}
-              />
-            ))}
-          </Card>
-        </section>
+        <LinksCard title={t('memberForms.sharedTitle')}>
+          {shared.data.map((l) => (
+            <SharedLinkRow
+              key={l.id}
+              sk={sk}
+              l={l}
+              where={scopes.get(l[sk.scope])}
+              onShare={() => setSharedDialog({ link: l })}
+              onChanged={onChanged}
+            />
+          ))}
+        </LinksCard>
       )}
 
       {/* One row per demande, opened to check it: a permanent link can bring fifty */}
       {pending.data.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-sm font-semibold">
-            {t('memberForms.pendingTitle')} <span className="tabular-nums text-muted-foreground">({pending.data.length})</span>
-          </h2>
-          <Card className="divide-y divide-border overflow-hidden">
-            {pending.data.map((f) => (
-              <SignupReviewCard key={f.id} sk={sk} f={f} via={f.link_id ? sharedById.get(f.link_id) : null} scopes={scopes} onDone={onChanged} />
-            ))}
-          </Card>
-        </section>
+        <LinksCard
+          title={
+            <>
+              {t('memberForms.pendingTitle')}{' '}
+              <span className="font-medium tabular-nums text-muted-foreground">{pending.data.length}</span>
+            </>
+          }
+          className="[--line-start:4.375rem] sm:[--line-start:4.625rem]"
+        >
+          {pending.data.map((f) => (
+            <SignupReviewCard key={f.id} sk={sk} f={f} via={f.link_id ? sharedById.get(f.link_id) : null} scopes={scopes} onDone={onChanged} />
+          ))}
+        </LinksCard>
       )}
 
-      {links.length > 0 && (shared.data?.length > 0 || pending.data.length > 0) && (
-        <h2 className="text-sm font-semibold">{t('memberForms.personalTitle')}</h2>
-      )}
       {links.length > 0 ? (
-        <Card className="divide-y divide-border overflow-hidden">
+        <LinksCard title={(shared.data?.length > 0 || pending.data.length > 0) && t('memberForms.personalTitle')}>
           {links.map((f) => {
-            const live = SIGNUP_LIVE.includes(f.status);
             const where = scopes.get(f[sk.scope]);
+            const name = f.label || t(tk(sk, 'signupNoName'));
             return (
-              <div key={f.id} className="flex items-center gap-3 px-3 py-3 sm:px-4">
+              <li key={f.id} className={cn(ITEM_LINE, 'flex items-center gap-3 px-4 py-3 sm:px-5')}>
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    {f[sk.createdKey] ? (
-                      <Link to={sk.profile(f[sk.createdKey])} dir="auto" className="focus-ring truncate rounded font-medium hover:underline">
-                        {f.label || t(tk(sk, 'signupNoName'))}
-                      </Link>
-                    ) : (
-                      <span dir="auto" className="truncate font-medium">{f.label || t(tk(sk, 'signupNoName'))}</span>
-                    )}
-                    <StatusBadge form={f} prefix={`memberForms.signupStatus${sk.suffix}`} />
-                  </div>
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                    {[where?.name(i18n.language), f.phone && fmtPhone(f.phone), t('memberForms.createdOn', { date: fmtDate(f.created_at.slice(0, 10)) })]
-                      .filter(Boolean)
-                      .join(' · ')}
+                  {f[sk.createdKey] ? (
+                    <Link
+                      to={sk.profile(f[sk.createdKey])}
+                      dir="auto"
+                      className={cn(ROW_NAME, "focus-ring relative rounded-sm before:absolute before:-inset-y-3 before:inset-x-0 before:content-[''] hover:text-primary")}
+                    >
+                      {name}
+                    </Link>
+                  ) : (
+                    <span dir="auto" className={ROW_NAME}>{name}</span>
+                  )}
+                  <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+                    <MetaParts
+                      parts={[
+                        <FormStatus form={f} prefix={`memberForms.signupStatus${sk.suffix}`} />,
+                        where?.name(i18n.language),
+                        f.phone && fmtPhone(f.phone),
+                        t('memberForms.createdOn', { date: fmtDate(f.created_at.slice(0, 10)) }),
+                      ]}
+                    />
                   </p>
                 </div>
-                {live && (
-                  <Button size="sm" variant="outline" onClick={() => setDialog({ form: f })}>
-                    <IconWhatsApp className="h-4 w-4" />
+                {SIGNUP_LIVE.includes(f.status) && (
+                  <Button size="sm" variant="ghost" className="-me-2 shrink-0 text-primary" onClick={() => setDialog({ form: f })}>
+                    <IconWhatsApp className="h-4 w-4 max-sm:hidden" />
                     {t('memberForms.resend')}
                   </Button>
                 )}
-              </div>
+              </li>
             );
           })}
-        </Card>
+        </LinksCard>
       ) : (
         !pending.data.length && !shared.data?.length && (
-          <EmptyState icon={<IconInbox className="h-6 w-6" />} title={t('memberForms.noSignupsTitle')}>
-            {t(tk(sk, 'noSignupsBody'))}
-          </EmptyState>
+          <Card>
+            <EmptyState icon={<IconInbox className="h-6 w-6" />} title={t('memberForms.noSignupsTitle')}>
+              {t(tk(sk, 'noSignupsBody'))}
+            </EmptyState>
+          </Card>
         )
       )}
 
@@ -900,7 +1053,16 @@ function Signups({ sk, list, pending, shared, onChanged }) {
         onClose={() => setDialog(null)}
         onChanged={onChanged}
       />
-    </div>
+    </DetailSheet>
+  );
+}
+
+function LinksCard({ title, className, children }) {
+  return (
+    <Card>
+      {title && <CardTitle className="px-4 pt-4 pb-1 sm:px-5">{title}</CardTitle>}
+      <ul className={cn('pb-1.5 [--line-start:1rem] sm:[--line-start:1.25rem]', className)}>{children}</ul>
+    </Card>
   );
 }
 
@@ -970,22 +1132,6 @@ function SignupDialog({ sk, open, initial, scopes, onClose, onChanged }) {
     }
   }
 
-  const langPicker = (
-    <div className="space-y-1.5">
-      <Label>{t('memberForms.language')}</Label>
-      <SegmentedControl
-        label={t('memberForms.language')}
-        size="sm"
-        options={[
-          { value: 'ar', label: 'العربية' },
-          { value: 'fr', label: 'Français' },
-        ]}
-        value={lang}
-        onChange={setLang}
-      />
-    </div>
-  );
-
   return (
     <Dialog
       open={open}
@@ -994,24 +1140,7 @@ function SignupDialog({ sk, open, initial, scopes, onClose, onChanged }) {
       description={t(tk(sk, 'newSignupHint'))}
       footer={
         form ? (
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={copy} className="max-sm:flex-1">
-              <IconLink />
-              {t('memberForms.copyLink')}
-            </Button>
-            {phone && (
-              <a
-                href={`${waHref(phone)}?text=${encodeURIComponent(message)}`}
-                target="_blank"
-                rel="noreferrer"
-                onClick={markSent}
-                className="focus-ring inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-[background-color,scale] duration-150 hover:bg-primary-hover active:scale-[0.97] max-sm:flex-1 max-sm:px-3 sm:h-10"
-              >
-                <IconWhatsApp className="h-4 w-4" />
-                {t('memberForms.openWhatsApp')}
-              </a>
-            )}
-          </div>
+          <SendActions href={phone && `${waHref(phone)}?text=${encodeURIComponent(message)}`} onCopy={copy} onOpen={markSent} />
         ) : (
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={onClose} className="max-sm:flex-1">
@@ -1056,33 +1185,20 @@ function SignupDialog({ sk, open, initial, scopes, onClose, onChanged }) {
             />
             <p className="text-xs text-muted-foreground">{t('memberForms.signupPhoneHint')}</p>
           </div>
-          {langPicker}
+          <LangPicker value={lang} onChange={setLang} />
           {error && (
-            <p role="alert" className="rounded-lg bg-destructive-soft px-3.5 py-3 text-sm font-medium text-destructive">
+            <p role="alert" className="rounded-xl bg-destructive-soft px-4 py-3 text-sm font-medium text-destructive">
               {error}
             </p>
           )}
         </form>
       ) : (
         <div className="space-y-5">
-          {langPicker}
-          <div className="space-y-1.5">
-            <Label>{t('memberForms.preview')}</Label>
-            <p
-              dir={lang === 'ar' ? 'rtl' : 'ltr'}
-              lang={lang}
-              className="whitespace-pre-line break-words rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-sm"
-            >
-              {message}
-            </p>
-            {!phone && <p className="text-xs text-muted-foreground">{t('memberForms.noPhone')}</p>}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-            <span>{t('memberForms.validUntil', { date: fmtDate(form.expires_at.slice(0, 10)) })}</span>
-            <Button variant="destructive-ghost" size="sm" onClick={revoke}>
-              {t('memberForms.revoke')}
-            </Button>
-          </div>
+          <LangPicker value={lang} onChange={setLang} />
+          <MessagePreview lang={lang} message={message}>
+            {!phone && <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('memberForms.noPhone')}</p>}
+          </MessagePreview>
+          <LinkLife expiresAt={form.expires_at} onRevoke={revoke} />
         </div>
       )}
     </Dialog>
@@ -1142,110 +1258,112 @@ function SignupReviewCard({ sk, f, via, scopes, onDone }) {
   }
 
   return (
-    <div className={cn(open && 'bg-card')}>
-      <div className={cn('flex items-center gap-3 px-3 py-3 sm:px-4', open && 'border-b border-border')}>
-        <Avatar name={`${values.first_name || ''} ${values.last_name || ''}`} />
+    <li className={ITEM_LINE}>
+      <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
+        <Avatar name={`${values.first_name || ''} ${values.last_name || ''}`} className="size-10.5" />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate font-medium">{name}</span>
-            {f.duplicates.length > 0 && (
-              <Badge variant="warning">
-                <IconAlert className="h-3 w-3" />
-                {t('memberForms.possibleDuplicate')}
-              </Badge>
-            )}
-            {f.link_id && (
-              <Badge variant="outline">
-                <IconLink className="h-3 w-3" />
-                {via?.label || t('memberForms.viaShared')}
-              </Badge>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {[
-              answers.birth_date && fmtDate(answers.birth_date),
-              sk.suffix
-                ? t('memberForms.sentOn', { date: fmtDate(f.submitted_at.slice(0, 10)) })
-                : t('memberForms.filledBy', { who: t(`memberForms.who.${f.respondent}`), date: fmtDate(f.submitted_at.slice(0, 10)) }),
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+          <span dir="auto" className={ROW_NAME}>{name}</span>
+          <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+            <MetaParts
+              parts={[
+                f.duplicates.length > 0 && <span className="font-semibold text-warning">{t('memberForms.possibleDuplicate')}</span>,
+                answers.birth_date && fmtDate(answers.birth_date),
+                sk.suffix
+                  ? t('memberForms.sentOn', { date: fmtDate(f.submitted_at.slice(0, 10)) })
+                  : t('memberForms.filledBy', { who: t(`memberForms.who.${f.respondent}`), date: fmtDate(f.submitted_at.slice(0, 10)) }),
+                f.link_id && (
+                  <>
+                    <IconLink className="me-1 inline-block size-3 align-[-0.0625rem]" />
+                    {via?.label || t('memberForms.viaShared')}
+                  </>
+                ),
+              ]}
+            />
           </p>
         </div>
-        <Button size="sm" variant={open ? 'ghost' : 'outline'} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="-me-2 shrink-0 text-primary"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={() => setOpen((o) => !o)}
+        >
           {t(open ? 'memberForms.fold' : 'memberForms.review')}
           <IconChevronDown className={cn('h-4 w-4 transition-transform', open && 'rotate-180')} />
         </Button>
       </div>
 
       {open && (
-      <div id={bodyId}>
-      {f.duplicates.length > 0 && (
-        <div className="flex gap-2.5 border-b border-border bg-warning-soft px-4 py-3 text-sm">
-          <IconAlert className="mt-0.5 shrink-0 text-warning" />
-          <div className="min-w-0">
-            <p className="font-medium">{t(tk(sk, 'duplicateTitle'))}</p>
-            <ul className="mt-1 space-y-0.5">
-              {f.duplicates.map((d) => (
-                <li key={d.id}>
-                  <Link to={sk.profile(d.id)} className="focus-ring rounded underline underline-offset-2">
-                    {memberName(d)}
-                  </Link>
-                  {d.birth_date && <span className="text-muted-foreground"> · {fmtDate(d.birth_date)}</span>}
-                </li>
+        // Under the name, not under the face
+        <div id={bodyId} className="space-y-5 px-4 pt-1 pb-5 sm:max-w-2xl sm:ps-18.5 sm:pe-5">
+          {f.duplicates.length > 0 && (
+            <div className="flex gap-2.5 rounded-xl bg-warning-soft px-4 py-3 text-sm">
+              <IconAlert className="mt-0.5 shrink-0 text-warning" />
+              <div className="min-w-0">
+                <p className="font-medium">{t(tk(sk, 'duplicateTitle'))}</p>
+                <ul className="mt-1 max-sm:-mb-2">
+                  {f.duplicates.map((d) => (
+                    <li key={d.id}>
+                      <Link
+                        to={sk.profile(d.id)}
+                        className="focus-ring inline-flex min-h-11 items-center rounded underline underline-offset-2 sm:min-h-0"
+                      >
+                        <bdi>{memberName(d)}</bdi>
+                      </Link>
+                      {d.birth_date && <span className="text-muted-foreground"><Sep />{fmtDate(d.birth_date)}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <Label htmlFor={`sg${f.id}-branch`}>{t(tk(sk, 'scopeLabel'))}</Label>
+            <Select id={`sg${f.id}-branch`} value={scope} onChange={(e) => setScope(e.target.value)} className="max-w-72">
+              {scopes.list.map((x) => (
+                <option key={x.value} value={x.value}>
+                  {x.name(i18n.language)}
+                </option>
               ))}
-            </ul>
+            </Select>
+          </div>
+
+          <ul className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
+            {f.answers.map((a) => (
+              <li key={a.key} className={cn('min-w-0 space-y-1.5', LONG_KEYS.includes(a.key) && 'sm:col-span-2')}>
+                <label htmlFor={`sg${f.id}-${a.key}`} className="block text-sm font-medium">
+                  {t(`fiche.fields.${a.key}`)}
+                </label>
+                <ValueEditor
+                  id={`sg${f.id}-${a.key}`}
+                  k={a.key}
+                  value={values[a.key]}
+                  onChange={(v) => setValues((s) => ({ ...s, [a.key]: v }))}
+                />
+              </li>
+            ))}
+          </ul>
+
+          {f.hidden > 0 && <p className="text-[0.8125rem] text-muted-foreground">{t('memberForms.hidden', { count: f.hidden })}</p>}
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {error && (
+              <p role="alert" className="me-auto text-sm font-medium text-destructive">
+                {error}
+              </p>
+            )}
+            <Button variant="destructive-ghost" onClick={reject} loading={busy === 'reject'} disabled={!!busy}>
+              {t('memberForms.reject')}
+            </Button>
+            <Button variant="brand" onClick={apply} loading={busy === 'apply'} disabled={!!busy}>
+              {t(tk(sk, 'register'))}
+            </Button>
           </div>
         </div>
       )}
-
-      <div className="space-y-1.5 border-b border-border px-4 py-3">
-        <Label htmlFor={`sg${f.id}-branch`}>{t(tk(sk, 'scopeLabel'))}</Label>
-        <Select id={`sg${f.id}-branch`} value={scope} onChange={(e) => setScope(e.target.value)} className="max-w-72">
-          {scopes.list.map((x) => (
-            <option key={x.value} value={x.value}>
-              {x.name(i18n.language)}
-            </option>
-          ))}
-        </Select>
-      </div>
-
-      <ul className="divide-y divide-border">
-        {f.answers.map((a) => (
-          <li key={a.key} className="px-4 py-3">
-            <div className="max-w-xl space-y-1.5">
-              <label htmlFor={`sg${f.id}-${a.key}`} className="block text-sm font-medium">
-                {t(`fiche.fields.${a.key}`)}
-              </label>
-              <ValueEditor
-                id={`sg${f.id}-${a.key}`}
-                k={a.key}
-                value={values[a.key]}
-                onChange={(v) => setValues((s) => ({ ...s, [a.key]: v }))}
-              />
-            </div>
-          </li>
-        ))}
-      </ul>
-
-      {f.hidden > 0 && <p className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">{t('memberForms.hidden', { count: f.hidden })}</p>}
-
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-card px-4 py-3">
-        {error && (
-          <p role="alert" className="me-auto text-sm font-medium text-destructive">
-            {error}
-          </p>
-        )}
-        <Button variant="destructive-ghost" onClick={reject} loading={busy === 'reject'} disabled={!!busy}>
-          {t('memberForms.reject')}
-        </Button>
-        <Button variant="brand" onClick={apply} loading={busy === 'apply'} disabled={!!busy}>
-          {t(tk(sk, 'register'))}
-        </Button>
-      </div>
-      </div>
-      )}
-    </div>
+    </li>
   );
 }
 
@@ -1281,34 +1399,39 @@ function SharedLinkRow({ sk, l, where, onShare, onChanged }) {
   }
 
   return (
-    <div className={cn('flex flex-wrap items-center gap-3 px-3 py-3 sm:px-4', !l.active && 'bg-muted/30')}>
+    <li className={cn(ITEM_LINE, 'flex flex-wrap items-center gap-x-3 gap-y-2.5 px-4 py-3 sm:px-5')}>
       <div className="min-w-0 flex-1 basis-56">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="truncate font-medium">{l.label || where?.name(i18n.language) || t('memberForms.sharedTitle')}</span>
-          <Badge variant={l.active ? 'success' : 'secondary'}>{t(l.active ? 'memberForms.sharedActive' : 'memberForms.sharedInactive')}</Badge>
-        </div>
-        <p className="mt-0.5 truncate text-xs text-muted-foreground">
-          {[
-            where?.name(i18n.language),
-            t(tk(sk, 'sharedCounts'), { count: l.requests, registered: l.registered }),
-            l.pending ? t('memberForms.sharedPending', { count: l.pending }) : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+        <span dir="auto" className={cn(ROW_NAME, !l.active && 'text-muted-foreground')}>
+          {l.label || where?.name(i18n.language) || t('memberForms.sharedTitle')}
+        </span>
+        <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+          <MetaParts
+            parts={[
+              <span className={cn(l.active && 'font-semibold text-success')}>
+                {t(l.active ? 'memberForms.sharedActive' : 'memberForms.sharedInactive')}
+              </span>,
+              // Without a name of its own, the link already goes by its فرقة
+              l.label && where?.name(i18n.language),
+              t(tk(sk, 'sharedCounts'), { count: l.requests, registered: l.registered }),
+              l.pending > 0 && (
+                <span className="font-semibold text-warning">{t('memberForms.sharedPending', { count: l.pending })}</span>
+              ),
+            ]}
+          />
         </p>
       </div>
       <div className="flex gap-2">
         {l.active && (
-          <Button size="sm" variant="outline" onClick={onShare}>
+          <Button size="sm" variant="secondary" onClick={onShare}>
             <IconWhatsApp className="h-4 w-4 text-whatsapp" />
             {t('memberForms.share')}
           </Button>
         )}
-        <Button size="sm" variant={l.active ? 'destructive-ghost' : 'outline'} onClick={toggle} loading={busy}>
+        <Button size="sm" variant={l.active ? 'destructive-ghost' : 'secondary'} onClick={toggle} loading={busy}>
           {t(l.active ? 'memberForms.disableShared' : 'memberForms.enableShared')}
         </Button>
       </div>
-    </div>
+    </li>
   );
 }
 
@@ -1365,22 +1488,6 @@ function SharedLinkDialog({ sk, open, initial, scopes, onClose, onChanged }) {
     }
   }
 
-  const langPicker = (
-    <div className="space-y-1.5">
-      <Label>{t('memberForms.language')}</Label>
-      <SegmentedControl
-        label={t('memberForms.language')}
-        size="sm"
-        options={[
-          { value: 'ar', label: 'العربية' },
-          { value: 'fr', label: 'Français' },
-        ]}
-        value={lang}
-        onChange={setLang}
-      />
-    </div>
-  );
-
   return (
     <Dialog
       open={open}
@@ -1389,23 +1496,8 @@ function SharedLinkDialog({ sk, open, initial, scopes, onClose, onChanged }) {
       description={t(tk(sk, 'newSharedHint'))}
       footer={
         link ? (
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={copy} className="max-sm:flex-1">
-              <IconLink />
-              {t('memberForms.copyLink')}
-            </Button>
-            <a
-              // No number: WhatsApp asks which chat — the parents' group
-              href={`https://wa.me/?text=${encodeURIComponent(message)}`}
-              target="_blank"
-              rel="noreferrer"
-              onClick={saveLang}
-              className="focus-ring inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-[background-color,scale] duration-150 hover:bg-primary-hover active:scale-[0.97] max-sm:flex-1 max-sm:px-3 sm:h-10"
-            >
-              <IconWhatsApp className="h-4 w-4" />
-              {t('memberForms.openWhatsApp')}
-            </a>
-          </div>
+          // No number: WhatsApp asks which chat — the parents' group
+          <SendActions href={`https://wa.me/?text=${encodeURIComponent(message)}`} onCopy={copy} onOpen={saveLang} />
         ) : (
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={onClose} className="max-sm:flex-1">
@@ -1444,27 +1536,19 @@ function SharedLinkDialog({ sk, open, initial, scopes, onClose, onChanged }) {
               onChange={(e) => setDraft((d) => ({ ...d, label: e.target.value }))}
             />
           </div>
-          {langPicker}
+          <LangPicker value={lang} onChange={setLang} />
           {error && (
-            <p role="alert" className="rounded-lg bg-destructive-soft px-3.5 py-3 text-sm font-medium text-destructive">
+            <p role="alert" className="rounded-xl bg-destructive-soft px-4 py-3 text-sm font-medium text-destructive">
               {error}
             </p>
           )}
         </form>
       ) : (
         <div className="space-y-5">
-          {langPicker}
-          <div className="space-y-1.5">
-            <Label>{t('memberForms.preview')}</Label>
-            <p
-              dir={lang === 'ar' ? 'rtl' : 'ltr'}
-              lang={lang}
-              className="whitespace-pre-line break-words rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-sm"
-            >
-              {message}
-            </p>
-            <p className="text-xs text-muted-foreground">{t(tk(sk, 'sharedNote'))}</p>
-          </div>
+          <LangPicker value={lang} onChange={setLang} />
+          <MessagePreview lang={lang} message={message}>
+            <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t(tk(sk, 'sharedNote'))}</p>
+          </MessagePreview>
         </div>
       )}
     </Dialog>

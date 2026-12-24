@@ -1,6 +1,7 @@
 import { ar, fr } from 'date-fns/locale';
 import { useTranslation } from 'react-i18next';
 import { Calendar } from './shadcn/calendar';
+import { dateLocale } from '../lib/date';
 
 /**
  * Lazy chunk boundary. react-day-picker + the date-fns locales are ~90 kB of
@@ -9,12 +10,14 @@ import { Calendar } from './shadcn/calendar';
  */
 export default function CalendarPanel({ isAr, ...props }) {
   const { t } = useTranslation();
-  const formatDay = new Intl.DateTimeFormat(isAr ? 'ar' : 'fr', { dateStyle: 'full' });
+  const formatDay = new Intl.DateTimeFormat(dateLocale(isAr), { dateStyle: 'full' });
+  const formatMonth = new Intl.DateTimeFormat(dateLocale(isAr), { month: 'long', year: 'numeric' });
   return (
     <Calendar
       dir={isAr ? 'rtl' : 'ltr'}
       locale={isAr ? ar : fr}
       numberOfMonths={1}
+      formatters={{ formatCaption: (month) => formatMonth.format(month) }}
       labels={{
         labelNav: () => t('common.calendarNavigation'),
         labelPrevious: () => t('common.previousMonth'),

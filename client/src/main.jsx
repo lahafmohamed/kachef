@@ -5,10 +5,6 @@ import App from './App';
 import { ThemeProvider } from './components/ui';
 import { PushBridge } from './components/Notifications';
 import './i18n';
-// Self-hosted variable fonts (woff2, subset by unicode-range): Inter carries
-// Latin, Noto Sans Arabic carries Arabic — the stack in index.css pairs them.
-import '@fontsource-variable/inter';
-import '@fontsource-variable/noto-sans-arabic';
 import './index.css';
 
 // A deploy replaces every hashed chunk, so a tab still running the previous build

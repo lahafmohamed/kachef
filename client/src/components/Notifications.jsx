@@ -12,14 +12,20 @@ import {
   Button,
   Card,
   Dialog,
+  ENTRY_LINE,
+  ENTRY_TAP,
   EmptyState,
   ErrorState,
-  SegmentedControl,
+  ITEM_LINE,
+  MetaParts,
+  Select,
+  SheetTabs,
   Skeleton,
   useToast,
   IconAlert,
   IconFileText,
   IconBell,
+  IconTile,
   IconCake,
   IconCalendar,
   IconClipboard,
@@ -51,7 +57,8 @@ const formats = {};
 const cached = (key, make) => (formats[key] ??= make());
 
 // created_at is UTC «YYYY-MM-DD HH:MM:SS». Under a minute: `justNow`; under a day:
-// «il y a 5 min» / «قبل 5 دقائق»; older: day and hour. Latin digits in both languages.
+// «il y a 5 min» / «قبل 5 دقائق»; older: the hour alone, the day being the title of its
+// group in the list. Latin digits in both languages.
 function fmtAgo(createdAt, lng, justNow) {
   const locale = LOCALES[lng] || LOCALES.fr;
   const at = new Date(createdAt.replace(' ', 'T') + 'Z');
@@ -62,8 +69,6 @@ function fmtAgo(createdAt, lng, justNow) {
   if (minutes < 24 * 60) return rel.format(-Math.round(minutes / 60), 'hour');
   return cached(`abs${locale}`, () =>
     new Intl.DateTimeFormat(lng === 'ar' ? 'ar-LB-u-nu-latn' : 'fr-FR', {
-      day: 'numeric',
-      month: 'short',
       hour: '2-digit',
       minute: '2-digit',
       hourCycle: 'h23',
@@ -188,114 +193,140 @@ const TYPE_ICONS = {
   period_report: IconFileText,
   treasury_entry: IconWallet,
   leader_dues: IconCoins,
+  // The admin's log of the أنشطة
+  session_create: IconCalendar,
+  attendance: IconUserCheck,
+  animators: IconUsers,
+  counts: IconUsers,
+};
+
+// One tint per subject, the ones the home page's to-dos give them; the أنشطة have 6
+const TYPE_TINTS = {
+  prep_missing: 3,
+  event_created: 2,
+  event_changed: 2,
+  event_role: 2,
+  event_reminder: 2,
+  event_readiness: 2,
+  meeting_created: 4,
+  meeting_changed: 4,
+  meeting_tomorrow: 4,
+  decision_assigned: 2,
+  decision_due: 2,
+  evaluation_pending: 5,
+  evaluation_received: 5,
+  birthday: 1,
+  member_created: 4,
+  member_form: 4,
+  absence_streak: 3,
+  period_report: 4,
+  treasury_entry: 1,
+  leader_dues: 1,
+  animators: 4,
+  counts: 3,
 };
 
 // The settings list them module by module, in this order (server/push.js TYPES.group)
 const TYPE_GROUPS = ['sessions', 'events', 'meetings', 'evaluations', 'people', 'money'];
 
-function InboxItem({ n, onOpen }) {
+/**
+ * One notice: what it is about, what it says, when. Not read yet, it carries the bell's
+ * own red dot and a heavier title, never a colour of its own.
+ */
+function NoticeRow({ n, to, title, children, onOpen }) {
   const { t, i18n } = useTranslation();
-  const lng = i18n.language;
-  const text = n.text?.[lng] || n.text?.ar || n.text?.fr || { title: '', body: '' };
-  // The second line of a body says who did it: it reads as a footnote
-  const [first, ...rest] = String(text.body || '').split('\n');
   const Icon = TYPE_ICONS[n.type] || IconBell;
   const body = (
     <>
-      <span
-        className={cn(
-          'relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
-          n.unread ? 'bg-primary-soft text-primary' : 'bg-secondary text-muted-foreground'
-        )}
-      >
-        <Icon className="h-[1.1rem] w-[1.1rem]" />
-        {n.unread && (
-          <span className="absolute -end-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-card" />
-        )}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2">
-          <span className={cn('min-w-0 flex-1 text-sm leading-snug', n.unread ? 'font-semibold' : 'font-medium')}>
+      <IconTile tint={TYPE_TINTS[n.type]} className="relative">
+        <Icon />
+        {n.unread && <span className="absolute -end-0.5 -top-0.5 size-2.5 rounded-full bg-destructive ring-2 ring-card" />}
+      </IconTile>
+      <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]">
+        <span className="flex items-baseline gap-3">
+          <span className={cn('min-w-0 flex-1', n.unread ? 'font-semibold' : 'font-medium')}>
             {n.unread && <span className="sr-only">{t('push.unread')} — </span>}
-            {text.title}
+            {title}
           </span>
-          <time dateTime={n.created_at.replace(' ', 'T') + 'Z'} className="shrink-0 text-xs text-muted-foreground">
-            {fmtAgo(n.created_at, lng, t('push.justNow'))}
+          <time
+            dateTime={n.created_at.replace(' ', 'T') + 'Z'}
+            className="shrink-0 text-[0.8125rem] tabular-nums text-muted-foreground"
+          >
+            {fmtAgo(n.created_at, i18n.language, t('push.justNow'))}
           </time>
         </span>
-        {first && (
-          <span className="mt-0.5 block text-sm leading-snug text-muted-foreground [overflow-wrap:anywhere]">{first}</span>
-        )}
-        {rest.length > 0 && <span className="mt-0.5 block text-xs text-muted-foreground">{rest.join(' ')}</span>}
+        {children}
       </span>
     </>
   );
   return (
-    <li>
-      {n.url ? (
-        <Link
-          to={n.url}
-          onClick={onOpen}
-          className="focus-ring flex items-start gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-accent/50"
-        >
+    <li className={ITEM_LINE}>
+      {to ? (
+        <Link to={to} onClick={onOpen} className={cn(ENTRY_LINE, ENTRY_TAP, 'items-start py-3')}>
           {body}
         </Link>
       ) : (
-        <div className="flex items-start gap-3 px-2 py-3">{body}</div>
+        <div className={cn(ENTRY_LINE, 'items-start py-3')}>{body}</div>
       )}
     </li>
+  );
+}
+
+function InboxItem({ n, onOpen }) {
+  const { i18n } = useTranslation();
+  const lng = i18n.language;
+  const text = n.text?.[lng] || n.text?.ar || n.text?.fr || { title: '', body: '' };
+  // The second line of a body says who did it: it reads as a footnote
+  const [first, ...rest] = String(text.body || '').split('\n');
+  return (
+    <NoticeRow n={n} to={n.url} title={<MetaParts parts={String(text.title || '').split(' · ')} />} onOpen={onOpen}>
+      {first && (
+        <span className="mt-0.5 block text-[0.8125rem] text-muted-foreground">
+          <MetaParts parts={first.split(' · ')} />
+        </span>
+      )}
+      {rest.length > 0 && <span className="block text-[0.8125rem] text-muted-foreground">{rest.join(' ')}</span>}
+    </NoticeRow>
   );
 }
 
 // The admin's log of what the قادة did on the أنشطة (server notifyAdmins)
 function ActivityItem({ n, onOpen }) {
   const { t, i18n } = useTranslation();
-  const body = (
-    <>
-      <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', n.unread ? 'bg-primary' : 'bg-transparent')} />
-      <span className="min-w-0 flex-1">
-        <span className="block text-sm">
-          {n.unread && <span className="sr-only">{t('push.unread')} — </span>}
+  const branch = branchName(n, i18n.language);
+  return (
+    <NoticeRow
+      n={n}
+      to={n.session_id && `/sessions/${n.session_id}`}
+      onOpen={onOpen}
+      title={
+        <>
           {t(`notif.${n.type}`, { actor: n.actor })}
           {/* Isolated: a title in the other script, or one that opens on a number, keeps its own order in the line */}
           {n.session_title && (
-            <span className="font-medium">
+            <>
               {' '}«<bdi>{n.session_title}</bdi>»
-            </span>
+            </>
           )}
+        </>
+      }
+    >
+      {branch && (
+        <span className="mt-0.5 block text-[0.8125rem] text-muted-foreground">
+          <bdi>{branch}</bdi>
         </span>
-        <span className="block text-xs text-muted-foreground">
-          {[branchName(n, i18n.language), fmtAgo(n.created_at, i18n.language, t('push.justNow'))]
-            .filter(Boolean)
-            .join(' · ')}
-        </span>
-      </span>
-    </>
-  );
-  return (
-    <li>
-      {n.session_id ? (
-        <Link
-          to={`/sessions/${n.session_id}`}
-          onClick={onOpen}
-          className="focus-ring flex items-start gap-2.5 rounded-md px-1 py-2.5 transition-colors hover:bg-accent/50"
-        >
-          {body}
-        </Link>
-      ) : (
-        <div className="flex items-start gap-2.5 px-1 py-2.5">{body}</div>
       )}
-    </li>
+    </NoticeRow>
   );
 }
 
-// Shaped like the rows it stands in for: an icon, a title, a line of detail
+// Shaped like the rows it stands in for: a tile, a title, a line of detail
 function ListSkeleton() {
   return (
-    <div className="py-1" aria-busy="true">
+    <div className="pt-3" aria-busy="true">
       {[0, 1, 2].map((i) => (
         <div key={i} className="flex items-start gap-3 py-3">
-          <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
+          <Skeleton className="size-10.5 shrink-0 rounded-[0.8125rem]" />
           <div className="min-w-0 flex-1 space-y-2 pt-1">
             <Skeleton className="h-4 w-3/4" />
             <Skeleton className="h-3 w-1/2" />
@@ -313,20 +344,25 @@ function PushCallout({ onSettings }) {
   const { enable, busy } = useEnablePush();
   if (state !== 'off' && state !== 'ios-install') return null;
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-primary/20 bg-primary/6 p-3">
-      <IconBell className="h-5 w-5 shrink-0 text-primary" />
-      <p className="min-w-0 flex-1 basis-48 text-sm">
-        {t(state === 'off' ? 'push.callout' : 'push.calloutIos')}
-      </p>
-      {state === 'off' ? (
-        <Button size="sm" onClick={enable} loading={busy}>
-          {t('push.enable')}
-        </Button>
-      ) : (
-        <Button size="sm" variant="outline" onClick={onSettings}>
-          {t('push.how')}
-        </Button>
-      )}
+    <div className="mt-4 flex items-center gap-3 rounded-xl bg-field p-3.5 first:mt-0">
+      <IconTile tint={6}>
+        <IconBell />
+      </IconTile>
+      {/* On a narrow phone the button goes under the sentence, not under the tile */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+        <p className={cn('min-w-0 flex-1 text-sm', state === 'off' ? 'basis-36' : 'basis-44')}>
+          {t(state === 'off' ? 'push.callout' : 'push.calloutIos')}
+        </p>
+        {state === 'off' ? (
+          <Button size="sm" onClick={enable} loading={busy}>
+            {t('push.enable')}
+          </Button>
+        ) : (
+          <Button size="sm" variant="outline" onClick={onSettings}>
+            {t('push.how')}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -402,15 +438,8 @@ function NotificationsPanel({ open, onClose, counts, onSettings, isAdmin }) {
   }, [open, tab, mine, activity]);
 
   const list = tab === 'mine' ? mine : activity;
-  const countLabel = (label, n) =>
-    n > 0 ? (
-      <span className="inline-flex items-center gap-1.5">
-        {label}
-        <span className="rounded-full bg-current/15 px-1.5 text-[0.6875rem] font-bold tabular-nums">{n > 9 ? '9+' : n}</span>
-      </span>
-    ) : (
-      label
-    );
+  const Item = tab === 'mine' ? InboxItem : ActivityItem;
+  const unreadOf = (n) => (n > 0 ? { count: n > 9 ? '9+' : n, title: t('notif.openUnread', { count: n }) } : {});
 
   return (
     <Dialog
@@ -426,14 +455,14 @@ function NotificationsPanel({ open, onClose, counts, onSettings, isAdmin }) {
       }
     >
       {isAdmin && (
-        <SegmentedControl
+        <SheetTabs
           label={t('notif.title')}
           value={tab}
           onChange={setTab}
-          className="mb-3 flex w-full"
+          className="-mx-4 -mt-2 border-b border-border pt-0 sm:-mx-5"
           options={[
-            { value: 'mine', label: countLabel(t('push.tabMine'), counts.unread) },
-            { value: 'activity', label: countLabel(t('push.tabActivity'), counts.activity_unread) },
+            { value: 'mine', label: t('push.tabMine'), ...unreadOf(counts.unread) },
+            { value: 'activity', label: t('push.tabActivity'), ...unreadOf(counts.activity_unread) },
           ]}
         />
       )}
@@ -441,26 +470,29 @@ function NotificationsPanel({ open, onClose, counts, onSettings, isAdmin }) {
       {list === null ? (
         <ListSkeleton />
       ) : list === 'error' ? (
-        <ErrorState message={t('error.loadFailed')} onRetry={() => load(tab)} retryLabel={t('error.retry')} />
+        <div className="pt-4">
+          <ErrorState message={t('error.loadFailed')} onRetry={() => load(tab)} retryLabel={t('error.retry')} />
+        </div>
       ) : list.length === 0 ? (
         <EmptyState icon={<IconInbox className="h-6 w-6" />} title={t('push.empty')}>
           {t(tab === 'mine' ? 'push.emptyHint' : 'push.emptyActivityHint')}
         </EmptyState>
-      ) : tab === 'mine' ? (
+      ) : (
         <>
           {byDay(list, i18n.language, t).map((day) => (
-            <section key={day.key} aria-label={day.label} className="mb-1">
-              <h3 className="sticky top-0 z-[1] -mx-1 bg-card px-1 pt-2 pb-1 text-xs font-medium text-muted-foreground first-letter:uppercase">
+            <section key={day.key} aria-label={day.label} className="-mx-4 sm:-mx-5">
+              {/* Stuck, it gives back most of the space that parts it from the day above */}
+              <h3 className="sticky -top-3 z-[1] bg-card px-4 pt-5 pb-1 text-sm font-semibold first-letter:uppercase sm:px-5">
                 {day.label}
               </h3>
-              <ul className="-mx-2">
+              <ul className="sm:[--line-start:4.625rem]">
                 {day.items.map((n) => (
-                  <InboxItem key={n.id} n={n} onOpen={onClose} />
+                  <Item key={n.id} n={n} onOpen={onClose} />
                 ))}
               </ul>
             </section>
           ))}
-          {more && (
+          {tab === 'mine' && more && (
             <div className="flex justify-center pt-2">
               <Button variant="ghost" size="sm" onClick={loadOlder} loading={loadingMore}>
                 {t('push.loadOlder')}
@@ -468,12 +500,6 @@ function NotificationsPanel({ open, onClose, counts, onSettings, isAdmin }) {
             </div>
           )}
         </>
-      ) : (
-        <ul className="-mx-2 divide-y divide-border">
-          {list.map((n) => (
-            <ActivityItem key={n.id} n={n} onOpen={onClose} />
-          ))}
-        </ul>
       )}
     </Dialog>
   );
@@ -539,6 +565,29 @@ function useNotificationCounts(userId) {
   );
 }
 
+/** How many notices wait for this account: the phone's menu tab carries a dot for them. */
+export function useUnreadCount(userId) {
+  const c = useNotificationCounts(userId);
+  return c.unread + c.activity_unread;
+}
+
+/** How many are unread, riding the corner of an icon: the bell's, and «Menu» on a phone. */
+export function UnreadBadge({ count, className }) {
+  if (!count) return null;
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'absolute flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full bg-destructive px-1 text-[0.6875rem] font-semibold leading-none tabular-nums text-destructive-foreground ring-2 ring-card',
+        className
+      )}
+    >
+      {/* «+9» otherwise, on an Arabic screen */}
+      <bdi dir="ltr">{count > 9 ? '9+' : count}</bdi>
+    </span>
+  );
+}
+
 /**
  * The bell, for every account: the notifications meant for it, plus — for an admin —
  * the log of what the قادة did.
@@ -554,20 +603,6 @@ export function NotificationsBell({ variant = 'outline', className, iconClassNam
   if (!user) return null;
 
   const unread = counts.unread + counts.activity_unread;
-  // On an outlined button the count rides the corner; a ghost one has no visible
-  // corner, so the count sits on the bell itself instead of floating off it
-  const badge =
-    unread > 0 ? (
-      <span
-        aria-hidden="true"
-        className={cn(
-          'absolute flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full bg-destructive px-1 text-[0.6875rem] font-bold leading-none tabular-nums text-destructive-foreground ring-2 ring-card',
-          variant === 'ghost' ? 'end-1 top-1' : '-end-1 -top-1'
-        )}
-      >
-        {unread > 9 ? '9+' : unread}
-      </span>
-    ) : null;
   const label = unread > 0 ? t('notif.openUnread', { count: unread }) : t('notif.title');
 
   return (
@@ -581,7 +616,9 @@ export function NotificationsBell({ variant = 'outline', className, iconClassNam
         className={cn('relative', className)}
       >
         <IconBell className={iconClassName} />
-        {badge}
+        {/* On an outlined button the count rides the corner; a ghost one has no visible
+            corner, so the count sits on the bell itself instead of floating off it */}
+        <UnreadBadge count={unread} className={variant === 'ghost' ? '-end-0.5 -top-0.5' : '-end-1 -top-1'} />
       </Button>
       <NotificationsPanel
         open={open}
@@ -615,16 +652,16 @@ function Switch({ id, checked, onChange, disabled, describedBy }) {
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        'focus-ring relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 after:absolute after:-inset-x-1 after:-inset-y-2',
+        'focus-ring relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 after:absolute after:-inset-x-1 after:-inset-y-2',
         'disabled:cursor-default disabled:opacity-50',
-        checked ? 'border-primary bg-primary' : 'border-border bg-muted'
+        checked ? 'bg-primary' : 'bg-input'
       )}
     >
       <span
         aria-hidden="true"
         className={cn(
           'block h-5 w-5 rounded-full bg-white shadow-sm ring-1 ring-black/5 transition-transform duration-200 ease-(--ease-out-soft) motion-reduce:transition-none',
-          checked ? 'translate-x-6 rtl:-translate-x-6' : 'translate-x-0.5 rtl:-translate-x-0.5'
+          checked ? 'translate-x-6 rtl:-translate-x-6' : 'translate-x-1 rtl:-translate-x-1'
         )}
       />
     </button>
@@ -632,13 +669,13 @@ function Switch({ id, checked, onChange, disabled, describedBy }) {
 }
 
 const DEVICE_COPY = {
-  on: { icon: IconBell, tone: 'text-success bg-success-soft', title: 'push.state.on', hint: 'push.state.onHint' },
-  off: { icon: IconBell, tone: 'text-muted-foreground bg-secondary', title: 'push.state.off', hint: 'push.state.offHint' },
-  denied: { icon: IconAlert, tone: 'text-warning bg-warning-soft', title: 'push.state.denied', hint: 'push.state.deniedHint' },
-  'ios-install': { icon: IconBell, tone: 'text-primary bg-primary-soft', title: 'push.state.iosInstall', hint: 'push.state.iosInstallHint' },
-  unsupported: { icon: IconAlert, tone: 'text-muted-foreground bg-secondary', title: 'push.state.unsupported', hint: 'push.state.unsupportedHint' },
-  unavailable: { icon: IconAlert, tone: 'text-muted-foreground bg-secondary', title: 'push.state.unavailable', hint: 'push.state.unavailableHint' },
-  error: { icon: IconAlert, tone: 'text-destructive bg-destructive-soft', title: 'push.state.error', hint: 'push.state.errorHint' },
+  on: { icon: IconBell, tint: 2, title: 'push.state.on', hint: 'push.state.onHint' },
+  off: { icon: IconBell, tint: 6, title: 'push.state.off', hint: 'push.state.offHint' },
+  denied: { icon: IconAlert, tint: 1, word: 'text-warning', title: 'push.state.denied', hint: 'push.state.deniedHint' },
+  'ios-install': { icon: IconBell, tint: 6, title: 'push.state.iosInstall', hint: 'push.state.iosInstallHint' },
+  unsupported: { icon: IconAlert, tint: 3, title: 'push.state.unsupported', hint: 'push.state.unsupportedHint' },
+  unavailable: { icon: IconAlert, tint: 3, title: 'push.state.unavailable', hint: 'push.state.unavailableHint' },
+  error: { icon: IconAlert, tint: 5, word: 'text-destructive', title: 'push.state.error', hint: 'push.state.errorHint' },
 };
 
 function DeviceCard() {
@@ -648,7 +685,7 @@ function DeviceCard() {
   const { enable, busy } = useEnablePush();
   const [working, setWorking] = useState(null); // 'test' | 'off'
 
-  if (state === 'loading') return <Skeleton className="h-20 rounded-xl" />;
+  if (state === 'loading') return <Skeleton className="h-16 rounded-xl" />;
   const copy = DEVICE_COPY[state] || DEVICE_COPY.error;
   const Icon = copy.icon;
 
@@ -676,18 +713,18 @@ function DeviceCard() {
   }
 
   return (
-    <div className="rounded-xl border border-border p-3 sm:p-4">
+    <div>
       <div className="flex items-start gap-3">
-        <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-full', copy.tone)}>
-          <Icon className="h-[1.1rem] w-[1.1rem]" />
-        </span>
+        <IconTile tint={copy.tint}>
+          <Icon />
+        </IconTile>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium">{t(copy.title)}</p>
+          <p className={cn('font-medium leading-snug', copy.word)}>{t(copy.title)}</p>
           <p className="mt-0.5 text-sm text-muted-foreground [text-wrap:pretty]">{t(copy.hint)}</p>
         </div>
       </div>
       {(state === 'on' || state === 'off' || state === 'error') && (
-        <div className="mt-3 flex flex-wrap gap-2 sm:ps-12">
+        <div className="mt-3 flex flex-wrap gap-2 ps-13.5">
           {state === 'on' && (
             <>
               <Button size="sm" variant="outline" onClick={sendTest} loading={working === 'test'} disabled={!!working}>
@@ -717,29 +754,37 @@ function DeviceCard() {
 // Where a type reaches the account: nowhere, the bell alone, or the bell and its devices
 const LEVELS = ['off', 'bell', 'all'];
 
+/** A type, and where it reaches: one answer to read, three to choose from once it is tapped. */
 function TypeRow({ type, level, hint, onChange, saving }) {
   const { t } = useTranslation();
-  const id = useId();
+  const hintId = useId();
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3">
-      <div className="min-w-0 flex-1 basis-44">
-        <span id={id} className="block text-sm font-medium">
-          {t(`push.type.${type}`)}
-        </span>
-        {hint && <span className="mt-0.5 block text-xs text-muted-foreground [text-wrap:pretty]">{hint}</span>}
+    <li className="flex min-h-14 items-center gap-3 py-2">
+      <div className="min-w-0 flex-1 leading-snug">
+        <span className="block text-[0.9375rem] sm:text-sm">{t(`push.type.${type}`)}</span>
+        {hint && (
+          <span id={hintId} className="mt-0.5 block text-[0.8125rem] text-muted-foreground [text-wrap:pretty]">
+            {hint}
+          </span>
+        )}
       </div>
-      <div className={cn('w-full sm:w-auto', saving && 'pointer-events-none opacity-60')} aria-busy={saving || undefined}>
-        <SegmentedControl
-          label={t(`push.type.${type}`)}
-          size="sm"
+      <div className={cn('shrink-0', saving && 'pointer-events-none opacity-60')} aria-busy={saving || undefined}>
+        <Select
           value={level}
-          onChange={(v) => v !== level && onChange(v)}
-          className="flex w-full sm:w-auto"
-          options={LEVELS.map((l) => ({
-            value: l,
-            label: <span className="px-1 whitespace-nowrap">{t(`push.level.${l}`)}</span>,
-          }))}
-        />
+          onChange={(e) => e.target.value !== level && onChange(e.target.value)}
+          aria-label={t(`push.type.${type}`)}
+          aria-describedby={hint ? hintId : undefined}
+          className={cn(
+            '-me-2.5 w-auto gap-1 border-transparent bg-transparent px-2.5 font-medium hover:border-transparent hover:bg-accent/60 sm:h-9',
+            level === 'off' && 'text-muted-foreground'
+          )}
+        >
+          {LEVELS.map((l) => (
+            <option key={l} value={l}>
+              {t(`push.level.${l}`)}
+            </option>
+          ))}
+        </Select>
       </div>
     </li>
   );
@@ -767,17 +812,21 @@ function QuietHours({ quiet, onSave }) {
     save({ ...quiet, [edge]: v });
   };
   return (
-    <div className="rounded-xl border border-border p-3 sm:p-4">
+    <section className="space-y-4">
       <div className="flex items-start gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground">
-          <IconMoon className="h-[1.1rem] w-[1.1rem]" />
-        </span>
-        <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
-          <span className="block text-sm font-medium">{t('push.quiet.title')}</span>
-          <span id={`${id}-hint`} className="mt-0.5 block text-sm text-muted-foreground [text-wrap:pretty]">
+        <IconTile tint={4}>
+          <IconMoon />
+        </IconTile>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-base font-semibold leading-snug">
+            <label htmlFor={id} className="cursor-pointer">
+              {t('push.quiet.title')}
+            </label>
+          </h3>
+          <p id={`${id}-hint`} className="mt-0.5 text-sm text-muted-foreground [text-wrap:pretty]">
             {t('push.quiet.hint')}
-          </span>
-        </label>
+          </p>
+        </div>
         <Switch
           id={id}
           checked={on}
@@ -787,7 +836,7 @@ function QuietHours({ quiet, onSave }) {
         />
       </div>
       {on && (
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:ps-12">
+        <div className="grid grid-cols-2 gap-3 sm:ps-13.5">
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-from`}>{t('push.quiet.from')}</Label>
             <TimePicker id={`${id}-from`} value={quiet.from} onChange={setEdge('from')} disabled={saving} minuteStep={15} />
@@ -798,7 +847,7 @@ function QuietHours({ quiet, onSave }) {
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -861,43 +910,43 @@ export function NotificationSettingsDialog({ open, onClose }) {
 
   return (
     <Dialog open={open} onClose={onClose} title={t('push.settings')} description={t('push.settingsHint')}>
-      <div className="space-y-6">
-        <section className="space-y-2">
-          <h3 className="text-sm font-semibold">{t('push.deviceTitle')}</h3>
+      <div className="space-y-7 [&>section+section]:border-t [&>section+section]:border-border [&>section+section]:pt-6">
+        <section className="space-y-4">
+          <h3 className="text-base font-semibold">{t('push.deviceTitle')}</h3>
           <DeviceCard />
         </section>
         {/* For every device of the account, not just this one */}
         {prefs.data && <QuietHours quiet={prefs.data.quiet ?? null} onSave={saveQuiet} />}
-        <section className="space-y-2">
-          <h3 className="text-sm font-semibold">{t('push.typesTitle')}</h3>
+        <section className="space-y-5">
+          <div>
+            <h3 className="text-base font-semibold">{t('push.typesTitle')}</h3>
+            <p className="mt-1 text-sm text-muted-foreground">{t('push.typesNote')}</p>
+          </div>
           {prefs.error && !prefs.data ? (
             <ErrorState message={t('error.loadFailed')} onRetry={() => prefs.reload()} retryLabel={t('error.retry')} />
           ) : prefs.loading || !prefs.data ? (
             <Skeleton className="h-40 rounded-xl" />
           ) : (
-            <div className="space-y-4">
-              {groups.map(({ g, types }) => (
-                <section key={g} aria-labelledby={`push-group-${g}`} className="space-y-1.5">
-                  <h4 id={`push-group-${g}`} className="px-1 text-xs font-medium text-muted-foreground">
-                    {t(`push.group.${g}`)}
-                  </h4>
-                  <ul className="divide-y divide-border rounded-xl border border-border">
-                    {types.map((p) => (
-                      <TypeRow
-                        key={p.type}
-                        type={p.type}
-                        level={p.level ?? (p.enabled ? 'all' : 'off')}
-                        hint={hintOf(p.type)}
-                        saving={saving === p.type}
-                        onChange={(v) => setLevel(p.type, v)}
-                      />
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
+            groups.map(({ g, types }) => (
+              <section key={g} aria-labelledby={`push-group-${g}`}>
+                <h4 id={`push-group-${g}`} className="pb-1 text-sm font-semibold">
+                  {t(`push.group.${g}`)}
+                </h4>
+                <ul className="divide-y divide-border">
+                  {types.map((p) => (
+                    <TypeRow
+                      key={p.type}
+                      type={p.type}
+                      level={p.level ?? (p.enabled ? 'all' : 'off')}
+                      hint={hintOf(p.type)}
+                      saving={saving === p.type}
+                      onChange={(v) => setLevel(p.type, v)}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))
           )}
-          <p className="text-xs text-muted-foreground">{t('push.typesNote')}</p>
         </section>
       </div>
     </Dialog>
@@ -939,10 +988,11 @@ export function PushPrompt({ className }) {
   return (
     // Top-aligned on a phone, where the text runs to three or four lines: the icon sits by
     // the title instead of floating halfway down the paragraph
-    <Card className={cn('flex flex-wrap items-start gap-x-4 gap-y-3 p-4 sm:items-center', className)}>
-      <span className="bg-brand-soft flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-primary ring-1 ring-primary/15">
-        <IconBell className="h-5 w-5" />
-      </span>
+    // On the home page's white sheet (phones) a filled panel; a card of its own beyond
+    <Card className={cn('flex flex-wrap items-start gap-x-4 gap-y-3 bg-field p-4 shadow-none sm:items-center lg:bg-card lg:shadow-sm', className)}>
+      <IconTile tint={6}>
+        <IconBell />
+      </IconTile>
       <div className="min-w-0 flex-1 basis-60">
         <p className="text-sm font-semibold">{t('push.prompt.title')}</p>
         <p className="mt-0.5 text-sm text-muted-foreground [text-wrap:pretty]">{t('push.prompt.body')}</p>

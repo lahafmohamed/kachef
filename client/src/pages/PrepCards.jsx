@@ -1,35 +1,75 @@
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { usePerms } from '../auth';
 import { useDebounced, useFetch } from '../hooks';
-import ExportPdfButton from '../components/ExportPdfButton';
+import { fmtMonth } from '../lib/treasury';
 import { branchName, fmtDate, fmtTime, memberName } from '../utils';
 import DateRangePicker from '../components/DateRangePicker';
+import ExportPdfButton from '../components/ExportPdfButton';
+import FilterChips from '../components/FilterChips';
 import FilterSelect from '../components/FilterSelect';
 import PrepCardForm from '../components/PrepCardForm';
 import SearchInput from '../components/SearchInput';
 import SearchSelect from '../components/SearchSelect';
 import {
-  Badge,
   Button,
-  Card,
+  ChipRow,
   cn,
+  DayMark,
   Dialog,
   EmptyState,
   ErrorState,
+  FilterButton,
+  HeaderAction,
+  ITEM_LINE,
+  Label,
+  ListSkeleton,
+  MetaParts,
   PageHeader,
-  Skeleton,
-  Table,
-  Td,
-  Th,
+  PageSheet,
   useToast,
   IconClipboard,
-  IconFilter,
   IconPlus,
   IconShield,
-  IconX,
 } from '../components/ui';
+
+/** One card: its day, its title, for which فرقة and where; then who wrote it, and whether a نشاط uses it. */
+function CardRow({ c, repeat, lng, t }) {
+  return (
+    <li className={ITEM_LINE}>
+      <Link
+        to={`/prep-cards/${c.id}`}
+        className="focus-ring grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-3 gap-y-0.5 px-4 py-3 text-[0.8125rem] leading-snug text-muted-foreground transition-colors hover:bg-accent/40 focus-visible:[outline-offset:-2px]! sm:grid-cols-[2.75rem_minmax(0,1fr)_16rem] sm:items-center sm:gap-x-4 sm:px-5"
+      >
+        <DayMark iso={c.date} repeat={repeat} className="self-start pt-0.5 text-foreground" />
+        <div className="min-w-0">
+          <p className="text-[1.0625rem] leading-snug font-medium text-foreground [overflow-wrap:anywhere] sm:text-[0.9375rem]">
+            <bdi>{c.title}</bdi>
+          </p>
+          <p className="mt-0.5">
+            <MetaParts
+              parts={[
+                <span className="font-medium text-foreground">{branchName(c, lng)}</span>,
+                fmtTime(c.start_time),
+                c.place,
+              ]}
+            />
+          </p>
+        </div>
+        <p className="col-start-2 sm:col-start-3">
+          <MetaParts
+            parts={[
+              c.leader && <span className="sm:font-medium sm:text-foreground">{c.leader}</span>,
+              c.matalib.length > 0 && t('session.matalibCount', { count: c.matalib.length }),
+              c.session_id && t('prep.linked'),
+            ]}
+          />
+        </p>
+      </Link>
+    </li>
+  );
+}
 
 /**
  * أرشيف بطاقات التحضير: البطاقة تُعدّ قبل نشاط السبت بتفاصيله المسبقة، تبقى هنا
@@ -37,6 +77,7 @@ import {
  */
 export default function PrepCards() {
   const { t, i18n } = useTranslation();
+  const lng = i18n.language;
   const navigate = useNavigate();
   const toast = useToast();
   const { has } = usePerms();
@@ -47,7 +88,7 @@ export default function PrepCards() {
   const [leaderFilter, setLeaderFilter] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   // What a new card starts with: nothing from the header button, a نشاط's فرقة, date and
   // title from a link (?new=1&branch=&date=&title=&session=), or a whole card duplicated
@@ -93,255 +134,223 @@ export default function PrepCards() {
   const leaderList = leaders.data || [];
   const list = cards.data || [];
 
-  const activeFilters = [branch, leaderFilter, from, to].filter(Boolean).length;
-  const filtering = activeFilters > 0 || !!q;
+  // The author and the dates live in the sheet of filters; the فرقة has its own row
+  const sheetCount = [leaderFilter, from || to].filter(Boolean).length;
+  const filtering = sheetCount > 0 || !!branch || !!q;
+  const refreshing = cards.loading && !!cards.data;
 
+  const setDates = ({ from: f, to: tt }) => {
+    setFrom(f);
+    setTo(tt);
+  };
+  function clearSheet() {
+    setLeaderFilter('');
+    setDates({ from: '', to: '' });
+  }
   function clearFilters() {
     setQ('');
     setBranch('');
-    setLeaderFilter('');
-    setFrom('');
-    setTo('');
+    clearSheet();
   }
 
-  // The short facts of a card (time, place, and on phones who prepared it), joined
-  // by «·». Each one is isolated and kept whole, so a place written in the other
-  // script never reorders its neighbours and a name never breaks across lines.
-  const facts = (c, withLeader = false) =>
-    [fmtTime(c.start_time), c.place, withLeader && c.leader].filter(Boolean);
-  const factLine = (items) =>
-    items.map((x, i) => (
-      <Fragment key={i}>
-        {i > 0 && ' · '}
-        <bdi className={x.length <= 24 ? 'whitespace-nowrap' : undefined}>{x}</bdi>
-      </Fragment>
-    ));
+  const chips = [
+    (from || to) && {
+      key: 'period',
+      value:
+        from && to
+          ? `${fmtDate(from)} – ${fmtDate(to)}`
+          : from
+            ? `${t('session.dateFrom')} ${fmtDate(from)}`
+            : `${t('session.dateTo')} ${fmtDate(to)}`,
+      clear: () => setDates({ from: '', to: '' }),
+    },
+    leaderFilter && {
+      key: 'leader',
+      value: memberName(leaderList.find((l) => String(l.id) === String(leaderFilter)) || {}),
+      clear: () => setLeaderFilter(''),
+    },
+  ].filter(Boolean);
+
+  const months = [];
+  for (const c of list) {
+    const key = c.date.slice(0, 7);
+    if (months.at(-1)?.key !== key) months.push({ key, rows: [] });
+    months.at(-1).rows.push(c);
+  }
+
+  // The same list as on screen — the فرقة as the sheet's id, the rest as query
+  const exportQuery = new URLSearchParams(params);
+  exportQuery.delete('branch');
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5 sm:space-y-4">
       <PageHeader
         title={t('prep.title')}
-        description={filtering ? t('prep.resultCount', { count: list.length }) : t('prep.subtitle')}
+        beside
+        // Not before the first answer: an empty list while loading is not «no results»
+        description={
+          !cards.data
+            ? '\u00a0'
+            : list.length === 0 && !filtering
+              ? t('prep.subtitle')
+              : t(filtering ? 'prep.resultCount' : 'prep.monthCount', { count: list.length })
+        }
       >
-        {(() => {
-          const q = new URLSearchParams(params);
-          q.delete('branch');
-          return <ExportPdfButton kind="prep-list" id={params.get('branch') || 0} query={q.toString()} compact />;
-        })()}
+        <ExportPdfButton kind="prep-list" id={branch || 0} query={exportQuery.toString()} compact />
         {editable && (
-          <Button variant="brand" onClick={openBlank}>
-            <IconPlus />
-            {t('prep.newCard')}
-          </Button>
+          <HeaderAction
+            variant="default"
+            icon={<IconPlus strokeWidth={2.25} />}
+            label={t('prep.newCard')}
+            onClick={openBlank}
+          />
         )}
       </PageHeader>
 
-      <div className="space-y-2">
-        <div className="flex gap-2">
-          <SearchInput value={q} onChange={setQ} placeholder={t('prep.searchPlaceholder')} />
-          <Button
-            variant="outline"
-            size="icon"
-            className="relative shrink-0 sm:hidden"
-            aria-expanded={showFilters}
-            aria-label={t('session.filters')}
-            onClick={() => setShowFilters((v) => !v)}
-          >
-            <IconFilter />
-            {activeFilters > 0 && (
-              <span className="absolute -end-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[0.6875rem] font-bold text-primary-foreground">
-                {activeFilters}
-              </span>
-            )}
-          </Button>
-        </div>
-
-        <div
-          className={cn(
-            'flex-col gap-2 max-sm:animate-reveal sm:flex sm:flex-row sm:flex-wrap sm:items-center',
-            showFilters ? 'flex' : 'hidden'
-          )}
-        >
-          <FilterSelect
-            value={branch}
-            onChange={setBranch}
-            allLabel={t('member.allBranches')}
-            ariaLabel={t('member.branch')}
-            className="sm:w-auto sm:min-w-44"
-            icon={<IconShield className="opacity-60" />}
-            options={branchList.map((b) => ({ value: b.id, label: branchName(b, i18n.language) }))}
-          />
-          <SearchSelect
-            value={leaderFilter}
-            onChange={(e) => setLeaderFilter(e.target.value)}
-            options={leaderList.map((l) => ({ value: l.id, label: memberName(l) }))}
-            clearLabel={t('prep.allAuthors')}
-            placeholder={t('prep.allAuthors')}
-            searchPlaceholder={t('session.searchLeader')}
-            emptyLabel={t('member.noListValue')}
-            ariaLabel={t('prep.author')}
-            className="sm:w-auto sm:min-w-48"
-          />
-          <DateRangePicker
-            value={{ from, to }}
-            onChange={({ from: f, to: tt }) => {
-              setFrom(f);
-              setTo(tt);
-            }}
-          />
-          {filtering && (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              <IconX />
-              {t('common.clearFilters')}
-            </Button>
-          )}
-        </div>
+      <div className="flex items-center gap-2">
+        <SearchInput value={q} onChange={setQ} placeholder={t('prep.searchPlaceholder')} className="min-w-0" />
+        <FilterButton count={sheetCount} label={t('session.filters')} onClick={() => setFiltersOpen(true)} />
+        <FilterSelect
+          value={branch}
+          onChange={setBranch}
+          allLabel={t('member.allBranches')}
+          ariaLabel={t('member.branch')}
+          className="hidden w-auto min-w-44 rounded-xl sm:flex sm:h-10.5"
+          icon={<IconShield className="opacity-60" />}
+          options={branchList.map((b) => ({ value: b.id, label: branchName(b, lng) }))}
+        />
+        <DateRangePicker
+          value={{ from, to }}
+          onChange={setDates}
+          className="hidden shrink-0 md:flex [&>button:first-child]:h-10.5 [&>button:first-child]:rounded-xl [&>button:first-child]:shadow-sm"
+        />
       </div>
+
+      {branchList.length > 1 && (
+        <ChipRow
+          className="sm:hidden"
+          label={t('member.branch')}
+          value={branch}
+          onChange={setBranch}
+          options={[
+            { value: '', label: t('session.quickAll') },
+            ...branchList.map((b) => ({ value: String(b.id), label: branchName(b, lng) })),
+          ]}
+        />
+      )}
+      <FilterChips chips={chips} onClearAll={clearSheet} />
 
       {cards.error ? (
         <ErrorState message={t('error.loadFailed')} onRetry={cards.reload} retryLabel={t('error.retry')} />
-      ) : cards.loading ? (
-        <Card className="divide-y divide-border">
-          {Array.from({ length: 5 }, (_, i) => (
-            <div key={i} className="space-y-2 p-4">
-              <Skeleton className="h-4 w-1/3" />
-              <Skeleton className="h-3 w-1/2" />
-            </div>
-          ))}
-        </Card>
-      ) : list.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon={<IconClipboard className="h-6 w-6" />}
-            title={t(filtering ? 'common.noResults' : 'prep.noCards')}
-            action={
-              filtering ? (
-                <Button variant="outline" onClick={clearFilters}>
-                  {t('common.clearFilters')}
-                </Button>
-              ) : editable ? (
-                // Outline: the header's «بطاقة تحضير جديدة» stays the one filled action on screen
-                <Button variant="outline" onClick={openBlank}>
-                  <IconPlus />
-                  {t('prep.newCard')}
-                </Button>
-              ) : null
-            }
-          >
-            {t(filtering ? 'common.noResultsHint' : 'prep.noCardsHint')}
-          </EmptyState>
-        </Card>
       ) : (
-        <>
-          {/* Mobile cards */}
-          <Card className="md:hidden">
-            <ul className="divide-y divide-border">
-              {list.map((c) => (
-                <li key={c.id}>
-                  <Link
-                    to={`/prep-cards/${c.id}`}
-                    className="focus-ring block px-4 py-3 transition-colors hover:bg-accent/50"
-                  >
-                    <div className="flex items-baseline justify-between gap-3">
-                      <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
-                        <bdi>{c.title}</bdi>
-                      </span>
-                      <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-                        {fmtDate(c.date)}
-                      </span>
-                    </div>
-                    {/* One line of facts, then one row of badges: mixed in a single wrapping
-                        row, the name ran into the place with nothing between them */}
-                    {facts(c, true).length > 0 && (
-                      <p className="mt-1 text-xs text-muted-foreground">{factLine(facts(c, true))}</p>
-                    )}
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <Badge>{branchName(c, i18n.language)}</Badge>
-                      {c.session_id && <Badge variant="success">{t('prep.linked')}</Badge>}
-                      {c.matalib.length > 0 && (
-                        <Badge variant="warning">
-                          {t('session.matalibCount', { count: c.matalib.length })}
-                        </Badge>
-                      )}
-                    </div>
-                  </Link>
-                </li>
+        // clip, not hidden: the rounded corners still cut the rows, and the names of the
+        // months can stick to the top of the screen
+        <PageSheet aria-busy={cards.loading || undefined} className="overflow-clip">
+          {!cards.data ? (
+            <ListSkeleton />
+          ) : list.length === 0 ? (
+            <EmptyState
+              icon={<IconClipboard className="h-6 w-6" />}
+              title={t(filtering ? 'common.noResults' : 'prep.noCards')}
+              action={
+                filtering ? (
+                  <Button variant="outline" onClick={clearFilters}>
+                    {t('common.clearFilters')}
+                  </Button>
+                ) : editable ? (
+                  // Outline: the header's «بطاقة تحضير جديدة» stays the one filled action on screen
+                  <Button variant="outline" onClick={openBlank}>
+                    <IconPlus />
+                    {t('prep.newCard')}
+                  </Button>
+                ) : null
+              }
+            >
+              {t(filtering ? 'common.noResultsHint' : 'prep.noCardsHint')}
+            </EmptyState>
+          ) : (
+            <div className={cn('transition-opacity', refreshing && 'opacity-60')}>
+              {months.map(({ key, rows }) => (
+                <section key={key} aria-labelledby={`prep-${key}`}>
+                  <div className="sticky top-0 z-10 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 bg-card px-4 pt-5 pb-1.5 sm:px-5">
+                    <h2 id={`prep-${key}`} className="text-sm font-semibold">
+                      {fmtMonth(key, lng)}
+                    </h2>
+                    <p className="text-[0.8125rem] tabular-nums text-muted-foreground">
+                      {t('prep.monthCount', { count: rows.length })}
+                    </p>
+                  </div>
+                  <ul className="[--line-start:4.5rem] sm:[--line-start:5rem]">
+                    {rows.map((c, i) => (
+                      <CardRow key={c.id} c={c} repeat={i > 0 && rows[i - 1].date === c.date} lng={lng} t={t} />
+                    ))}
+                  </ul>
+                </section>
               ))}
-            </ul>
-          </Card>
-
-          {/* Desktop table */}
-          <Card className="hidden md:block">
-            <Table>
-              <thead className="border-b border-border">
-                <tr>
-                  <Th>{t('common.date')}</Th>
-                  <Th>{t('session.sessionTitle')}</Th>
-                  <Th>{t('member.branch')}</Th>
-                  <Th>{t('prep.author')}</Th>
-                  <Th>{t('session.requirementsShort')}</Th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {list.map((c) => (
-                  <tr key={c.id} className="group transition-colors hover:bg-accent/40">
-                    <Td className="whitespace-nowrap tabular-nums">{fmtDate(c.date)}</Td>
-                    <Td>
-                      <Link
-                        to={`/prep-cards/${c.id}`}
-                        className="focus-ring rounded font-medium group-hover:text-primary"
-                      >
-                        <bdi>{c.title}</bdi>
-                      </Link>
-                      {c.session_id && (
-                        <Badge variant="success" className="ms-2">
-                          {t('prep.linked')}
-                        </Badge>
-                      )}
-                      {facts(c).length > 0 && (
-                        <span className="block text-xs text-muted-foreground">{factLine(facts(c))}</span>
-                      )}
-                    </Td>
-                    <Td>
-                      <Badge>{branchName(c, i18n.language)}</Badge>
-                    </Td>
-                    <Td className="text-muted-foreground">{c.leader ? <bdi>{c.leader}</bdi> : '—'}</Td>
-                    <Td>
-                      <Badge variant={c.matalib.length ? 'warning' : 'outline'}>{c.matalib.length}</Badge>
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          </Card>
-        </>
+            </div>
+          )}
+        </PageSheet>
       )}
 
-      <Dialog open={creating} onClose={() => setCreating(false)} title={t('prep.newCard')}>
-        {branches.error || leaders.error ? (
-          <ErrorState
-            message={t('error.loadFailed')}
-            onRetry={() => {
-              if (branches.error) branches.reload();
-              if (leaders.error) leaders.reload();
-            }}
-            retryLabel={t('error.retry')}
-          />
-        ) : (
-          <PrepCardForm
-            initial={null}
-            defaults={defaults}
-            branches={branchList}
-            leaders={leaderList}
-            onCancel={() => setCreating(false)}
-            onSaved={(card) => {
-              setCreating(false);
-              toast.success(t('prep.created'));
-              navigate(`/prep-cards/${card.id}`);
-            }}
-          />
-        )}
+      <Dialog
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        title={t('session.filters')}
+        size="lg"
+        autoFocus={false}
+        guard={false}
+        footer={
+          <div className="flex items-center gap-2">
+            {sheetCount > 0 && (
+              <Button variant="ghost" onClick={clearSheet} className="me-auto">
+                {t('common.clearFilters')}
+              </Button>
+            )}
+            <Button onClick={() => setFiltersOpen(false)} className="ms-auto max-sm:flex-1">
+              {cards.data ? t('prep.showCount', { count: list.length }) : t('common.done')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="grid grid-cols-1 gap-4.5 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label>{t('session.dateRange')}</Label>
+            <DateRangePicker
+              block
+              value={{ from, to }}
+              onChange={setDates}
+              // The outline of the field beside it, not a button's
+              className="[&>button:first-child]:border-input [&>button:first-child]:shadow-none"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>{t('prep.author')}</Label>
+            <SearchSelect
+              value={leaderFilter}
+              onChange={(e) => setLeaderFilter(e.target.value)}
+              options={leaderList.map((l) => ({ value: l.id, label: memberName(l) }))}
+              clearLabel={t('prep.allAuthors')}
+              placeholder={t('prep.allAuthors')}
+              searchPlaceholder={t('session.searchLeader')}
+              emptyLabel={t('member.noListValue')}
+              ariaLabel={t('prep.author')}
+            />
+          </div>
+        </div>
       </Dialog>
+
+      <PrepCardForm
+        open={creating}
+        onClose={() => setCreating(false)}
+        defaults={defaults}
+        branches={branches}
+        leaders={leaders}
+        onSaved={(card) => {
+          setCreating(false);
+          toast.success(t('prep.created'));
+          navigate(`/prep-cards/${card.id}`);
+        }}
+      />
     </div>
   );
 }

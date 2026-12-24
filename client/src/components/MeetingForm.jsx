@@ -11,7 +11,7 @@ import Combobox from './Combobox';
 import DatePicker from './DatePicker';
 import SectionField from './SectionField';
 import TimePicker from './TimePicker';
-import { Button, Dialog, ErrorState, IconCheck, IconPlus, IconSwap, Input, Label, SegmentedControl, Textarea, cn } from './ui';
+import { Button, ChoiceChip, Dialog, ErrorState, IconPlus, Input, Label, SegmentedControl, Textarea } from './ui';
 
 const nobody = { id: null, name: '' };
 
@@ -62,7 +62,7 @@ export function PersonField({ id, value, onChange, leaders, placeholder }) {
   const options = leaders.map((l) => ({ value: memberName(l), label: memberName(l), id: l.id }));
   const outside = !value.id && value.name.trim() && !options.some((o) => o.label === value.name.trim());
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <Combobox
         id={id}
         value={value.name}
@@ -71,7 +71,7 @@ export function PersonField({ id, value, onChange, leaders, placeholder }) {
         onPick={(o) => onChange({ id: o.id, name: o.label })}
         options={options}
       />
-      {outside && <p className="text-xs text-muted-foreground">{t('meeting.outsidePerson')}</p>}
+      {outside && <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('meeting.outsidePerson')}</p>}
     </div>
   );
 }
@@ -231,7 +231,7 @@ export default function MeetingFormDialog({ open, initial, previous = null, seed
               {error}
             </p>
           )}
-          <div className="flex justify-end gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
             <Button variant="outline" onClick={onClose}>
               {t('common.cancel')}
             </Button>
@@ -300,7 +300,7 @@ export default function MeetingFormDialog({ open, initial, previous = null, seed
           )}
 
           {/* The date takes only the width it needs, so «Choisir l'heure» fits whole in each time box */}
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)]">
             <div className="col-span-2 space-y-1.5 sm:col-span-1">
               <Label htmlFor="mt_date">{t('common.date')}</Label>
               <DatePicker id="mt_date" required clearable={false} value={form.date} onChange={set('date')} />
@@ -319,33 +319,18 @@ export default function MeetingFormDialog({ open, initial, previous = null, seed
             <div className="space-y-1.5">
               <Label>{t('meeting.scope')}</Label>
               <div className="flex flex-wrap gap-2" role="group" aria-label={t('meeting.scope')}>
-                {sectionBranches.map((b) => {
-                  const on = form.branch_ids.includes(b.id);
-                  return (
-                    <button
-                      key={b.id}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => toggleBranch(b.id)}
-                      className={cn(
-                        'focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-[color,background-color,border-color,scale] active:scale-[0.97] sm:min-h-9',
-                        on
-                          ? 'border-primary bg-primary-soft font-medium text-primary'
-                          : 'border-input bg-card text-muted-foreground hover:bg-accent'
-                      )}
-                    >
-                      <IconSwap on={on} onIcon={<IconCheck className="h-3.5 w-3.5" />} className="h-3.5 w-3.5" collapse />
-                      {branchName(b, i18n.language)}
-                    </button>
-                  );
-                })}
+                {sectionBranches.map((b) => (
+                  <ChoiceChip key={b.id} on={form.branch_ids.includes(b.id)} onClick={() => toggleBranch(b.id)}>
+                    {branchName(b, i18n.language)}
+                  </ChoiceChip>
+                ))}
               </div>
-              <p className="text-xs text-muted-foreground">{t('meeting.scopeHint')}</p>
+              <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('meeting.scopeHint')}</p>
             </div>
           )}
 
           {/* The place on its own row, the two people of the minutes side by side under it */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
             <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor="mt_place">{t('session.place')}</Label>
               <Input id="mt_place" maxLength={200} autoComplete="off" value={form.place} onChange={set('place')} />
@@ -385,7 +370,7 @@ export default function MeetingFormDialog({ open, initial, previous = null, seed
                   onChange={set('notes')}
                 />
               </div>
-              <div className="space-y-1.5 sm:max-w-[50%] sm:pe-2">
+              <div className="space-y-1.5 sm:max-w-[50%] sm:pe-1.5">
                 <Label htmlFor="mt_next">{t('meeting.nextDate')}</Label>
                 <DatePicker id="mt_next" value={form.next_date} onChange={set('next_date')} />
               </div>
@@ -393,6 +378,7 @@ export default function MeetingFormDialog({ open, initial, previous = null, seed
           ) : (
             <div className="space-y-1.5">
               <Label htmlFor="mt_agenda">{t('meeting.agenda')}</Label>
+              {/* Empty, dir="auto" would read left to right: the hint follows the page instead */}
               <Textarea
                 id="mt_agenda"
                 dir="auto"
@@ -401,20 +387,20 @@ export default function MeetingFormDialog({ open, initial, previous = null, seed
                 value={form.agenda}
                 onChange={set('agenda')}
               />
-              <p className="text-xs text-muted-foreground">{t('meeting.agendaHint')}</p>
+              <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('meeting.agendaHint')}</p>
               {suggestions.length > 0 && (
-                <div className="space-y-1.5 pt-1">
-                  <p className="text-xs font-medium text-muted-foreground">{t('meeting.suggested')}</p>
+                <div className="space-y-2 pt-2">
+                  <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('meeting.suggested')}</p>
                   <div className="flex flex-wrap gap-2" role="group" aria-label={t('meeting.suggested')}>
                     {suggestions.map((line) => (
                       <button
                         key={line}
                         type="button"
                         onClick={() => addLine(line)}
-                        className="focus-ring inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-dashed border-input bg-card px-3 py-1.5 text-start text-sm text-muted-foreground transition-[color,background-color,border-color,scale] hover:border-primary/40 hover:bg-accent hover:text-accent-foreground active:scale-[0.97] sm:min-h-9"
+                        className="focus-ring inline-flex min-h-11 max-w-full cursor-pointer items-center gap-1.5 rounded-xl bg-field px-3.5 py-1.5 text-start text-[0.9375rem] leading-snug font-medium text-primary transition-[background-color,scale] duration-150 hover:bg-secondary active:scale-[0.97] sm:min-h-9.5 sm:text-sm"
                       >
-                        <IconPlus className="h-3.5 w-3.5" />
-                        <bdi className="min-w-0 truncate">{line}</bdi>
+                        <IconPlus />
+                        <bdi className="min-w-0 [overflow-wrap:anywhere]">{line}</bdi>
                       </button>
                     ))}
                   </div>

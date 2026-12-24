@@ -17,7 +17,6 @@
     "skipToContent": "Aller au contenu",
     "branches": "Branches",
     "admin": "Admin",
-    "more": "Plus",
     "prepCards": "Fiches de préparation",
     "prepCardsShort": "Préparation",
     "account": "Compte",
@@ -25,7 +24,11 @@
     "eventsShort": "Camps",
     "treasury": "Caisses",
     "meetings": "Réunions",
-    "calendar": "Calendrier"
+    "calendar": "Calendrier",
+    "agenda": "Agenda",
+    "menu": "Menu",
+    "foldBranches": "Replier les branches",
+    "unfoldBranches": "Déplier les branches"
   },
   "common": {
     "offline": "Hors ligne — vérifiez votre connexion",
@@ -39,7 +42,7 @@
     "keepEditing": "Continuer",
     "confirm": "Confirmer",
     "confirmTitle": "Confirmer l'action",
-    "search": "Rechercher par nom...",
+    "search": "Rechercher par nom…",
     "clear": "Effacer",
     "selectAll": "Tout sélectionner",
     "clearSelection": "Tout désélectionner",
@@ -107,6 +110,14 @@
     "crashBody": "Rechargez l’application. Si le problème persiste, contactez un administrateur."
   },
   "member": {
+    "quick": "Filtres rapides",
+    "quickFollow": "À relancer",
+    "quickLate": "En retard",
+    "duesLateShort_one": "{{count}} mois dû",
+    "duesLateShort_other": "{{count}} mois dus",
+    "showCount_zero": "Aucun résultat",
+    "showCount_one": "Voir {{count}} personne",
+    "showCount_other": "Voir {{count}} personnes",
     "title": "Membres",
     "subtitle": "{{count}} membres affichés",
     "subtitle_one": "{{count}} membre affiché",
@@ -140,7 +151,6 @@
     "addMember": "Nouveau membre",
     "editMember": "Modifier le membre",
     "allBranches": "Toutes les branches",
-    "allStatuses": "Tous les statuts",
     "attendanceRate": "Taux de présence",
     "attendanceHistory": "Historique des présences",
     "subscriptions": "Cotisations payées",
@@ -159,7 +169,7 @@
     "updated": "Membre mis à jour",
     "noMembers": "Aucun membre",
     "noMembersHint": "Ajoutez le premier membre de votre groupe pour commencer.",
-    "searchHistory": "Rechercher par activité ou date...",
+    "searchHistory": "Rechercher par activité ou date…",
     "school": "École",
     "residence": "Lieu de résidence",
     "allSchools": "Toutes les écoles",
@@ -171,13 +181,13 @@
     "ageMin": "Min",
     "ageMax": "Max",
     "joinedBetween": "Date d'inscription",
-    "phoneFilterHint": "Ex. 0708...",
-    "searchAny": "Nom, école, zone, groupe sanguin, âge, téléphone...",
+    "phoneFilterHint": "Ex. 0708…",
+    "searchAny": "Nom, école, zone, groupe sanguin, âge, téléphone…",
     "allResidencesLebanon": "Toutes les adresses au Liban",
-    "pickValue": "Choisir dans la liste...",
+    "pickValue": "Choisir dans la liste…",
     "noValue": "Non renseigné",
     "noListValue": "Aucun résultat",
-    "searchOrAdd": "Rechercher ou saisir un nouveau nom...",
+    "searchOrAdd": "Rechercher ou saisir un nouveau nom…",
     "addListValue": "Ajouter « {{value}} » à la liste",
     "sortBy": "Trier",
     "sortName": "Par nom",
@@ -225,7 +235,6 @@
     "rosterCount_other": "{{count}} membres",
     "rosterLeaders_one": "{{count}} chef",
     "rosterLeaders_other": "{{count}} chefs",
-    "rosterFollow": "{{count}} à suivre",
     "followOnly": "À suivre",
     "followHint": "{{count}} absences de suite ou plus",
     "emptyIn": "Aucun membre dans {{name}} pour l'instant",
@@ -305,6 +314,15 @@
     "navPosition": "{{n}} sur {{total}}"
   },
   "session": {
+    "finalizeShort": "Valider",
+    "searchShort": "Rechercher un nom",
+    "ofTotal": "sur {{total}}",
+    "rollMore": "Présence et paiement : {{name}}",
+    "details": "Détails de la séance",
+    "tallyAll": "Tous",
+    "openFile": "Ouvrir la fiche",
+    "excusedShort": "Excusé",
+    "rollSummary": "Résumé de l’appel",
     "editTitle": "Modifier l'activité",
     "editHint": "Ceci ne change plus après la création : la liste de présence en découle.",
     "noMatalibPicked": "Aucun matlab choisi",
@@ -312,8 +330,7 @@
     "matalibDone": "Masquer la grille",
     "updated": "Modifications enregistrées",
     "title": "Séances",
-    "subtitle": "Pointage des présences et matalib validés",
-    "searchPlaceholder": "Rechercher un titre ou un animateur...",
+    "searchPlaceholder": "Rechercher un titre ou un animateur…",
     "filters": "Filtres",
     "dateFrom": "Du",
     "dateTo": "Au",
@@ -373,7 +390,7 @@
     "duesUndo": "Annuler",
     "duesUndone": "Paiement de {{amount}} annulé ({{month}})",
     "duesNotOwed": "Rien n’est réclamé à ce membre pour ce mois : il peut quand même payer.",
-    "duesHint": "Touchez un mois pour le choisir : ce qui est encaissé l’est dans cette activité. Vert = payé · orange = payé en partie · rouge = échu non payé.",
+    "duesHint": "Touchez un mois pour le choisir : ce qui est encaissé l’est dans cette activité.",
     "requirements": "Matalib validés par cette séance",
     "requirementsShort": "matalib",
     "selectedCount": "{{count}} sélectionné(s)",
@@ -447,7 +464,7 @@
     "visitParticipants": "Chefs participants",
     "visitMainLeader": "Chef responsable",
     "searchMember": "Rechercher un membre…",
-    "searchLeader": "Rechercher un chef...",
+    "searchLeader": "Rechercher un chef…",
     "byMonth": "Par mois",
     "previousYear": "Année précédente",
     "nextYear": "Année suivante",
@@ -484,7 +501,6 @@
     "invitedBranchesHint": "Les membres des branches choisies s'ajoutent à la liste de présence. Elle reste une activité chefs : elle ne compte pas dans le taux de présence de ces branches.",
     "invitedRoster": "Membres des branches invitées",
     "guests": "Invités",
-    "guest": "Invité",
     "guestPlaceholder": "Nom de l'invité",
     "addGuest": "Ajouter",
     "guestsHint": "Personnes hors du système (chef d'un autre groupe, formateur…) : seul leur nom est enregistré.",
@@ -533,8 +549,6 @@
     "unconfirmed": "Présence non confirmée",
     "unconfirmedHint": "Personne n’est marqué présent ou excusé : cette séance ne compte ni dans les taux ni dans les séries d’absences. Pointez-la, ou validez-la si personne n’est venu.",
     "todo": "À régulariser",
-    "todoEval": "Évaluation manquante",
-    "todoFinances": "Paiements non saisis",
     "finalize": "Valider la présence",
     "finalizeHint": "Une fois le pointage fini, validez-le : la présence est figée et la séance compte dans les taux.",
     "finalizeConfirm": "Présents : {{present}} · absents : {{absent}} · excusés : {{excused}}. La présence ne pourra plus être modifiée, sauf réouverture par un responsable.",
@@ -553,7 +567,25 @@
     "rosterFlagged_other": "{{count}} éléments de la liste ont changé depuis la séance",
     "rosterArchived": "archivé",
     "rosterTransferred": "a changé de branche",
-    "saving": "Enregistrement…"
+    "saving": "Enregistrement…",
+    "quickAll": "Toutes",
+    "excusedCount_one": "{{count}} excusé",
+    "excusedCount_other": "{{count}} excusés",
+    "showCount_zero": "Aucun résultat",
+    "showCount_one": "Voir {{count}} séance",
+    "showCount_other": "Voir {{count}} séances",
+    "left": {
+      "attendance": "Présence à confirmer",
+      "eval": "Évaluation à saisir",
+      "finances": "Paiements à saisir",
+      "attendance_eval": "Présence et évaluation à saisir",
+      "attendance_finances": "Présence et paiements à saisir",
+      "eval_finances": "Évaluation et paiements à saisir",
+      "attendance_eval_finances": "Présence, évaluation et paiements à saisir"
+    },
+    "excusedCountF_one": "{{count}} excusée",
+    "excusedCountF_other": "{{count}} excusées",
+    "reopenShort": "Rouvrir"
   },
   "files": {
     "photos": "Photos",
@@ -612,11 +644,15 @@
     "duplicate": "Dupliquer",
     "prepareCard": "Préparer la fiche",
     "emptyCard": "Rien n'est encore rédigé",
-    "emptyCardHint": "Les objectifs, les séquences, les moyens pédagogiques et les remarques s'afficheront ici une fois rédigés."
+    "emptyCardHint": "Les objectifs, les séquences, les moyens pédagogiques et les remarques s'afficheront ici une fois rédigés.",
+    "monthCount_one": "{{count}} fiche",
+    "monthCount_other": "{{count}} fiches",
+    "showCount_zero": "Aucun résultat",
+    "showCount_one": "Voir {{count}} fiche",
+    "showCount_other": "Voir {{count}} fiches"
   },
   "event": {
     "title": "Camps et formations",
-    "subtitle": "Camps, formations et sorties : programme, participants, paiements, dons et dépenses",
     "new": "Nouveau camp ou formation",
     "created": "Créé",
     "updated": "Modifications enregistrées",
@@ -624,8 +660,6 @@
     "deleteConfirm": "Supprimer « {{title}} » ? Son programme, ses participants, leurs paiements, ses dons et ses dépenses seront supprimés avec lui. Cette action est irréversible.",
     "deleted": "Supprimé",
     "searchPlaceholder": "Nom, lieu, chef ou participant…",
-    "resultCount_one": "{{count}} résultat",
-    "resultCount_other": "{{count}} résultats",
     "allKinds": "Tous les types",
     "allYears": "Toutes les années",
     "scoutYear": "Année scoute",
@@ -681,7 +715,6 @@
     "participantCount_other": "{{count}} participants",
     "sessionCount_one": "{{count}} séance",
     "sessionCount_other": "{{count}} séances",
-    "noPaymentsYet": "Aucun paiement encore",
     "collected": "Encaissé",
     "ofExpected": "sur {{amount}}",
     "outstandingShort": "reste {{amount}}",
@@ -718,7 +751,6 @@
     "noSessionsHint": "Ajoutez les séances jour par jour, avec leur heure et leur responsable. La présence des participants se pointe ensuite dans chaque séance.",
     "dayN": "Jour {{n}}",
     "day": "Jour",
-    "presentOf": "{{present}} présents sur {{total}}",
     "unmarkedCount_one": "{{count}} non pointé",
     "unmarkedCount_other": "{{count}} non pointés",
     "sessionTitle": "Titre de la séance",
@@ -771,13 +803,11 @@
     "ownBranchesOnly_one": "Seuls les membres de vos branches sont affichés : {{count}} autre participant est masqué.",
     "ownBranchesOnly_other": "Seuls les membres de vos branches sont affichés : {{count}} autres participants sont masqués.",
     "payment": "Paiement",
-    "allPayments": "Tous les paiements",
     "state_paid": "Payé",
     "state_partial": "En partie",
     "state_unpaid": "Non payé",
     "state_exempt": "Exempté",
     "exempt": "Exempté",
-    "paymentOf": "Paiement de {{name}}",
     "dueLine": "Montant demandé : {{amount}}",
     "dueLabel": "Montant demandé",
     "dueStandard": "Tarif normal",
@@ -903,7 +933,17 @@
     "paySettled": "Réglé en entier",
     "payOver": "{{amount}} de plus que le montant demandé",
     "feeChangeWarn_one": "Le montant demandé change aussi pour {{count}} participant déjà inscrit au tarif normal, même s’il a déjà payé.",
-    "feeChangeWarn_other": "Le montant demandé change aussi pour les {{count}} participants déjà inscrits au tarif normal, même ceux qui ont déjà payé."
+    "feeChangeWarn_other": "Le montant demandé change aussi pour les {{count}} participants déjà inscrits au tarif normal, même ceux qui ont déjà payé.",
+    "paidAmount": "{{amount}} payés",
+    "showCount_zero": "Aucun résultat",
+    "showCount_one": "Voir {{count}} résultat",
+    "showCount_other": "Voir {{count}} résultats",
+    "markRest_one": "Marquer le dernier",
+    "markRest_other": "Marquer les {{count}} restants",
+    "restPresent_one": "Présent",
+    "restPresent_other": "Présents",
+    "restAbsent_one": "Absent",
+    "restAbsent_other": "Absents"
   },
   "meeting": {
     "title": "Réunions",
@@ -1093,7 +1133,10 @@
     "suggestMisc": "Divers",
     "decisionsSheet": "Suivi des tâches",
     "meetingCol": "Réunion",
-    "errLeader": "Ce chef n’est plus actif ou appartient à une autre section : choisissez-en un autre."
+    "errLeader": "Ce chef n’est plus actif ou appartient à une autre section : choisissez-en un autre.",
+    "showCount_zero": "Aucun résultat",
+    "showCount_one": "Voir {{count}} réunion",
+    "showCount_other": "Voir {{count}} réunions"
   },
   "promotion": {
     "title": "Promotions",
@@ -1182,7 +1225,6 @@
   "leader": {
     "errDuplicate": "Un chef avec le même nom et la même date de naissance existe déjà.",
     "title": "Leadership",
-    "subtitle": "Composition annuelle et suivi des chefs",
     "leadersList": "Chefs",
     "addLeader": "Nouveau chef",
     "editLeader": "Modifier le chef",
@@ -1216,7 +1258,7 @@
     "yearExists": "Cette année existe déjà",
     "addAssignment": "Ajouter une fonction",
     "editAssignment": "Modifier la fonction",
-    "assignmentTitle": "Fonction (ex. Chef des Louveteaux, Secrétaire...)",
+    "assignmentTitle": "Fonction (ex. Chef des Louveteaux, Secrétaire…)",
     "selectLeader": "Choisir le chef",
     "unassigned": "— Sans titulaire —",
     "addAssistant": "Ajouter un adjoint",
@@ -1323,7 +1365,6 @@
     "colPresence": "Présence",
     "colCard": "Carte",
     "colAccount": "Accès",
-    "accountAll": "Avec ou sans accès",
     "accountWith": "Avec un accès",
     "accountWithout": "Sans accès",
     "vacant": "Vacant",
@@ -1338,7 +1379,6 @@
     },
     "noCourse": "Aucun stage",
     "allCourses": "Tous les stages",
-    "showCourse": "Afficher les chefs : {{course}} ({{count}})",
     "totalShort": "{{count}} au total",
     "ledOf": "{{led}} en principal sur {{count}}",
     "ledShort": "{{count}} animée(s)",
@@ -1355,16 +1395,13 @@
     "colService": "Ancienneté",
     "figTraining": "Stages de formation",
     "withAccount": "{{count}} avec un accès",
-    "holdingRole": "{{count}} avec une fonction cette année",
     "vacantCount": "{{count}} sans titulaire",
     "allFilled": "Toutes les fonctions sont pourvues",
     "searchPlaceholder": "Nom, fonction ou téléphone…",
     "allLeaders": "Tous les chefs",
-    "statusActive": "Chefs actifs",
     "statusInactive": "Chefs inactifs",
     "statusBoth": "Actifs et inactifs",
     "inactiveHidden": "Chefs inactifs masqués ({{count}})",
-    "shownOf": "{{shown}} sur {{total}}",
     "monthPresence": "Présences : {{present}} sur {{marked}}",
     "meetingsSince_one": "{{count}} réunion où il était convoqué, sur les 12 derniers mois",
     "meetingsSince_other": "{{count}} réunions où il était convoqué, sur les 12 derniers mois",
@@ -1377,9 +1414,22 @@
     "lateTasks_one": "{{count}} tâche en retard",
     "lateTasks_other": "{{count}} tâches en retard",
     "noActivitiesHint": "Les activités où il est inscrit comme animateur ou aide apparaîtront ici.",
-    "cardManage": "Gérer la liste des matalib"
+    "cardManage": "Gérer la liste des matalib",
+    "assign": "Attribuer"
   },
   "dashboard": {
+    "day": {
+      "title": "Prochain {{day}}, branche par branche",
+      "before": "Avant {{day}}",
+      "subject": "Sujet",
+      "state": "Préparation",
+      "ready": "Prête",
+      "readyCount": "{{ready}} branches prêtes sur {{total}}",
+      "readyShort": "{{ready}} prêtes sur {{total}}",
+      "nothing": "Rien au plan",
+      "choose": "Choisir le sujet",
+      "writePrep": "Rédiger la fiche"
+    },
     "title": "Tableau de bord",
     "season": "Saison {{year}}",
     "yesterday": "Hier",
@@ -1405,6 +1455,7 @@
     "noBranches": "Aucune branche configurée",
     "noData": "—",
     "todo": {
+      "later": "Peut attendre",
       "title": "À traiter",
       "allClear": "Rien ne presse cette semaine.",
       "unmarked": "Présence non confirmée",
@@ -1447,7 +1498,8 @@
       "noDue": "Sans échéance",
       "myDecisionsDone": "Tout est fait",
       "lateDecisions": "Tâches de réunion en retard",
-      "lateDecisionsAll": "Voir les réunions"
+      "lateDecisionsAll": "Voir les réunions",
+      "nothingElse": "Rien d’autre à traiter."
     },
     "agenda": {
       "title": "À venir",
@@ -1494,6 +1546,8 @@
       "present": "Présents : {{count}}"
     },
     "branches": {
+      "seasonShort": "Présence",
+      "lastShort": "Dernière",
       "title": "Branches",
       "branch": "Branche",
       "members": "Membres",
@@ -1533,7 +1587,6 @@
     "noLimit": "Laisser « Âge max » vide = sans limite (ex. Routiers 17+).",
     "allAgesHint": "Branche spéciale ouverte à tous les âges : ses membres y restent, sans promotion. Les francophones ont leur propre section.",
     "hint": "La liste des promotions en attente est recalculée automatiquement après modification.",
-    "members": "membre(s)",
     "leaderMatalib": "Matalib des chefs (carte de progression)",
     "leaderMatalibHint": "Liste des matalib de la branche des chefs, suivie chaque année pour chaque chef. À définir en coordination avec M. Ali.",
     "matlabNumber": "N°",
@@ -1563,14 +1616,26 @@
     "noLeaderMatalibHint": "Ajoutez le premier matlab avec le formulaire ci-dessous.",
     "subtitleAll": "Branches, cotisations, listes du groupe et apparence",
     "summary": {
-      "appearance": "Thème clair ou sombre, langue de l'application",
       "ageRanges": "Noms, âges, matalib et seuil de promotion de chaque branche",
       "evaluations": "Les grilles que les chefs remplissent après une activité, un camp ou une formation",
       "followup": "Nombre d'absences de suite avant l'alerte aux chefs",
       "dues": "Montant mensuel des éléments et des chefs, mois par mois",
       "lookups": "Quartiers, régions et écoles proposés à l'inscription",
       "leaderMatalib": "La liste suivie sur la carte de progression de chaque chef"
-    }
+    },
+    "group": {
+      "me": "Moi",
+      "troop": "Le groupe",
+      "lists": "Listes"
+    },
+    "absencesInRow_one": "{{count}} absence de suite",
+    "absencesInRow_other": "{{count}} absences de suite",
+    "addressCount_one": "{{count}} adresse",
+    "addressCount_other": "{{count}} adresses",
+    "schoolCount_one": "{{count}} école",
+    "schoolCount_other": "{{count}} écoles",
+    "matalibCount_one": "{{count}} matlab",
+    "matalibCount_other": "{{count}} matalib"
   },
   "branch": {
     "pageTitle": "Branches",
@@ -1717,7 +1782,12 @@
     "donations": "Dons",
     "caisse": "Caisse de la branche",
     "caisseOpen": "Voir la caisse",
-    "caisseNotOpen": "pas encore ouverte"
+    "caisseNotOpen": "pas encore ouverte",
+    "count_one": "{{count}} branche",
+    "count_other": "{{count}} branches",
+    "plansValidated": "{{done}}/{{total}} validés",
+    "withoutMembers": "Sans membres",
+    "planAhead": "À venir"
   },
   "auth": {
     "title": "Connexion",
@@ -1941,8 +2011,25 @@
       "alertTitle": "Comptes en écart avec la تشكيلة",
       "alertBody": "{{drift}} avec d'autres فرق, {{other}} liés à un chef hors تشكيلة ou archivé. Un compte aligné suit ensuite la تشكيلة automatiquement."
     },
-    "searchAccounts": "Chercher un compte : nom, identifiant, chef",
-    "searchOnlyInactive": "Aucun compte actif ne correspond. Voir les comptes désactivés ci-dessous."
+    "searchOnlyInactive": "Aucun compte actif ne correspond. Voir les comptes désactivés ci-dessous.",
+    "permRead": "Lecture",
+    "permNone": "Rien",
+    "permAdded": "Ajouté",
+    "permRemoved": "Retiré",
+    "permAddedCount_one": "{{count}} ajouté",
+    "permAddedCount_other": "{{count}} ajoutés",
+    "permRemovedCount_one": "{{count}} retiré",
+    "permRemovedCount_other": "{{count}} retirés",
+    "permChanges_one": "{{count}} changement",
+    "permChanges_other": "{{count}} changements",
+    "reachTitle": "Ce qu'il voit",
+    "accountCount_one": "{{count}} compte",
+    "accountCount_other": "{{count}} comptes",
+    "inactiveCount_one": "{{count}} désactivé",
+    "inactiveCount_other": "{{count}} désactivés",
+    "searchBy": "Nom, identifiant ou chef",
+    "rightsOf_one": "{{count}} droit sur {{total}}",
+    "rightsOf_other": "{{count}} droits sur {{total}}"
   },
   "section": {
     "label": "Section",
@@ -2102,7 +2189,8 @@
       "noFormTitle_course": "Pas de grille d'évaluation pour les formations",
       "noFormTitle_trip": "Pas de grille d'évaluation pour les sorties"
     },
-    "resultsForbidden": "Les résultats sont réservés aux comptes autorisés à les voir."
+    "resultsForbidden": "Les résultats sont réservés aux comptes autorisés à les voir.",
+    "evaluators": "Évaluateurs"
   },
   "notif": {
     "title": "Notifications",
@@ -2225,7 +2313,6 @@
     "filterLate": "En retard",
     "filterOk": "À jour",
     "empty": "Aucun chef actif",
-    "legend": "Touchez un mois pour le marquer payé, touchez encore pour annuler. Vert = payé · rouge = échu non payé · pointillé = pas encore échu (payable d'avance). Cotisation due depuis janvier 2026.",
     "mine": "Ma cotisation",
     "paidIn": "Payé en {{year}}",
     "paidTotal": "{{amount}} au total",
@@ -2237,8 +2324,8 @@
     "unpaidList": "Mois non réglés :",
     "since": "due depuis {{month}}",
     "inactive": "Membre inactif : aucune cotisation n’est plus réclamée.",
-    "memberHint": "Touchez un mois pour le choisir : ce qui est encaissé l’est aujourd’hui, hors activité. Vert = payé · orange = payé en partie · rouge = échu non payé.",
-    "memberLegend": "Touchez un mois pour voir ses paiements. Vert = payé · orange = payé en partie · rouge = échu non payé.",
+    "memberHint": "Touchez un mois pour le choisir : ce qui est encaissé l’est aujourd’hui, hors activité.",
+    "memberLegend": "Touchez un mois pour voir ses paiements.",
     "settleMany": "Régler plusieurs mois",
     "settleOwed_one": "{{count}} mois dû · {{amount}} au total. La somme remplit le plus ancien d’abord.",
     "settleOwed_other": "{{count}} mois dus · {{amount}} au total. La somme remplit le plus ancien d’abord.",
@@ -2258,11 +2345,13 @@
     "owedLine_other": "{{count}} mois dus · {{amount}}",
     "unpayTitle": "Annuler ce paiement ?",
     "unpayBody": "{{month}} : {{amount}} ne comptera plus comme payé.",
-    "unpayAction": "Annuler le paiement"
+    "unpayAction": "Annuler le paiement",
+    "part": "En partie",
+    "tapHint": "Touchez un mois pour le marquer payé, encore une fois pour annuler. Un mois à venir peut être payé d’avance.",
+    "notDue": "Non dû"
   },
   "treasury": {
     "title": "Caisses",
-    "subtitle": "Une caisse pour le groupe et une pour chaque branche : ce qu’il y a, ce qui entre et ce qui sort",
     "balance": "En caisse",
     "income": "Entrées",
     "expenses": "Dépenses",
@@ -2328,7 +2417,6 @@
     "balanceOn": "Solde au {{date}}",
     "openingOn": "Solde au {{date}} :",
     "period": "Période",
-    "periodAll": "Tout",
     "periodMonth": "Ce mois",
     "periodPrev": "Mois précédent",
     "periodYear": "Année scoute",
@@ -2448,7 +2536,9 @@
     "countSaved": "Caisse équilibrée",
     "countUpdated": "Équilibrage modifié",
     "countDeleted": "Équilibrage supprimé",
-    "deleteCountConfirm": "Supprimer cet équilibrage ({{amount}}) ? La caisse reviendra au solde des mouvements."
+    "deleteCountConfirm": "Supprimer cet équilibrage ({{amount}}) ? La caisse reviendra au solde des mouvements.",
+    "sinceOpening": "Depuis l’ouverture",
+    "boxesNotOpen": "Pas ouvertes"
   },
   "push": {
     "tabMine": "Pour moi",
@@ -2906,12 +2996,9 @@
     "tab": "Préparation",
     "notReady": "préparation incomplète",
     "ready": "Prêt",
-    "readinessTitle": "Prêt à partir",
-    "nothingYet": "Aucun membre inscrit ni check-list pour l'instant.",
     "consentMissing_one": "1 autorisation manquante",
     "consentMissing_other": "{{count}} autorisations manquantes",
     "safetyScore": "sécurité {{done}}/{{total}}",
-    "consentCount": "autorisations {{done}}/{{total}}",
     "headcountTitle": "Appel départ / retour",
     "headcountHint": "Touchez chaque participant qui monte dans le car ; les manquants restent, avec le numéro à appeler.",
     "headcountOpen": "Faire l'appel",
@@ -2924,8 +3011,6 @@
     "chipAll": "Tous",
     "chipGroup": "Sous-groupe",
     "headcountShow": "Afficher",
-    "showAll": "Tous ({{count}})",
-    "showMissing": "Manquants ({{count}})",
     "callFor": "Appeler pour {{name}} ({{number}})",
     "checklistTitle": "Check-list sécurité",
     "checklistHint": "Chaque point a un responsable dans l'encadrement ; on garde qui l'a coché et quand.",
@@ -2994,7 +3079,9 @@
     "healthAlerts_zero": "aucune alerte",
     "healthBlank_one": "1 fiche santé vide",
     "healthBlank_other": "{{count}} fiches santé vides",
-    "noAlerts": "Aucune allergie, aucun traitement ni aucune contre-indication enregistrés pour les participants."
+    "noAlerts": "Aucune allergie, aucun traitement ni aucune contre-indication enregistrés pour les participants.",
+    "missingShort": "Manquants",
+    "pickScan": "Choisir un fichier"
   },
   "campFile": {
     "reportVariant": "Rapport à la direction",
@@ -3118,7 +3205,7 @@
   "periodReport": {
     "button": "Rapport périodique",
     "title": "Rapport périodique à la direction",
-    "description": "Un seul rapport pour le mois ou le trimestre : séances, présence, éléments, suivi, camps et finances.",
+    "description": "Un seul rapport pour le mois ou le trimestre : séances, présence, éléments, suivi, camps et finances.",
     "period": "Période",
     "month": "Mois",
     "quarter": "Trimestre",
@@ -3227,7 +3314,6 @@
     "cancelCorrection": "Annuler",
     "correct": "Corriger",
     "docTitle": "Fiche à compléter",
-    "title": "Fiche de {{name}}",
     "intro": "Vérifiez cette fiche scoute : complétez ce qui manque et corrigez ce qui est faux. Chaque modification est vérifiée par le chef avant d’être enregistrée.",
     "who": "Qui remplit ce formulaire ?",
     "whoSelf": "Le jeune lui-même",
@@ -3456,7 +3542,13 @@
     "whoLeaders": "Chefs",
     "noneMissingBodyLeaders": "Aucun chef actif n’a d’information manquante.",
     "recipientSelf": "Le chef",
-    "waMessageLeader": "Bonjour {{name}}, ici {{org}}. Merci de vérifier et compléter ta fiche de chef sur ce court formulaire : {{url}}\nCe lien est personnel et valable jusqu’au {{date}}."
+    "waMessageLeader": "Bonjour {{name}}, ici {{org}}. Merci de vérifier et compléter ta fiche de chef sur ce court formulaire : {{url}}\nCe lien est personnel et valable jusqu’au {{date}}.",
+    "completeOf_one": "{{count}} fiche complète sur {{total}}",
+    "completeOf_other": "{{count}} fiches complètes sur {{total}}",
+    "toSend": "À envoyer",
+    "awaited": "En attente",
+    "missingShort_one": "{{count}} info manquante",
+    "missingShort_other": "{{count}} infos manquantes"
   },
   "activity": {
     "title": "Statistiques d'activité",
@@ -3464,7 +3556,6 @@
     "period": "Période",
     "periodDays_one": "{{count}} jour",
     "periodDays_other": "{{count}} jours",
-    "periodShort": "{{count}} j",
     "periodYear": "1 an",
     "today": "Aujourd'hui",
     "trackingSince": "Suivi de l'activité depuis le {{date}}. Avant cette date, seules la dernière connexion et les modifications enregistrées sont connues.",
@@ -3481,13 +3572,8 @@
     },
     "hits": "Actions",
     "byDay": "Activité par jour",
-    "byDayHint": "Consultations et saisies de tous les comptes, jour par jour. Plus la case est foncée, plus la journée a été active.",
     "ranking": "Classement des comptes",
     "rankingHint": "Du plus actif au moins actif. Touchez un compte pour le détail.",
-    "rowMeta": "{{days}} j. actifs · {{logins}} connexions · {{when}}",
-    "writes_one": "saisie",
-    "writes_other": "saisies",
-    "readsShort": "{{count}} consult.",
     "unusedCount_one": "{{count}} droit inutilisé",
     "unusedCount_other": "{{count}} droits inutilisés",
     "lastActivity": "Dernière activité {{when}}",
@@ -3506,7 +3592,6 @@
     "noActivityTitle": "Aucune activité sur la période",
     "noActivityHint": "Ce compte n'a rien ouvert sur les {{count}} derniers jours.",
     "byArea": "Par fonction",
-    "readsWrites": "{{reads}} consultations · {{writes}} saisies",
     "topActions": "Ce qu'il fait le plus",
     "unusedTitle": "À encourager",
     "unusedHint": "Droits que ce compte détient mais n'a pas utilisés sur les {{count}} derniers jours :",
@@ -3700,7 +3785,19 @@
         "edit": "Date du calendrier modifiée"
       }
     },
-    "editRights": "Modifier les droits de ce compte"
+    "editRights": "Modifier les droits de ce compte",
+    "byWeek": "Activité par semaine",
+    "hitCount_one": "{{n}} action",
+    "hitCount_other": "{{n}} actions",
+    "entryCount_one": "{{n}} saisie",
+    "entryCount_other": "{{n}} saisies",
+    "readCount_one": "{{n}} consultation",
+    "readCount_other": "{{n}} consultations",
+    "dayCount_one": "{{n}} jour actif",
+    "dayCount_other": "{{n}} jours actifs",
+    "loginCount_one": "{{n}} connexion",
+    "loginCount_other": "{{n}} connexions",
+    "chartHint": "Consultations et saisies de tous les comptes"
   },
   "visit": {
     "tab": "Compte-rendu",
@@ -3821,6 +3918,7 @@
       "korite": "Aïd el-Fitr (Korité)",
       "tabaski": "Aïd al-Adha (Tabaski)",
       "maouloud": "Lendemain du Maouloud"
-    }
+    },
+    "hijriMonths": "Début des mois hijri"
   }
 }

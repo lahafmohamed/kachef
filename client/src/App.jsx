@@ -314,7 +314,7 @@ function Shell() {
       <ErrorBoundary key={view || 'all'} page={location.pathname} title={t('error.crashTitle')} body={t('error.crashBody')} retryLabel={t('error.reload')}>
         {/* A page's first visit: the shell stays put and the page area shows the
             skeleton until its chunk is in. Later visits switch straight over. */}
-        <Suspense fallback={<SkeletonPage />}>
+        <Suspense fallback={<SkeletonPage detail={/^\/[a-z-]+\/\d+$/.test(location.pathname)} />}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
             {can('branches.read') && <Route path="/branches" element={<Branches />} />}

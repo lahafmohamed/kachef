@@ -12,8 +12,11 @@ export const toISO = (d) =>
 export const monthStart = (year, month) => new Date(year, month, 1);
 export const monthEnd = (year, month) => new Date(year, month + 1, 0);
 
-/** Short month names in the active language (يناير…, janv.…) */
-export const monthNames = (isAr) =>
+// ar-LB: the Levantine month names (أيلول، تشرين…) the فوج uses everywhere else, Latin digits
+export const dateLocale = (isAr) => (isAr ? 'ar-LB-u-nu-latn' : 'fr-FR');
+
+/** Month names in the active language (أيلول…, sept.…) */
+export const monthNames = (isAr, style = 'short') =>
   Array.from({ length: 12 }, (_, m) =>
-    new Intl.DateTimeFormat(isAr ? 'ar' : 'fr', { month: 'short' }).format(new Date(2000, m, 1))
+    new Intl.DateTimeFormat(dateLocale(isAr), { month: style }).format(new Date(2000, m, 1))
   );

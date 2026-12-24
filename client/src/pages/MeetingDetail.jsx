@@ -1,11 +1,11 @@
 import { displayError } from '../lib/errors';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api, leaderFits } from '../api';
 import { useAuth, usePerms } from '../auth';
 import { useBack, useFetch } from '../hooks';
-import { isFeminine, useSection } from '../section';
+import { useSection } from '../section';
 import {
   DECISION_STATUSES,
   attendanceCounts,
@@ -25,34 +25,43 @@ import { personMatches } from '../lib/nameSearch';
 import DatePicker from '../components/DatePicker';
 import ExportPdfButton from '../components/ExportPdfButton';
 import MeetingFormDialog, { ERRORS, PersonField, personBody } from '../components/MeetingForm';
-import { DecisionCheck, DecisionMeta, MeetingKindBadge, attendanceLine } from '../components/MeetingParts';
+import { DecisionCheck, DecisionMeta, attendanceLine } from '../components/MeetingParts';
 import SearchInput from '../components/SearchInput';
 import {
+  AddLine,
   Avatar,
-  Badge,
   Button,
   Card,
-  CardContent,
   CardHeader,
   CardTitle,
   cn,
+  DetailHeader,
+  DetailSheet,
   Dialog,
   EmptyState,
+  ENTRY_LINE,
+  ENTRY_TAP,
   ErrorState,
+  HeaderAction,
+  IconTile,
   Input,
+  ITEM_LINE,
   Label,
+  MetaParts,
   SegmentedControl,
+  Sep,
+  Skeleton,
   SkeletonPage,
   Textarea,
   useConfirm,
   useToast,
+  IconArrow,
   IconBack,
   IconCalendar,
   IconCheckAll,
-  IconClock,
   IconInbox,
+  IconMessages,
   IconPencil,
-  IconPin,
   IconPlus,
   IconWhatsApp,
   IconTrash,
@@ -64,88 +73,109 @@ import {
 const stampDate = (v) => (v ? fmtDate(v.slice(0, 10)) : '');
 
 const STATUSES = [
-  { value: 'present', key: 'session.present', tone: 'success' },
+  { value: 'present', key: 'session.present', tone: 'primary' },
   { value: 'absent', key: 'session.absent', tone: 'destructive-soft' },
   { value: 'excused', key: 'session.excused', tone: 'warning-soft' },
 ];
 
-// The groups of the attendance card, in the order the minutes list them
-const GROUPS = [
-  { key: 'present', label: 'meeting.groupPresent', dot: 'bg-success' },
-  { key: 'excused', label: 'meeting.groupExcused', dot: 'bg-warning' },
-  { key: 'absent', label: 'meeting.groupAbsent', dot: 'bg-destructive' },
-  { key: 'guests', label: 'meeting.groupGuests', dot: 'bg-info' },
+// Under the faces of who came, by name only, in the order the minutes list them
+const OTHERS = [
+  { key: 'excused', label: 'meeting.groupExcused' },
+  { key: 'absent', label: 'meeting.groupAbsent' },
+  { key: 'guests', label: 'meeting.groupGuests' },
 ];
 
-/** A dashed «add» line closing a list: the next point goes where the eye already is */
-function AddRow({ onClick, children }) {
+// What the secretary wrote, in its own direction: an Arabic paragraph runs right to left on the
+// French page too, but no wider than its text, so a short one stays under its title
+const WRITTEN = 'w-fit max-w-prose whitespace-pre-wrap text-[0.9375rem] leading-relaxed [overflow-wrap:anywhere]';
+
+/** The next meeting, on the closing card: its day, and under it what can be done about it */
+function NextDate({ iso, lng, children }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="focus-ring flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-border px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground"
-    >
-      <IconPlus />
-      {children}
-    </button>
+    <>
+      <IconTile>
+        <IconCalendar />
+      </IconTile>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium leading-snug">{fmtLongDate(iso, lng)}</span>
+        <span className="mt-0.5 block text-[0.8125rem] leading-snug text-muted-foreground">{children}</span>
+      </span>
+    </>
   );
 }
+
+// The points, the decisions and the line that adds one share their column of text
+const WRITTEN_LINES = '[--line-start:4.375rem] sm:[--line-start:4.625rem]';
 
 /* ============================================================
    الحضور
    ============================================================ */
 
-function AttendanceCard({ m, t, canEdit, onEdit }) {
-  const c = attendanceCounts(m.attendees);
+function AttendanceCard({ m, t, upcoming, canEdit, onEdit, className }) {
   const groups = attendeesByStatus(m.attendees);
   const taken = m.attendees.length > 0;
   return (
-    <Card>
-      {/* Not taken yet: the line under the title says so, and the button follows it on a
-          phone, as the counts do once it is taken — no card body left holding one sentence */}
-      <CardHeader className={cn('gap-3 sm:flex-row sm:items-center sm:justify-between', !taken && 'pb-4 sm:pb-5')}>
+    <Card className={className}>
+      <CardHeader className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
           <CardTitle>{t('meeting.attendance')}</CardTitle>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {taken ? attendanceLine(c, t, m.section).join(' · ') : t('meeting.attendanceEmpty')}
+          <p className="mt-0.5 text-[0.8125rem] leading-snug tabular-nums text-muted-foreground">
+            {taken ? (
+              <MetaParts parts={attendanceLine(attendanceCounts(m.attendees), t, m.section)} />
+            ) : (
+              t('meeting.attendanceEmpty')
+            )}
           </p>
         </div>
-        {canEdit && (
-          <Button size="sm" variant={taken ? 'outline' : 'brand'} onClick={onEdit} className="w-full sm:w-auto">
-            <IconUserCheck />
-            {t(taken ? 'meeting.editAttendance' : 'meeting.takeAttendance')}
-          </Button>
-        )}
+        {canEdit &&
+          (taken ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onEdit}
+              aria-label={t('meeting.editAttendance')}
+              title={t('meeting.editAttendance')}
+              className="-my-2 -me-2.5 shrink-0 text-muted-foreground"
+            >
+              <IconPencil />
+            </Button>
+          ) : (
+            // Before the day there is nobody to mark yet: the button waits in white
+            <Button size="sm" variant={upcoming ? 'outline' : 'default'} onClick={onEdit} className="max-sm:w-full">
+              <IconUserCheck />
+              {t('meeting.takeAttendance')}
+            </Button>
+          ))}
       </CardHeader>
-      {taken && (
-        <CardContent>
-          <div className="space-y-4">
-            {GROUPS.filter((g) => groups[g.key].length > 0).map((g) => (
-              <div key={g.key}>
-                <p className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
-                  <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', g.dot)} />
-                  {gendered(t, g.label, m.section)}
-                  <span className="tabular-nums">{groups[g.key].length}</span>
-                </p>
-                <ul className="flex flex-wrap gap-1.5">
-                  {groups[g.key].map((a) => (
-                    <li
-                      key={a.id}
-                      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-card py-1 pe-3 ps-1 text-sm"
-                    >
-                      <Avatar
-                        photo={a.photo}
-                        name={a.first_name ? avatarName(a) : a.name}
-                        className="h-6 w-6 text-[0.6875rem]"
-                      />
-                      <bdi className="truncate">{a.name}</bdi>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </CardContent>
+      {groups.present.length > 0 && (
+        <ul
+          aria-label={gendered(t, 'meeting.groupPresent', m.section)}
+          className="no-scrollbar relative flex overflow-x-auto px-2.5 pb-3 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] sm:overflow-visible sm:px-3.5"
+        >
+          {groups.present.map((a) => (
+            <li key={a.id} className="flex w-21 shrink-0 flex-col items-center gap-1.5 px-1 py-1.5 text-center sm:w-auto">
+              <Avatar photo={a.photo} name={a.first_name ? avatarName(a) : a.name} className="size-13" />
+              <bdi className="block w-full text-[0.8125rem] font-medium leading-snug [overflow-wrap:anywhere]">{a.name}</bdi>
+            </li>
+          ))}
+        </ul>
+      )}
+      {OTHERS.some((g) => groups[g.key].length > 0) && (
+        <dl className="space-y-1.5 px-4 pb-4 text-[0.9375rem] leading-relaxed sm:px-5 sm:pb-5 sm:text-sm sm:leading-relaxed">
+          {OTHERS.filter((g) => groups[g.key].length > 0).map((g) => (
+            <div key={g.key}>
+              <dt className="inline text-muted-foreground">{gendered(t, g.label, m.section)}</dt>{' '}
+              <dd className="inline">
+                {groups[g.key].map((a, i) => (
+                  <Fragment key={a.id}>
+                    {i > 0 && t('member.listSep')}
+                    <bdi className={a.name.length <= 24 ? 'whitespace-nowrap' : undefined}>{a.name}</bdi>
+                  </Fragment>
+                ))}
+              </dd>
+            </div>
+          ))}
+        </dl>
       )}
     </Card>
   );
@@ -228,9 +258,11 @@ function AttendanceDialog({ m, open, onClose, onSaved, leaders, leadersState, t 
       size="lg"
       autoFocus={false}
       footer={
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">{attendanceLine(c, t, m.section).join(' · ')}</p>
-          <div className="ms-auto flex gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+          <p className="text-[0.8125rem] leading-snug tabular-nums text-muted-foreground">
+            <MetaParts parts={attendanceLine(c, t, m.section)} />
+          </p>
+          <div className="ms-auto grid grid-cols-2 gap-2 max-sm:w-full sm:flex">
             <Button variant="outline" onClick={onClose}>
               {t('common.cancel')}
             </Button>
@@ -251,8 +283,8 @@ function AttendanceDialog({ m, open, onClose, onSaved, leaders, leadersState, t 
         </div>
 
         {narrowed && (
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
-            <span className="text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span className="text-[0.8125rem] text-muted-foreground">
               {showAll
                 ? null
                 : t('meeting.branchLeadersOnly', { branches: meetingScope(m, i18n.language, t) })}
@@ -268,19 +300,27 @@ function AttendanceDialog({ m, open, onClose, onSaved, leaders, leadersState, t 
           <ErrorState message={t('error.loadFailed')} onRetry={leadersState.reload} retryLabel={t('error.retry')} />
         ) : leadersPending ? (
           <div className="space-y-2" aria-busy="true">
-            <div className="skeleton h-11 rounded-md" />
-            <div className="skeleton h-11 rounded-md" />
-            <div className="skeleton h-11 rounded-md" />
+            <Skeleton className="h-12 rounded-xl" />
+            <Skeleton className="h-12 rounded-xl" />
+            <Skeleton className="h-12 rounded-xl" />
           </div>
         ) : pool.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t('meeting.noLeaders')}</p>
         ) : (
-          <ul className="divide-y divide-border rounded-xl border border-border">
+          <ul className="divide-y divide-border">
             {shown.map((l) => (
-              <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
-                <Avatar photo={l.photo} name={`${l.first_name} ${l.last_name}`} className="h-8 w-8" />
-                <span className={cn('min-w-32 flex-1 text-sm font-medium', !marks[l.id] && 'text-muted-foreground')}>
-                  {memberName(l)}
+              <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
+                {/* The face lights up when its قائد is here, as on the call of a نشاط */}
+                <Avatar
+                  photo={l.photo}
+                  name={`${l.first_name} ${l.last_name}`}
+                  className={cn(
+                    'transition-[background-color,color,filter] duration-200',
+                    marks[l.id] !== 'present' && (l.photo ? 'opacity-70 grayscale' : 'bg-field text-muted-foreground')
+                  )}
+                />
+                <span className="min-w-32 flex-1 text-[1.0625rem] leading-snug font-medium [overflow-wrap:anywhere] sm:text-[0.9375rem]">
+                  <bdi>{memberName(l)}</bdi>
                 </span>
                 <SegmentedControl
                   size="sm"
@@ -312,17 +352,16 @@ function AttendanceDialog({ m, open, onClose, onSaved, leaders, leadersState, t 
             </Button>
           </form>
           {guests.length > 0 && (
-            <ul className="flex flex-wrap gap-1.5">
+            <ul className="divide-y divide-border">
               {guests.map((g, i) => (
-                <li
-                  key={`${g}-${i}`}
-                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-card py-0.5 pe-0.5 ps-3 text-sm"
-                >
-                  <span className="truncate">{g}</span>
+                <li key={`${g}-${i}`} className="flex min-h-13 items-center gap-2 py-1">
+                  <span className="min-w-0 flex-1 text-[1.0625rem] leading-snug font-medium [overflow-wrap:anywhere] sm:text-[0.9375rem]">
+                    <bdi>{g}</bdi>
+                  </span>
                   <Button
                     variant="ghost"
-                    size="icon-sm"
-                    className="h-11 w-11 rounded-full sm:h-7 sm:w-7"
+                    size="icon"
+                    className="-me-2 shrink-0 text-muted-foreground"
                     aria-label={`${t('common.delete')} — ${g}`}
                     onClick={() => setGuests((list) => list.filter((_, j) => j !== i))}
                   >
@@ -344,73 +383,75 @@ function AttendanceDialog({ m, open, onClose, onSaved, leaders, leadersState, t 
 
 function AgendaCard({ m, t, canEdit, onAdd, onEdit }) {
   return (
-    <Card>
-      <CardHeader>
+    <Card className="overflow-hidden pb-2">
+      <CardHeader className="pb-1.5 sm:pb-1.5">
         <CardTitle>
           {t('meeting.agenda')}
           {m.items.length > 0 && <span className="ms-2 font-normal tabular-nums text-muted-foreground">{m.items.length}</span>}
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-3">
-        {m.items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t('meeting.agendaEmpty')}</p>
-        ) : (
-          <ol className="space-y-4">
-            {m.items.map((it, i) => (
-              <li key={it.id} className="flex gap-3">
-                <span
-                  aria-hidden="true"
-                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary-soft text-sm font-semibold tabular-nums text-primary"
-                >
-                  {i + 1}
-                </span>
-                <div className="min-w-0 flex-1">
-                  {/* The pencil keeps its 44px but not the row's height (-my): what was said sits
-                      right under its point, not halfway to the next one. Its column (-me) is the
-                      decisions' pencils' column. */}
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="pt-0.5 font-semibold [overflow-wrap:anywhere]">
-                      <span className="sr-only">{i + 1}. </span>
-                      <bdi>{userText(it.title)}</bdi>
-                    </h3>
-                    {canEdit && (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        onClick={() => onEdit(it)}
-                        aria-label={`${t('common.edit')} — ${it.title}`}
-                        className="-my-2 -me-2.5 shrink-0 text-muted-foreground sm:-my-0.5 sm:-me-1.5"
-                      >
-                        <IconPencil />
-                      </Button>
-                    )}
-                  </div>
-                  {it.discussion ? (
-                    <p
-                      dir="auto"
-                      className="mt-1.5 whitespace-pre-wrap text-start text-sm leading-relaxed [overflow-wrap:anywhere]"
-                    >
-                      {userText(it.discussion)}
-                    </p>
-                  ) : canEdit ? (
-                    // 44px to tap on a phone through the ::before, without the gap a min-height opened
-                    <button
-                      type="button"
+      {m.items.length === 0 && <p className="px-4 pb-2 text-sm text-muted-foreground sm:px-5">{t('meeting.agendaEmpty')}</p>}
+      <ol className={WRITTEN_LINES}>
+        {m.items.map((it, i) => (
+          <li
+            key={it.id}
+            className={cn(
+              ITEM_LINE,
+              'flex items-start gap-3 px-4 py-3 sm:px-5',
+              canEdit && !it.discussion && 'transition-colors hover:bg-accent/40'
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className="w-10.5 shrink-0 text-center text-[1.0625rem] leading-snug font-semibold tabular-nums text-muted-foreground sm:text-[0.9375rem]"
+            >
+              {i + 1}
+            </span>
+            <div className="min-w-0 flex-1">
+              {/* The pencil keeps its 44px but not the row's height (-my): what was said sits
+                  right under its point. Its column (-me) is the decisions' pencils' column. */}
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="text-[1.0625rem] leading-snug font-medium [overflow-wrap:anywhere] sm:text-[0.9375rem]">
+                  <span className="sr-only">{i + 1}. </span>
+                  <bdi>{userText(it.title)}</bdi>
+                </h3>
+                {canEdit &&
+                  (it.discussion ? (
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
                       onClick={() => onEdit(it)}
-                      className="focus-ring relative -mx-1 mt-1.5 rounded px-1 text-start text-sm text-muted-foreground underline-offset-4 before:absolute before:inset-x-0 before:-inset-y-3 before:content-[''] hover:text-primary hover:underline sm:before:content-none"
+                      aria-label={`${t('common.edit')} — ${it.title}`}
+                      className="-my-2.5 -me-2.5 shrink-0 text-muted-foreground sm:-my-1.5 sm:-me-1.5"
                     >
-                      {t('meeting.writeDiscussion')}
-                    </button>
+                      <IconPencil />
+                    </Button>
                   ) : (
-                    <p className="mt-1.5 text-sm text-muted-foreground">{t('meeting.noDiscussion')}</p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ol>
-        )}
-        {canEdit && <AddRow onClick={onAdd}>{t('meeting.addItem')}</AddRow>}
-      </CardContent>
+                    <IconPencil className="me-1 mt-1 shrink-0 text-muted-foreground sm:me-0.5 sm:mt-0.5" />
+                  ))}
+              </div>
+              {it.discussion ? (
+                <p dir="auto" className={cn(WRITTEN, 'mt-1.5')}>
+                  {userText(it.discussion)}
+                </p>
+              ) : canEdit ? (
+                // The whole line writes the note: in the meeting, a thumb does not aim
+                <button
+                  type="button"
+                  onClick={() => onEdit(it)}
+                  aria-label={`${t('meeting.writeDiscussion')} — ${it.title}`}
+                  className="focus-ring mt-0.5 block cursor-pointer rounded text-start text-[0.8125rem] leading-snug text-muted-foreground after:absolute after:inset-0 after:content-[''] hover:text-primary"
+                >
+                  {t('meeting.writeDiscussion')}
+                </button>
+              ) : (
+                <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">{t('meeting.noDiscussion')}</p>
+              )}
+            </div>
+          </li>
+        ))}
+        {canEdit && <AddLine onClick={onAdd}>{t('meeting.addItem')}</AddLine>}
+      </ol>
     </Card>
   );
 }
@@ -481,16 +522,14 @@ function ItemDialog({ m, item, open, onClose, onSaved, t }) {
               {error}
             </p>
           )}
-          <div className="flex items-center justify-between gap-2">
-            {item ? (
-              <Button variant="destructive-ghost" onClick={remove} aria-label={t('meeting.removeItem')} className="px-2.5 sm:px-3">
+          <div className="flex items-center gap-2">
+            {item && (
+              <Button variant="destructive-ghost" onClick={remove} aria-label={t('meeting.removeItem')} className="-ms-2 max-sm:px-3">
                 <IconTrash />
                 <span className="max-sm:sr-only">{t('common.delete')}</span>
               </Button>
-            ) : (
-              <span />
             )}
-            <div className="flex gap-2">
+            <div className="ms-auto grid grid-cols-2 gap-2 max-sm:flex-1 sm:flex">
               <Button variant="outline" onClick={onClose}>
                 {t('common.cancel')}
               </Button>
@@ -527,7 +566,7 @@ function ItemDialog({ m, item, open, onClose, onSaved, t }) {
             value={form.discussion}
             onChange={(e) => setForm((f) => ({ ...f, discussion: e.target.value }))}
           />
-          <p className="text-xs text-muted-foreground">{t('meeting.discussionHint')}</p>
+          <p className="text-[0.8125rem] leading-snug text-muted-foreground">{t('meeting.discussionHint')}</p>
         </div>
       </form>
     </Dialog>
@@ -547,25 +586,26 @@ function ItemDialog({ m, item, open, onClose, onSaved, t }) {
  */
 function DecisionItem({ d, t, today, number, canEdit, canFollow, busy, onToggle, onEdit }) {
   return (
-    // Tick, first line and pencil share one centre line: 26px down on a phone (44px
-    // targets), 22px on a pointer screen
-    <li className="flex items-start gap-1.5 py-1">
-      <DecisionCheck
-        status={d.status}
-        busy={busy}
-        onToggle={canFollow(d) ? () => onToggle(d) : null}
-        label={t(d.status === 'done' ? 'meeting.markOpen' : 'meeting.markDone', { text: d.text })}
-      />
-      <div className="min-w-0 flex-1 pb-2 pt-3 sm:pt-2">
+    // Tick, first line and pencil share one centre line: 22px down on a phone (44px
+    // targets), 18px on a pointer screen
+    <li className={cn(ITEM_LINE, 'flex items-start gap-3 px-4 py-1 sm:px-5')}>
+      <span className="-mx-px flex w-11 shrink-0 justify-center sm:mx-0 sm:w-10.5">
+        <DecisionCheck
+          status={d.status}
+          busy={busy}
+          onToggle={canFollow(d) ? () => onToggle(d) : null}
+          label={t(d.status === 'done' ? 'meeting.markOpen' : 'meeting.markDone', { text: d.text })}
+        />
+      </span>
+      <div className="min-w-0 flex-1 pt-2.5 pb-2 sm:pt-2">
         <p
           className={cn(
-            'text-sm font-medium [overflow-wrap:anywhere]',
-            d.status !== 'open' && 'text-muted-foreground',
-            d.status === 'dropped' && 'line-through'
+            'text-[1.0625rem] leading-snug font-medium [overflow-wrap:anywhere] sm:text-[0.9375rem]',
+            d.status !== 'open' && 'text-muted-foreground'
           )}
         >
           {number && <span className="me-1.5 tabular-nums text-muted-foreground">{number}.</span>}
-          <bdi>{userText(d.text)}</bdi>
+          <bdi className={cn(d.status === 'dropped' && 'line-through')}>{userText(d.text)}</bdi>
         </p>
         <DecisionMeta d={d} t={t} today={today} />
       </div>
@@ -575,7 +615,7 @@ function DecisionItem({ d, t, today, number, canEdit, canFollow, busy, onToggle,
           size="icon-sm"
           onClick={() => onEdit(d)}
           aria-label={`${t('common.edit')} — ${d.text}`}
-          className="shrink-0 text-muted-foreground sm:mt-0.5"
+          className="-me-2.5 shrink-0 text-muted-foreground sm:-me-1.5"
         >
           <IconPencil />
         </Button>
@@ -598,45 +638,42 @@ function FollowupsCard({ m, t, today, canFollow, busy, onToggle }) {
     groups.at(-1).rows.push(d);
   }
   return (
-    <Card>
-      <CardHeader>
+    <Card className="overflow-hidden pb-2">
+      <CardHeader className="pb-1.5 sm:pb-1.5">
         <CardTitle>
           {t('meeting.followups')}
           <span className="ms-2 font-normal tabular-nums text-muted-foreground">{m.followups.length}</span>
         </CardTitle>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-[0.8125rem] leading-snug text-muted-foreground">
           {left ? t('meeting.followupsLeft', { count: left }) : t('meeting.followupsAllDone')}
         </p>
       </CardHeader>
-      <CardContent className="space-y-4">
-        {groups.map((g) => (
-          <section key={g.id} aria-label={t('meeting.fromMeeting', { date: fmtDate(g.date), title: g.title })}>
-            {/* A link to that meeting: 44px to tap on a phone */}
-            <Link
-              to={`/meetings/${g.id}`}
-              className="focus-ring flex min-h-11 w-fit max-w-full items-center rounded text-xs font-medium text-muted-foreground hover:text-primary hover:underline sm:min-h-0"
-            >
-              <span>
-                <span className="tabular-nums">{fmtDate(g.date)}</span> · <bdi>{userText(g.title)}</bdi>
-              </span>
-            </Link>
-            {/* -mx: the ticks line up with the card's title, the pencils with the agenda's */}
-            <ul className="-mx-2.5 divide-y divide-border sm:-mx-1.5 sm:mt-1">
-              {g.rows.map((d) => (
-                <DecisionItem
-                  key={d.id}
-                  d={d}
-                  t={t}
-                  today={today}
-                  canFollow={canFollow}
-                  busy={busy === d.id}
-                  onToggle={onToggle}
-                />
-              ))}
-            </ul>
-          </section>
-        ))}
-      </CardContent>
+      {groups.map((g) => (
+        <section key={g.id} aria-label={t('meeting.fromMeeting', { date: fmtDate(g.date), title: g.title })}>
+          {/* A link to that meeting: 44px to tap on a phone */}
+          <Link
+            to={`/meetings/${g.id}`}
+            className="focus-ring mx-4 flex min-h-11 w-fit items-center rounded text-[0.8125rem] font-medium text-muted-foreground transition-colors hover:text-primary sm:mx-5 sm:min-h-8"
+          >
+            <span>
+              <span className="tabular-nums">{fmtDate(g.date)}</span><Sep /><bdi>{userText(g.title)}</bdi>
+            </span>
+          </Link>
+          <ul className={WRITTEN_LINES}>
+            {g.rows.map((d) => (
+              <DecisionItem
+                key={d.id}
+                d={d}
+                t={t}
+                today={today}
+                canFollow={canFollow}
+                busy={busy === d.id}
+                onToggle={onToggle}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
     </Card>
   );
 }
@@ -644,52 +681,44 @@ function FollowupsCard({ m, t, today, canFollow, busy, onToggle }) {
 function DecisionsCard({ m, t, today, canEdit, canFollow, busy, onToggle, onAdd, onEdit }) {
   const c = decisionCounts(m.decisions, today);
   return (
-    <Card>
-      <CardHeader>
+    <Card className="overflow-hidden pb-2">
+      <CardHeader className="pb-1.5 sm:pb-1.5">
         <CardTitle>
           {t('meeting.decisions')}
           {c.total > 0 && <span className="ms-2 font-normal tabular-nums text-muted-foreground">{c.total}</span>}
         </CardTitle>
         {c.total > 0 && (
-          <p className="text-sm text-muted-foreground">
-            {[
-              c.done > 0 && t('meeting.doneCount', { count: c.done }),
-              c.open > 0 && t('meeting.openCount', { count: c.open }),
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-            {c.overdue > 0 && (
-              <span className="font-medium text-destructive">
-                {' · '}
-                {t('meeting.overdueCount', { count: c.overdue })}
-              </span>
-            )}
+          <p className="text-[0.8125rem] leading-snug tabular-nums text-muted-foreground">
+            <MetaParts
+              parts={[
+                c.done > 0 && t('meeting.doneCount', { count: c.done }),
+                c.open > 0 && t('meeting.openCount', { count: c.open }),
+                c.overdue > 0 && (
+                  <span className="font-semibold text-destructive">{t('meeting.overdueCount', { count: c.overdue })}</span>
+                ),
+              ]}
+            />
           </p>
         )}
       </CardHeader>
-      <CardContent className="space-y-3">
-        {m.decisions.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t('meeting.decisionsEmpty')}</p>
-        ) : (
-          <ol className="-mx-2.5 divide-y divide-border sm:-mx-1.5">
-            {m.decisions.map((d, i) => (
-              <DecisionItem
-                key={d.id}
-                d={d}
-                t={t}
-                today={today}
-                number={i + 1}
-                canEdit={canEdit}
-                canFollow={canFollow}
-                busy={busy === d.id}
-                onToggle={onToggle}
-                onEdit={onEdit}
-              />
-            ))}
-          </ol>
-        )}
-        {canEdit && <AddRow onClick={onAdd}>{t('meeting.addDecision')}</AddRow>}
-      </CardContent>
+      {m.decisions.length === 0 && <p className="px-4 pb-2 text-sm text-muted-foreground sm:px-5">{t('meeting.decisionsEmpty')}</p>}
+      <ol className={WRITTEN_LINES}>
+        {m.decisions.map((d, i) => (
+          <DecisionItem
+            key={d.id}
+            d={d}
+            t={t}
+            today={today}
+            number={i + 1}
+            canEdit={canEdit}
+            canFollow={canFollow}
+            busy={busy === d.id}
+            onToggle={onToggle}
+            onEdit={onEdit}
+          />
+        ))}
+        {canEdit && <AddLine onClick={onAdd}>{t('meeting.addDecision')}</AddLine>}
+      </ol>
     </Card>
   );
 }
@@ -768,21 +797,19 @@ function DecisionDialog({ m, decision, open, onClose, onSaved, leaders, t }) {
               {error}
             </p>
           )}
-          <div className="flex items-center justify-between gap-2">
-            {decision ? (
+          <div className="flex items-center gap-2">
+            {decision && (
               <Button
                 variant="destructive-ghost"
                 onClick={remove}
                 aria-label={t('meeting.removeDecision')}
-                className="px-2.5 sm:px-3"
+                className="-ms-2 max-sm:px-3"
               >
                 <IconTrash />
                 <span className="max-sm:sr-only">{t('common.delete')}</span>
               </Button>
-            ) : (
-              <span />
             )}
-            <div className="flex gap-2">
+            <div className="ms-auto grid grid-cols-2 gap-2 max-sm:flex-1 sm:flex">
               <Button variant="outline" onClick={onClose}>
                 {t('common.cancel')}
               </Button>
@@ -808,7 +835,7 @@ function DecisionDialog({ m, decision, open, onClose, onSaved, leaders, t }) {
             onChange={(e) => setForm((f) => ({ ...f, text: e.target.value }))}
           />
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="dc_owner">{t('meeting.owner')}</Label>
             <PersonField
@@ -834,7 +861,7 @@ function DecisionDialog({ m, decision, open, onClose, onSaved, leaders, t }) {
               options={DECISION_STATUSES.map((s) => ({
                 value: s,
                 label: t(`meeting.status_${s}`),
-                tone: s === 'done' ? 'success' : s === 'dropped' ? 'warning-soft' : 'default',
+                tone: s === 'done' ? 'primary' : s === 'dropped' ? 'warning-soft' : 'default',
               }))}
               className="flex w-full"
             />
@@ -883,24 +910,20 @@ export default function MeetingDetail() {
   const [decisionDialog, setDecisionDialog] = useState(null);
   const [busy, setBusy] = useState(null);
 
-  const backButton = (
-    <Button variant="ghost" size="sm" onClick={back} className="-ms-2">
-      <IconBack className="rtl:rotate-180" />
-      {t('common.back')}
-    </Button>
-  );
-
-  if (loading) return <SkeletonPage rows={4} />;
+  if (loading) return <SkeletonPage detail rows={4} />;
   // The way back stays above the error: an installed app has no browser «back» to fall
   // back on. Minutes deleted since the link was shared, or out of this account's reach,
   // say so — «check your connection» and a retry would send the reader nowhere.
   if (error)
     return (
       <div className="space-y-4">
-        <div className="flex">{backButton}</div>
+        <Button variant="ghost" size="sm" onClick={back} className="-ms-2">
+          <IconBack className="rtl:rotate-180" />
+          {t('meeting.title')}
+        </Button>
         {/* The server's answers for minutes that are not there to show (404 / 403): no retry helps */}
         {errorStatus === 404 || errorStatus === 403 ? (
-          <EmptyState icon={<IconInbox className="h-6 w-6" />} title={t('error.notFoundTitle')}>
+          <EmptyState icon={<IconInbox className="h-6 w-6" />} title={t('error.notFoundTitle')} headingAs="h1">
             {t('error.notFoundBody')}
           </EmptyState>
         ) : (
@@ -911,6 +934,8 @@ export default function MeetingDetail() {
 
   const today = new Date().toISOString().slice(0, 10);
   const time = timeRange(m);
+  // Upcoming: the convocation; held: what was decided — for the WhatsApp group
+  const shareLabel = t(m.date >= today && !m.decisions.length ? 'meeting.convene' : 'meeting.share');
 
   async function removeMeeting() {
     if (
@@ -975,196 +1000,172 @@ export default function MeetingDetail() {
     m.chair && [gendered(t, 'meeting.chair', m.section), m.chair],
     m.secretary && [gendered(t, 'meeting.secretary', m.section), m.secretary],
   ].filter(Boolean);
+  const ink = (text) => <span className="font-medium text-foreground">{text}</span>;
+  // The cards of the first column: on a wide screen the presence runs beside them all
+  const rows = 2 + (m.followups.length > 0) + !!(m.notes || m.next_date || canEdit);
 
   return (
-    <div className="space-y-4">
-      {/* Same bar as an activity's: icon-only actions on phones */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {backButton}
-        <div className="flex items-center gap-2">
-          {/* Upcoming: the convocation; held: what was decided — for the WhatsApp group */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={share}
-            aria-label={t(m.date >= today && !m.decisions.length ? 'meeting.convene' : 'meeting.share')}
-            className="w-11 px-0 sm:w-auto sm:px-3"
-          >
-            <IconWhatsApp className="h-4 w-4" />
-            <span className="sr-only sm:not-sr-only">
-              {t(m.date >= today && !m.decisions.length ? 'meeting.convene' : 'meeting.share')}
-            </span>
-          </Button>
-          <ExportPdfButton kind="meeting" id={m.id} compact />
-          {canEdit && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setEditing(true)}
-              aria-label={t('common.edit')}
-              className="w-11 px-0 sm:w-auto sm:px-3"
-            >
-              <IconPencil />
-              <span className="sr-only sm:not-sr-only">{t('common.edit')}</span>
-            </Button>
-          )}
-          {canDelete && (
-            <Button
-              variant="destructive-ghost"
-              size="sm"
-              onClick={removeMeeting}
-              aria-label={t('common.delete')}
-              className="w-11 px-0 sm:w-auto sm:px-3"
-            >
-              <IconTrash />
-              <span className="sr-only sm:not-sr-only">{t('common.delete')}</span>
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* ---------- En-tête du compte rendu ---------- */}
-      <Card className="overflow-hidden">
-        <div className="h-1.5 bg-primary" />
-        <CardContent className="space-y-3 p-4 sm:p-5">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('meeting.minutes')}</p>
-          <div className="space-y-1.5">
-            <h1 className="text-xl font-bold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">
-              <bdi>{userText(m.title)}</bdi>
-            </h1>
-            {m.purpose && (
-              <p
-                dir="auto"
-                className="whitespace-pre-wrap text-start text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere] sm:text-base"
+    <div className="space-y-5">
+      <DetailHeader
+        backLabel={t('common.back')}
+        onBack={back}
+        actions={
+          <>
+            <HeaderAction icon={<IconWhatsApp />} label={shareLabel} onClick={share} />
+            <ExportPdfButton kind="meeting" id={m.id} compact />
+            {canEdit && <HeaderAction icon={<IconPencil />} label={t('common.edit')} onClick={() => setEditing(true)} />}
+            {canDelete && (
+              <Button
+                variant="destructive-ghost"
+                size="icon"
+                onClick={removeMeeting}
+                aria-label={t('common.delete')}
+                title={t('common.delete')}
+                className="sm:size-10"
               >
-                {userText(m.purpose)}
-              </p>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <MeetingKindBadge kind={m.kind} t={t} />
-            {m.branches.length > 0 ? (
-              m.branches.map((b) => (
-                <Badge key={b.id} variant="outline">
-                  {branchName(b, lng)}
-                </Badge>
-              ))
-            ) : (
-              <Badge variant="outline">{t('meeting.wholeGroup')}</Badge>
-            )}
-            {!section && <Badge variant={isFeminine(m.section) ? 'info' : 'outline'}>{t(`section.${m.section}`)}</Badge>}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm">
-            <span className="flex items-center gap-1.5">
-              <IconCalendar className="h-4 w-4 text-muted-foreground" />
-              {fmtLongDate(m.date, lng)}
-            </span>
-            {time && (
-              <span className="flex items-center gap-1.5 tabular-nums">
-                <IconClock className="h-4 w-4 text-muted-foreground" />
-                {/* No ltr island, as for date ranges: in Arabic the start reads first, on the right */}
-                {time}
-              </span>
-            )}
-            {m.place && (
-              <span className="flex items-center gap-1.5">
-                <IconPin className="h-4 w-4 text-muted-foreground" />
-                <bdi>{m.place}</bdi>
-              </span>
-            )}
-          </div>
-          {people.length > 0 && (
-            <dl className="grid grid-cols-1 gap-x-6 gap-y-2 border-t border-border pt-3 text-sm sm:grid-cols-2">
-              {people.map(([label, name]) => (
-                <div key={label} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="font-medium [overflow-wrap:anywhere]">
-                    <bdi>{name}</bdi>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
-        </CardContent>
-      </Card>
-
-      <AttendanceCard m={m} t={t} canEdit={canEdit} onEdit={() => setAttendanceOpen(true)} />
-
-      <FollowupsCard m={m} t={t} today={today} canFollow={canFollow} busy={busy} onToggle={toggle} />
-
-      <AgendaCard
-        m={m}
-        t={t}
-        canEdit={canEdit}
-        onAdd={() => setItemDialog({ item: null })}
-        onEdit={(it) => setItemDialog({ item: it })}
-      />
-
-      <DecisionsCard
-        m={m}
-        t={t}
-        today={today}
-        canEdit={canEdit}
-        canFollow={canFollow}
-        busy={busy}
-        onToggle={toggle}
-        onAdd={() => setDecisionDialog({ decision: null })}
-        onEdit={(d) => setDecisionDialog({ decision: d })}
-      />
-
-      {(m.notes || m.next_date) && (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('meeting.closing')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {m.notes && (
-              <p dir="auto" className="whitespace-pre-wrap text-start text-sm leading-relaxed [overflow-wrap:anywhere]">
-                {userText(m.notes)}
-              </p>
-            )}
-            {m.next_date && (
-              // A date too long for the label's line goes under the label, whole — not under the icon
-              <p className="flex items-start gap-1.5 text-sm">
-                <IconCalendar className="mt-0.5 h-4 w-4 text-muted-foreground" />
-                <span className="min-w-0">
-                  <span className="text-muted-foreground">{t('meeting.nextDate')}</span>{' '}
-                  <span className="whitespace-nowrap font-medium">{fmtLongDate(m.next_date, lng)}</span>
-                </span>
-              </p>
-            )}
-            {m.next_date && m.next_meeting_id ? (
-              <Button variant="outline" size="sm" onClick={() => navigate(`/meetings/${m.next_meeting_id}`)}>
-                <IconCalendar />
-                {t('meeting.openNext')}
+                <IconTrash />
               </Button>
-            ) : (
-              m.next_date &&
-              canEdit &&
-              m.next_date >= today && (
-                <Button variant="outline" size="sm" onClick={() => setPreparingNext(true)}>
-                  <IconPlus />
-                  {t('meeting.prepareNext')}
-                </Button>
-              )
             )}
-          </CardContent>
-        </Card>
-      )}
-      {canEdit && !m.notes && !m.next_date && <AddRow onClick={() => setEditing(true)}>{t('meeting.addClosing')}</AddRow>}
+          </>
+        }
+        lead={
+          <IconTile className="size-14 self-start rounded-2xl sm:self-center [&_svg]:size-7">
+            <IconMessages />
+          </IconTile>
+        }
+        title={userText(m.title)}
+        meta={
+          <span>
+            <MetaParts
+              parts={[
+                ink(fmtLongDate(m.date, lng)),
+                // In the page's direction, as for date ranges: in Arabic the start reads first, on the right
+                time && (
+                  <span dir={i18n.dir()} className="tabular-nums">
+                    {time}
+                  </span>
+                ),
+                m.place,
+              ]}
+            />
+          </span>
+        }
+      >
+        <p className="text-[0.9375rem] leading-relaxed text-muted-foreground sm:-mt-2.5 sm:ps-18 sm:text-sm">
+          <MetaParts
+            parts={[
+              t(`meeting.kind_${m.kind}`),
+              ...(m.branches.length > 0 ? m.branches.map((b) => ink(branchName(b, lng))) : [ink(t('meeting.wholeGroup'))]),
+              !section && t(`section.${m.section}`),
+              ...people.map(([label, name]) => (
+                <span className="whitespace-normal">
+                  {label}{' '}
+                  <bdi className={cn('font-medium text-foreground', name.length <= 24 && 'whitespace-nowrap')}>{name}</bdi>
+                </span>
+              )),
+            ]}
+          />
+        </p>
+        {m.purpose && (
+          <div className="sm:ps-18">
+            <p dir="auto" className={WRITTEN}>
+              {userText(m.purpose)}
+            </p>
+          </div>
+        )}
+      </DetailHeader>
 
-      {/* سطر الأرشيف: من كتب المحضر و متى، و آخر تعديل إن اختلف */}
-      <p className="text-xs text-muted-foreground">
-        {[
-          m.created_by && t('meeting.createdBy', { name: m.created_by, date: stampDate(m.created_at) }),
-          m.updated_at !== m.created_at &&
-            (m.updated_by
-              ? t('meeting.updatedBy', { name: m.updated_by, date: stampDate(m.updated_at) })
-              : t('prep.updatedAt', { date: stampDate(m.updated_at) })),
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </p>
+      <DetailSheet
+        className="lg:grid lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] lg:items-start lg:gap-4.5 lg:space-y-0"
+        style={{ gridTemplateRows: `repeat(${rows}, auto) 1fr` }}
+      >
+        <AttendanceCard
+          m={m}
+          t={t}
+          upcoming={m.date > today}
+          canEdit={canEdit}
+          onEdit={() => setAttendanceOpen(true)}
+          className="lg:col-start-2 lg:row-start-1 lg:row-end-[-1]"
+        />
+
+        <FollowupsCard m={m} t={t} today={today} canFollow={canFollow} busy={busy} onToggle={toggle} />
+
+        <AgendaCard
+          m={m}
+          t={t}
+          canEdit={canEdit}
+          onAdd={() => setItemDialog({ item: null })}
+          onEdit={(it) => setItemDialog({ item: it })}
+        />
+
+        <DecisionsCard
+          m={m}
+          t={t}
+          today={today}
+          canEdit={canEdit}
+          canFollow={canFollow}
+          busy={busy}
+          onToggle={toggle}
+          onAdd={() => setDecisionDialog({ decision: null })}
+          onEdit={(d) => setDecisionDialog({ decision: d })}
+        />
+
+        {(m.notes || m.next_date || canEdit) && (
+          <Card className="overflow-hidden pb-2">
+            <CardHeader className="pb-1.5 sm:pb-1.5">
+              <CardTitle>{t('meeting.closing')}</CardTitle>
+            </CardHeader>
+            {m.notes && (
+              <div className="px-4 pt-1 pb-3 sm:px-5">
+                <p dir="auto" className={WRITTEN}>
+                  {userText(m.notes)}
+                </p>
+              </div>
+            )}
+            {m.next_date &&
+              (m.next_meeting_id ? (
+                <Link to={`/meetings/${m.next_meeting_id}`} className={cn(ENTRY_LINE, ENTRY_TAP)}>
+                  <NextDate iso={m.next_date} lng={lng}>
+                    {t('meeting.openNext')}
+                  </NextDate>
+                  <IconArrow className="shrink-0 text-muted-foreground rtl:rotate-180" />
+                </Link>
+              ) : canEdit && m.next_date >= today ? (
+                <button type="button" onClick={() => setPreparingNext(true)} className={cn(ENTRY_LINE, ENTRY_TAP)}>
+                  <NextDate iso={m.next_date} lng={lng}>
+                    <span className="font-medium text-primary">{t('meeting.prepareNext')}</span>
+                  </NextDate>
+                  <IconPlus className="size-5 text-primary" />
+                </button>
+              ) : (
+                <p className={ENTRY_LINE}>
+                  <NextDate iso={m.next_date} lng={lng}>
+                    {t('meeting.nextDate')}
+                  </NextDate>
+                </p>
+              ))}
+            {!m.notes && !m.next_date && (
+              <ul>
+                <AddLine onClick={() => setEditing(true)}>{t('meeting.addClosing')}</AddLine>
+              </ul>
+            )}
+          </Card>
+        )}
+
+        {/* سطر الأرشيف: من كتب المحضر و متى، و آخر تعديل إن اختلف */}
+        <p className="text-[0.8125rem] leading-relaxed text-muted-foreground sm:px-5">
+          <MetaParts
+            parts={[
+              t('meeting.minutes'),
+              m.created_by && t('meeting.createdBy', { name: m.created_by, date: stampDate(m.created_at) }),
+              m.updated_at !== m.created_at &&
+                (m.updated_by
+                  ? t('meeting.updatedBy', { name: m.updated_by, date: stampDate(m.updated_at) })
+                  : t('prep.updatedAt', { date: stampDate(m.updated_at) })),
+            ]}
+          />
+        </p>
+      </DetailSheet>
 
       {canEdit && (
         <>

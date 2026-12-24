@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
@@ -8,36 +8,39 @@ import { participantName, staffRoleLabel } from '../lib/events';
 import { contactPhones } from '../lib/campFile';
 import { avatarName, fmtDate, fmtPhone, memberName, todayISO } from '../utils';
 import DatePicker from './DatePicker';
-import { telHref } from './MemberParts';
+import { Fact, telHref } from './MemberParts';
+import { DayBar, PresenceTick } from './RollCall';
 import {
-  cn,
+  AddLine,
   Avatar,
   Badge,
   Button,
   Card,
+  ChipRow,
+  cn,
   Dialog,
-  EmptyState,
   ErrorState,
   Field,
   Input,
+  ITEM_LINE,
+  MetaParts,
   SegmentedControl,
   Select,
+  SheetTabs,
   Skeleton,
   Textarea,
   useConfirm,
   useToast,
   IconAlert,
-  IconCheck,
-  IconClipboard,
+  IconArrow,
   IconDroplet,
   IconFileText,
+  IconImage,
   IconPencil,
   IconPhone,
-  IconPlus,
   IconShield,
   IconTrash,
   IconUsers,
-  ProgressBar,
 } from './ui';
 
 // ---------- Camp prêt à partir (E1) ----------
@@ -49,6 +52,10 @@ const SCAN_MAX = 1.8 * 1024 * 1024;
 
 /** Ce qu'un قائد doit savoir avant de partir : allergie, traitement, contre-indication, ne nage pas */
 export const healthAlert = (h) => !!h && !!(h.allergies || h.treatment || h.medical_notes || h.can_swim === false);
+
+/** Les عناصر du camp dont la fiche porte une alerte — personne pour un compte qui ne lit pas la santé */
+export const campHealthAlerts = (ev) =>
+  ev.health_visible ? ev.participants.filter((p) => p.consent_needed && healthAlert(p.health)) : [];
 
 /**
  * «Prêt» ou ce qui manque : autorisations parentales et points de sécurité.
@@ -75,24 +82,33 @@ export function ReadinessBadge({ r, className }) {
   ) : (
     <Badge variant="warning" className={cn('max-w-full whitespace-normal', className)}>
       <IconAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      {f.parts.join(' · ')}
+      <span className="first-letter:uppercase"><MetaParts parts={f.parts} /></span>
     </Badge>
   );
 }
 
-function Fact({ label, children, wide = false }) {
-  const empty = children == null || children === '' || children === false;
+const swimLabel = (t, v) => (v === true ? t('safety.swimYes') : v === false ? t('safety.swimNo') : null);
+
+// Ce qui fait l'alerte, dans l'ordre où on en a besoin : [libellé, texte]
+const alertFacts = (t, h) =>
+  [
+    [t('safety.allergies'), h.allergies],
+    [t('safety.treatment'), h.treatment],
+    [t('safety.medicalNotes'), h.medical_notes],
+  ].filter(([, v]) => v);
+
+// Un numéro dans une ligne de texte : son bleu, et tout un pouce pour le toucher
+function PhoneLink({ number }) {
   return (
-    <div className={cn('min-w-0', wide && 'col-span-2')}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={cn('mt-0.5 text-sm break-words whitespace-pre-line', empty ? 'text-muted-foreground' : 'font-medium')}>
-        {empty ? '—' : children}
-      </dd>
-    </div>
+    <a
+      href={telHref(number)}
+      dir="ltr"
+      className="focus-ring relative rounded-sm font-medium whitespace-nowrap tabular-nums text-primary after:absolute after:-inset-x-2 after:-inset-y-3.5 hover:underline"
+    >
+      {fmtPhone(number)}
+    </a>
   );
 }
-
-const swimLabel = (t, v) => (v === true ? t('safety.swimYes') : v === false ? t('safety.swimNo') : null);
 
 /* ============================================================
    Fiche عنصر : onglet الصحة
@@ -113,49 +129,54 @@ export function MemberHealthCard({ member }) {
   const h = res.data;
   const alert = healthAlert(h);
   return (
-    <Card className="divide-y divide-border">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
+    <Card className="space-y-4.5 p-4 sm:p-5">
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold">{t('safety.healthTitle')}</h3>
-          <p className="text-xs text-muted-foreground">
+          <h3 className="text-[1.0625rem] font-semibold">{t('safety.healthTitle')}</h3>
+          <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
             {h.updated_at
               ? t('safety.healthUpdated', { date: fmtDate(h.updated_at.slice(0, 10)), name: h.updated_by || '' })
               : t('safety.healthNever')}
           </p>
         </div>
         {h.can_edit && (
-          <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+          <Button variant="outline" size="sm" onClick={() => setEditing(true)} className="shrink-0">
             <IconPencil />
             {t('common.edit')}
           </Button>
         )}
       </div>
+      {/* L'alerte d'abord, en toutes lettres : c'est elle qu'on vient lire */}
       {alert && (
-        <p className="flex items-start gap-2 px-4 py-3 text-sm text-warning sm:px-5">
-          <IconAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          {t('safety.alertHint')}
-        </p>
+        <div className="rounded-xl bg-destructive-soft px-4 py-3.5">
+          <p className="flex items-start gap-2.5 text-sm font-medium text-destructive">
+            <IconAlert className="size-5 shrink-0" />
+            {t('safety.alertHint')}
+          </p>
+          <dl className="mt-3 space-y-2.5">
+            {alertFacts(t, h).map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-[0.8125rem] text-destructive">{label}</dt>
+                <dd className="mt-0.5 text-base leading-snug font-semibold break-words whitespace-pre-line">{value}</dd>
+              </div>
+            ))}
+            {h.can_swim === false && (
+              <div>
+                <dt className="text-[0.8125rem] text-destructive">{t('safety.canSwim')}</dt>
+                <dd className="mt-0.5 text-base leading-snug font-semibold">{t('safety.swimNo')}</dd>
+              </div>
+            )}
+          </dl>
+        </div>
       )}
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-4 p-4 sm:gap-x-6 sm:p-5">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:gap-x-6">
         <Fact label={t('member.bloodType')}>{h.blood_type && <span dir="ltr">{h.blood_type}</span>}</Fact>
-        <Fact label={t('safety.canSwim')}>{swimLabel(t, h.can_swim)}</Fact>
-        <Fact label={t('safety.allergies')} wide>
-          {h.allergies}
-        </Fact>
-        <Fact label={t('safety.treatment')} wide>
-          {h.treatment}
-        </Fact>
-        <Fact label={t('safety.medicalNotes')} wide>
-          {h.medical_notes}
-        </Fact>
-        <Fact label={t('safety.emergencyName')}>{h.emergency_name}</Fact>
-        <Fact label={t('safety.emergencyPhone')}>
-          {h.emergency_phone && (
-            <a href={telHref(h.emergency_phone)} dir="ltr" className="focus-ring rounded-sm tabular-nums text-primary hover:underline">
-              {fmtPhone(h.emergency_phone)}
-            </a>
-          )}
-        </Fact>
+        {h.can_swim !== false && <Fact label={t('safety.canSwim')}>{swimLabel(t, h.can_swim)}</Fact>}
+        {!h.allergies && <Fact label={t('safety.allergies')} />}
+        {!h.treatment && <Fact label={t('safety.treatment')} />}
+        {!h.medical_notes && <Fact label={t('safety.medicalNotes')} />}
+        <Fact label={t('safety.emergencyName')}>{h.emergency_name && <bdi>{h.emergency_name}</bdi>}</Fact>
+        <Fact label={t('safety.emergencyPhone')}>{h.emergency_phone && <PhoneLink number={h.emergency_phone} />}</Fact>
       </dl>
       {h.can_edit && (
         <HealthDialog
@@ -217,9 +238,16 @@ function HealthDialog({ open, onClose, member, health, onSaved }) {
   }
 
   return (
-    <Dialog open={open} onClose={onClose} title={t('safety.healthEdit')} description={memberName(member)} size="md">
-      <form onSubmit={save} className="space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={t('safety.healthEdit')}
+      description={<bdi>{memberName(member)}</bdi>}
+      size="md"
+      footer={<FormFooter form="member-health-form" error={error} saving={saving} onCancel={onClose} />}
+    >
+      <form id="member-health-form" onSubmit={save} className="space-y-4">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           <Field label={t('member.bloodType')}>
             {(p) => (
               <Select {...p} value={form.blood_type} onChange={set('blood_type')}>
@@ -235,7 +263,7 @@ function HealthDialog({ open, onClose, member, health, onSaved }) {
           <Field label={t('safety.canSwim')}>
             {() => (
               <SegmentedControl
-                className="w-full"
+                className="flex w-full"
                 label={t('safety.canSwim')}
                 value={form.can_swim}
                 onChange={(v) => setForm((f) => ({ ...f, can_swim: v }))}
@@ -257,7 +285,7 @@ function HealthDialog({ open, onClose, member, health, onSaved }) {
         <Field label={t('safety.medicalNotes')} hint={t('safety.medicalNotesHint')}>
           {(p) => <Textarea {...p} rows={2} maxLength={2000} value={form.medical_notes} onChange={set('medical_notes')} />}
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           <Field label={t('safety.emergencyName')}>
             {(p) => <Input {...p} maxLength={120} value={form.emergency_name} onChange={set('emergency_name')} />}
           </Field>
@@ -275,17 +303,33 @@ function HealthDialog({ open, onClose, member, health, onSaved }) {
             )}
           </Field>
         </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button type="button" variant="outline" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button type="submit" variant="brand" loading={saving}>
-            {t('common.save')}
-          </Button>
-        </div>
       </form>
     </Dialog>
+  );
+}
+
+/** Le bas des fenêtres du dossier de camp : l'erreur, puis Annuler et Enregistrer (`save`) ; `start`, ce qui retire, à l'autre bout */
+export function FormFooter({ form, error, saving, disabled, onCancel, start, save }) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-2">
+      {error && (
+        <p role="alert" className="text-sm font-medium text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex items-center justify-between gap-2">
+        {start || <span className="max-sm:hidden" />}
+        <div className="flex flex-1 gap-2 sm:flex-none">
+          <Button variant="outline" onClick={onCancel}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" form={form} loading={saving} disabled={disabled}>
+            {save || t('common.save')}
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -308,30 +352,26 @@ function clockOf(v) {
   return Number.isNaN(d.getTime()) ? '' : d.toTimeString().slice(0, 5);
 }
 
-/** A طليعة chip, as the attendance list draws them */
-function CountChip({ on, onClick, label, count }) {
+/** Appeler, au bout d'une ligne : l'icône seule, le nom et le numéro lus à voix haute */
+function CallTile({ number, name }) {
+  const { t } = useTranslation();
   return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={onClick}
-      className={cn(
-        'focus-ring inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-sm font-medium transition-colors sm:h-8 sm:px-3 sm:text-xs',
-        on
-          ? 'border-primary/30 bg-accent text-accent-foreground'
-          : 'border-border bg-card text-muted-foreground hover:bg-accent/60 hover:text-foreground'
-      )}
+    <a
+      href={telHref(number)}
+      aria-label={t('safety.callFor', { name, number: fmtPhone(number) })}
+      title={fmtPhone(number)}
+      className="focus-ring relative flex size-11 shrink-0 items-center justify-center rounded-full bg-field text-primary transition-colors hover:bg-secondary"
     >
-      {label}
-      <span className={cn('tabular-nums', !on && 'opacity-70')}>{count}</span>
-    </button>
+      <IconPhone className="size-4.5" />
+    </a>
   );
 }
 
 /**
- * L'appel au car, téléphone en main : un tap par enfant qui monte, le compteur «32/35 à bord»,
- * la طليعة à l'écran, et les manquants avec le numéro des parents à appeler. Le pointage part
- * tout de suite au serveur ; un refus le reprend.
+ * L'appel au car, téléphone en main, comme l'appel d'une séance : un tap par enfant qui
+ * monte, n'importe où sur sa ligne, le compteur «32/35 à bord», la طليعة à l'écran, et les
+ * manquants avec le numéro des parents à appeler. Le pointage part tout de suite au
+ * serveur ; un refus le reprend.
  */
 function HeadcountDialog({ ev, setEv, people, canMark, open, onClose }) {
   const { t } = useTranslation();
@@ -389,8 +429,11 @@ function HeadcountDialog({ ev, setEv, people, canMark, open, onClose }) {
   }
 
   return (
-    <Dialog open={open} onClose={onClose} title={t('safety.headcountTitle')} description={t('safety.headcountHint')} size="lg" autoFocus={false}>
-      <div className="space-y-4">
+    <Dialog open={open} onClose={onClose} title={t('safety.headcountTitle')} size="lg" autoFocus={false}>
+      {/* --gutter: the row of chips slides to the edges of the sheet, as it does on a page */}
+      <div className="space-y-3 [--gutter:1rem] sm:[--gutter:0px]">
+        {/* Here rather than under the title: read once, it leaves its three lines to the names */}
+        <p className="-mt-3 pb-1 text-[0.8125rem] leading-snug text-muted-foreground">{t('safety.headcountHint')}</p>
         <SegmentedControl
           className="flex w-full"
           label={t('safety.headcountTitle')}
@@ -398,96 +441,81 @@ function HeadcountDialog({ ev, setEv, people, canMark, open, onClose }) {
           onChange={setLeg}
           options={LEGS.map((l) => ({ value: l, label: t(`safety.leg_${l}`) }))}
         />
-        <div className="space-y-2">
-          <div className="flex items-baseline justify-between gap-3">
-            <p className="text-2xl font-semibold tabular-nums" aria-live="polite">
+        {/* The count stays in view while the names go by, stuck to the very top of the sheet:
+            under its padding the names would show again above the count */}
+        <div className="sticky -top-[1.0625rem] z-10 -mx-4 bg-card px-4 pt-3 pb-3 sm:-top-[1.3125rem] sm:-mx-5 sm:px-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <p className="text-[1.625rem] font-semibold tracking-[-0.025em] tabular-nums" aria-live="polite">
               {t('safety.onBoard', { done: aboard, total: scope.length })}
             </p>
             {aboard === scope.length && scope.length > 0 && (
-              <span className="text-sm font-medium text-success">{t('safety.allAboard')}</span>
+              <span className="text-sm font-semibold text-success">{t('safety.allAboard')}</span>
             )}
           </div>
-          <ProgressBar value={scope.length ? (100 * aboard) / scope.length : 0} label={t('safety.headcountTitle')} />
+          <DayBar value={scope.length ? (100 * aboard) / scope.length : 0} label={t('safety.headcountTitle')} className="mt-3" />
         </div>
-        {chips && (
-          <div
-            role="group"
-            aria-label={t('safety.chipGroup')}
-            className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
-          >
-            {chips.map((c) => (
-              <CountChip key={c.value || 'all'} on={c.value === chip} onClick={() => setChip(c.value)} label={c.label} count={c.count} />
-            ))}
-          </div>
-        )}
-        <SegmentedControl
-          className="flex w-full"
-          size="sm"
+        {chips && <ChipRow label={t('safety.chipGroup')} value={chip} onChange={setChip} options={chips} className="[&>button[aria-pressed=false]]:bg-field" />}
+        <SheetTabs
+          className="px-0 pt-0 sm:px-0"
           label={t('safety.headcountShow')}
-          value={missingOnly ? 'missing' : 'all'}
+          value={missingOnly ? 'missing' : ''}
           onChange={(v) => setMissingOnly(v === 'missing')}
           options={[
-            { value: 'all', label: t('safety.showAll', { count: scope.length }) },
-            { value: 'missing', label: t('safety.showMissing', { count: missing.length }) },
+            { value: '', label: t('safety.chipAll'), count: scope.length },
+            { value: 'missing', label: t('safety.missingShort'), count: missing.length },
           ]}
         />
         {rows.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">{t('safety.allAboard')}</p>
         ) : (
-          <ul className="space-y-2">
+          <ul className="[--line-start:3.25rem]">
             {rows.map((p) => {
               const on = !!p[at];
               const phone = on ? null : contactPhones(p)[0];
               const name = participantName(p);
               return (
-                <li key={p.id} className="flex items-stretch gap-2">
-                  <button
-                    type="button"
-                    aria-pressed={on}
-                    disabled={!canMark}
-                    onClick={() => toggle(p)}
-                    className={cn(
-                      'focus-ring flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-xl border px-3 py-2 text-start transition-colors',
-                      on ? 'border-success-line bg-success-soft' : 'border-border bg-card',
-                      canMark ? 'cursor-pointer active:scale-[0.99]' : 'cursor-default',
-                      canMark && !on && 'hover:bg-accent/60'
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2',
-                        on ? 'border-success bg-success text-success-foreground' : 'border-input bg-background'
-                      )}
-                    >
-                      {on && <IconCheck className="h-4 w-4" />}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">
-                        <bdi>{name}</bdi>
-                      </span>
-                      {(p.group_name || !p.member_id) && (
-                        <span className="block truncate text-xs text-muted-foreground">
-                          <bdi>{p.group_name || t('campFile.leadersGuests')}</bdi>
-                        </span>
-                      )}
-                    </span>
-                    {on && (
-                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground" title={p[by] || undefined}>
-                        {clockOf(p[at])}
-                      </span>
-                    )}
-                  </button>
-                  {phone && (
-                    <a
-                      href={telHref(phone.number)}
-                      aria-label={t('safety.callFor', { name, number: fmtPhone(phone.number) })}
-                      title={fmtPhone(phone.number)}
-                      className="focus-ring flex w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-primary shadow-xs transition-colors hover:bg-accent/60"
-                    >
-                      <IconPhone className="h-5 w-5" />
-                    </a>
+                <li
+                  key={p.id}
+                  title={(on && p[by]) || undefined}
+                  className={cn(ITEM_LINE, 'flex min-h-14.5 items-center gap-3 py-1.5 before:inset-e-0 sm:before:inset-e-0')}
+                >
+                  {canMark && (
+                    <button
+                      type="button"
+                      aria-pressed={on}
+                      aria-label={name}
+                      onClick={() => toggle(p)}
+                      className="focus-ring absolute -inset-x-2 inset-y-0.5 cursor-pointer rounded-xl transition-colors active:bg-field pointer-fine:hover:bg-accent/50"
+                    />
                   )}
+                  {/* The face lights up once its child is on board */}
+                  <Avatar
+                    photo={p.photo}
+                    name={p.guest_name || avatarName(p)}
+                    className={cn(
+                      'pointer-events-none relative transition-[background-color,color,filter] duration-200',
+                      !on && (p.photo ? 'opacity-70 grayscale' : 'bg-field text-muted-foreground')
+                    )}
+                  />
+                  <span className="pointer-events-none relative min-w-0 flex-1">
+                    <span
+                      aria-hidden={canMark || undefined}
+                      className="block text-[1.0625rem] leading-snug font-medium [overflow-wrap:anywhere] sm:text-base"
+                    >
+                      <bdi>{name}</bdi>
+                    </span>
+                    {/* The طليعة on screen is already named by its chip */}
+                    {!chip && (p.group_name || !p.member_id) && (
+                      <span className="block text-[0.8125rem] leading-snug text-muted-foreground">
+                        <bdi>{p.group_name || t('campFile.leadersGuests')}</bdi>
+                      </span>
+                    )}
+                  </span>
+                  {on && (
+                    <span className="pointer-events-none relative shrink-0 text-[0.8125rem] tabular-nums text-muted-foreground">{clockOf(p[at])}</span>
+                  )}
+                  {phone && <CallTile number={phone.number} name={name} />}
+                  <PresenceTick on={on} className="pointer-events-none" />
                 </li>
               );
             })}
@@ -495,6 +523,23 @@ function HeadcountDialog({ ev, setEv, people, canMark, open, onClose }) {
         )}
       </div>
     </Dialog>
+  );
+}
+
+/** Le titre d'une carte de l'onglet, où on en est au bout, et à quoi elle sert */
+function CardHead({ title, count, left = false, children }) {
+  return (
+    <div className="px-4 pt-4 pb-1.5 sm:px-5">
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="text-[1.0625rem] font-semibold">{title}</h3>
+        {count && (
+          <span dir="ltr" className={cn('shrink-0 text-[1.0625rem] font-semibold tabular-nums', left && 'text-warning')}>
+            {count}
+          </span>
+        )}
+      </div>
+      <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">{children}</p>
+    </div>
   );
 }
 
@@ -509,12 +554,21 @@ export function EventSafetyTab({ ev, setEv, canEdit, canMark, links }) {
   const [itemDialog, setItemDialog] = useState(null);
   const [busy, setBusy] = useState(null);
   const canAct = !!ev.can_safety;
+  // Ce qui manque passe en tête, figé à l'ouverture de l'onglet : cocher un point ne fait pas
+  // sauter la ligne sous le doigt
+  const [doneBefore] = useState(() => new Set(ev.checklist.filter((i) => i.done_at).map((i) => i.id)));
+  const checklist = [...ev.checklist].sort((a, b) => doneBefore.has(a.id) - doneBefore.has(b.id));
+  const done = ev.checklist.filter((i) => i.done_at).length;
   // العلياء (18 ans et plus) n'ont pas d'autorisation parentale à fournir
   const members = ev.participants.filter((p) => p.consent_needed);
+  // The list holds the فرق of this account; the count is the whole camp's
+  const asked = ev.readiness?.consent_total ?? members.length;
+  const received = asked - (ev.readiness?.consent_missing ?? members.filter((p) => !p.consent_at).length);
   // Missing first: the list is the one to go through before leaving
   const consentRows = [...members].sort((a, b) => !!a.consent_at - !!b.consent_at);
-  const facts = readinessFacts(t, ev.readiness);
-  const r = ev.readiness || {};
+  // Un camp fini n'attend plus rien : ses manques se lisent, ils n'appellent plus
+  const over = ev.end_date < todayISO();
+  const live = !over && ev.start_date <= todayISO();
 
   const apply = (out) => setEv((e) => ({ ...e, ...out }));
 
@@ -538,50 +592,118 @@ export function EventSafetyTab({ ev, setEv, canEdit, canMark, links }) {
     if (!ok) return;
     try {
       apply(await api.del(`/events/${ev.id}/checklist/${item.id}`));
+      setItemDialog(null);
     } catch (err) {
       toast.error(err.message);
     }
   }
 
   const healthRows = ev.health_visible ? members.filter((p) => p.health) : [];
-  const alerts = healthRows.filter((p) => healthAlert(p.health));
+  const alerts = campHealthAlerts(ev);
   const blank = healthRows.filter(
     (p) => !p.health.updated_at && !p.health.blood_type && !p.health.emergency_phone
   ).length;
+  // Une fiche jamais remplie n'est pas une fiche sans alerte
+  const blankWord = blank > 0 && (
+    <span className={cn('inline-block', !over && 'font-medium text-warning')}>{t('safety.healthBlank', { count: blank })}</span>
+  );
 
   return (
-    <div className="space-y-4">
-      <Card className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
-        <div className="min-w-0 space-y-1">
-          <h3 className="text-sm font-semibold">{t('safety.readinessTitle')}</h3>
-          <p className="text-sm text-muted-foreground tabular-nums">
-            {[
-              r.consent_total ? t('safety.consentCount', { done: r.consent_total - r.consent_missing, total: r.consent_total }) : null,
-              r.safety_total ? t('safety.safetyScore', { done: r.safety_done, total: r.safety_total }) : null,
-            ]
-              .filter(Boolean)
-              .join(' · ') || t('safety.nothingYet')}
-          </p>
-        </div>
-        {facts && <ReadinessBadge r={ev.readiness} />}
-      </Card>
+    <>
+      {!over && readinessFacts(t, ev.readiness)?.ready && (
+        <p className="flex items-center gap-2.5 rounded-xl bg-success-soft px-4 py-3 text-sm font-medium text-success">
+          <IconShield className="h-5 w-5 shrink-0" />
+          {t('safety.ready')}
+        </p>
+      )}
+
+      {/* ----- Santé : members.health ou قادة du camp. En tête : c'est ce qu'on doit savoir en premier ----- */}
+      {ev.health_visible && members.length > 0 && (
+        <Card className="overflow-hidden pb-2">
+          <CardHead title={t('safety.healthCampTitle')}>
+            {alerts.length > 0 ? (
+              <MetaParts parts={[t('safety.healthAlerts', { count: alerts.length }), blankWord]} />
+            ) : (
+              <>
+                {t('safety.noAlerts')} {blankWord}
+              </>
+            )}
+          </CardHead>
+          {alerts.length > 0 && (
+            <ul className="[--line-start:4.25rem] sm:[--line-start:4.5rem]">
+              {alerts.map((p) => (
+                <li key={p.id} className={cn(ITEM_LINE, 'flex items-start gap-3 px-4 py-3 sm:px-5')}>
+                  <Avatar photo={p.photo} name={avatarName(p)} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[1.0625rem] leading-snug font-medium sm:text-[0.9375rem]">
+                      <FileLink to={links?.members && `/members/${p.member_id}`}>{memberName(p)}</FileLink>
+                    </p>
+                    {/* The words of the alert whole on their line, in their own direction */}
+                    <dl className="mt-0.5 space-y-0.5 text-[0.9375rem] leading-snug sm:text-sm">
+                      {alertFacts(t, p.health).map(([label, value]) => (
+                        <div key={label} className="flex flex-wrap items-baseline gap-x-1.5">
+                          <dt className="text-[0.8125rem] text-muted-foreground">{label}</dt>
+                          <dd dir="auto" className="min-w-0 font-semibold break-words whitespace-pre-line text-destructive">
+                            {value}
+                          </dd>
+                        </div>
+                      ))}
+                      {p.health.can_swim === false && (
+                        <div>
+                          <dt className="sr-only">{t('safety.canSwim')}</dt>
+                          <dd className="font-semibold text-destructive">{t('safety.swimNo')}</dd>
+                        </div>
+                      )}
+                    </dl>
+                    <p className="mt-1 text-[0.8125rem] leading-snug text-muted-foreground">
+                      <MetaParts
+                        parts={[
+                          p.group_name,
+                          p.health.blood_type && (
+                            <span title={t('member.bloodType')}>
+                              <IconDroplet className="me-1 inline size-3.5 -translate-y-px" />
+                              <span className="sr-only">{t('member.bloodType')} </span>
+                              <span dir="ltr" className="font-medium text-foreground">
+                                {p.health.blood_type}
+                              </span>
+                            </span>
+                          ),
+                          p.health.emergency_phone && (
+                            <>
+                              {t('safety.emergencyPhone')} <span dir="ltr">{fmtPhone(p.health.emergency_phone)}</span>
+                            </>
+                          ),
+                        ]}
+                      />
+                    </p>
+                  </div>
+                  {p.health.emergency_phone && <CallTile number={p.health.emergency_phone} name={memberName(p)} />}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
 
       {/* ----- Appel départ / retour ----- */}
       {headcount.length > 0 && (
-        <Card className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
-          <div className="min-w-0 space-y-1">
-            <h3 className="text-sm font-semibold">{t('safety.headcountTitle')}</h3>
-            <p className="text-sm text-muted-foreground tabular-nums">
-              {LEGS.map((leg) =>
-                t('safety.legCount', {
-                  leg: t(`safety.leg_${leg}`),
-                  done: headcount.filter((p) => p[`${leg}_at`]).length,
-                  total: headcount.length,
-                })
-              ).join(' · ')}
+        <Card className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4 sm:px-5">
+          <div className="min-w-0">
+            <h3 className="text-[1.0625rem] font-semibold">{t('safety.headcountTitle')}</h3>
+            <p className="mt-0.5 text-[0.8125rem] leading-snug tabular-nums text-muted-foreground">
+              <MetaParts
+                parts={LEGS.map((leg) =>
+                  t('safety.legCount', {
+                    leg: t(`safety.leg_${leg}`),
+                    done: headcount.filter((p) => p[`${leg}_at`]).length,
+                    total: headcount.length,
+                  })
+                )}
+              />
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => setCounting(true)} className="w-full sm:w-auto">
+          {/* Pendant le camp, c'est le geste du jour */}
+          <Button variant={live && canMark ? 'default' : 'secondary'} onClick={() => setCounting(true)}>
             <IconUsers />
             {t(canMark ? 'safety.headcountOpen' : 'safety.headcountView')}
           </Button>
@@ -589,192 +711,128 @@ export function EventSafetyTab({ ev, setEv, canEdit, canMark, links }) {
       )}
 
       {/* ----- Check-list sécurité ----- */}
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-5">
-          <div className="min-w-0">
-            <h3 className="text-sm font-semibold">{t('safety.checklistTitle')}</h3>
-            <p className="text-xs text-muted-foreground">{t('safety.checklistHint')}</p>
-          </div>
-          {canEdit && (
-            <Button variant="outline" size="sm" onClick={() => setItemDialog({ item: null })}>
-              <IconPlus />
-              {t('safety.addItem')}
-            </Button>
-          )}
-        </div>
-        {ev.checklist.length === 0 ? (
-          <EmptyState icon={<IconShield className="h-6 w-6" />} title={t('safety.checklistEmpty')} />
-        ) : (
-          <ul className="mt-2 divide-y divide-border">
-            {ev.checklist.map((item) => (
-              <li key={item.id} className="flex items-start gap-3 px-4 py-3 sm:px-5">
-                <button
-                  type="button"
-                  disabled={!canAct || busy === item.id}
-                  onClick={() => toggle(item)}
-                  aria-pressed={!!item.done_at}
-                  aria-label={itemLabel(t, item)}
-                  className={cn(
-                    // The box stays 24px, the thumb gets 44
-                    "focus-ring relative mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors before:absolute before:-inset-2.5 before:content-['']",
-                    item.done_at ? 'border-success bg-success text-success-foreground' : 'border-input bg-background',
-                    canAct ? 'cursor-pointer' : 'cursor-default opacity-80'
+      <Card className="overflow-hidden pb-2">
+        <CardHead
+          title={t('safety.checklistTitle')}
+          count={checklist.length > 0 && `${done}/${checklist.length}`}
+          left={!over && done < checklist.length}
+        >
+          {t(checklist.length ? 'safety.checklistHint' : 'safety.checklistEmpty')}
+        </CardHead>
+        {(checklist.length > 0 || canEdit) && (
+          <ul className="[--line-start:4.375rem] sm:[--line-start:4.625rem]">
+            {checklist.map((item) => {
+              const on = !!item.done_at;
+              const label = itemLabel(t, item);
+              return (
+                <li key={item.id} className={cn(ITEM_LINE, 'flex min-h-14.5 items-center gap-3 px-4 py-2 sm:px-5')}>
+                  {canAct && (
+                    <button
+                      type="button"
+                      disabled={busy === item.id}
+                      onClick={() => toggle(item)}
+                      aria-pressed={on}
+                      aria-label={label}
+                      className="focus-ring absolute inset-x-1 inset-y-0.5 cursor-pointer rounded-xl transition-colors active:bg-field pointer-fine:hover:bg-accent/50"
+                    />
                   )}
-                >
-                  {item.done_at && <IconCheck className="h-4 w-4" />}
-                </button>
-                <div className="min-w-0 flex-1">
-                  <p className={cn('text-sm font-medium', item.done_at && 'text-muted-foreground line-through')}>
-                    <bdi>{itemLabel(t, item)}</bdi>
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {[
-                      item.staff_id
-                        ? t('safety.responsible', {
-                            name: item.staff_name,
-                            role: staffRoleLabel(t, item.staff_role, item.staff_title, ev.section),
-                          })
-                        : t('safety.noResponsible'),
-                      item.done_at && t('safety.doneBy', { name: item.done_by, date: fmtDate(item.done_at.slice(0, 10)) }),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                </div>
-                {canEdit && (
-                  <div className="flex shrink-0 gap-1">
+                  <span className="pointer-events-none relative flex w-10.5 shrink-0 justify-center">
+                    <PresenceTick on={on} className={cn(!on && !over && 'ring-warning')} />
+                  </span>
+                  <div className="pointer-events-none relative min-w-0 flex-1">
+                    <p aria-hidden={canAct || undefined} className={cn('text-[1.0625rem] leading-snug sm:text-[0.9375rem]', on ? 'text-muted-foreground' : 'font-medium')}>
+                      <bdi>{label}</bdi>
+                    </p>
+                    <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
+                      <MetaParts
+                        parts={[
+                          item.staff_id
+                            ? t('safety.responsible', {
+                                name: item.staff_name,
+                                role: staffRoleLabel(t, item.staff_role, item.staff_title, ev.section),
+                              })
+                            : t('safety.noResponsible'),
+                          on && t('safety.doneBy', { name: item.done_by, date: fmtDate(item.done_at.slice(0, 10)) }),
+                        ]}
+                      />
+                    </p>
+                  </div>
+                  {canEdit && (
                     <Button
                       variant="ghost"
-                      size="sm"
-                      className="w-9 px-0"
-                      aria-label={t('common.edit')}
+                      size="icon"
+                      className="relative -me-2 shrink-0 text-muted-foreground"
+                      aria-haspopup="dialog"
+                      aria-label={`${t('common.edit')} — ${label}`}
+                      title={t('common.edit')}
                       onClick={() => setItemDialog({ item })}
                     >
                       <IconPencil />
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="w-9 px-0 text-destructive"
-                      aria-label={t('common.delete')}
-                      onClick={() => remove(item)}
-                    >
-                      <IconTrash />
-                    </Button>
-                  </div>
-                )}
-              </li>
-            ))}
+                  )}
+                </li>
+              );
+            })}
+            {canEdit && <AddLine onClick={() => setItemDialog({ item: null })}>{t('safety.addItem')}</AddLine>}
           </ul>
         )}
       </Card>
 
       {/* ----- Autorisations parentales ----- */}
-      <Card>
-        <div className="px-4 pt-4 sm:px-5">
-          <h3 className="text-sm font-semibold">{t('safety.consentTitle')}</h3>
-          <p className="text-xs text-muted-foreground">{t('safety.consentHint')}</p>
-        </div>
-        {consentRows.length === 0 ? (
-          <EmptyState icon={<IconClipboard className="h-6 w-6" />} title={t('safety.consentEmpty')} />
-        ) : (
-          <ul className="mt-2 divide-y divide-border">
-            {consentRows.map((p) => (
-              <li key={p.id} className="flex items-center gap-3 px-4 py-2.5 sm:px-5">
-                <Avatar photo={p.photo} name={avatarName(p)} className="h-9 w-9" />
-                <div className="min-w-0 flex-1">
-                  {links?.members ? (
-                    <Link to={`/members/${p.member_id}`} className="focus-ring block truncate rounded-sm text-sm font-medium hover:underline">
-                      <bdi>{memberName(p)}</bdi>
-                    </Link>
-                  ) : (
-                    <p className="truncate text-sm font-medium">
-                      <bdi>{memberName(p)}</bdi>
+      <Card className="overflow-hidden pb-2">
+        <CardHead
+          title={t('safety.consentTitle')}
+          count={asked > 0 && `${received}/${asked}`}
+          left={!over && received < asked}
+        >
+          {t(asked ? 'safety.consentHint' : 'safety.consentEmpty')}
+          {asked > members.length && <span className="mt-1 block">{t('event.ownBranchesOnly', { count: asked - members.length })}</span>}
+        </CardHead>
+        {consentRows.length > 0 && (
+          <ul className="[--line-start:4.25rem] sm:[--line-start:4.5rem]">
+            {consentRows.map((p) => {
+              const on = !!p.consent_at;
+              const name = memberName(p);
+              return (
+                <li key={p.id} className={cn(ITEM_LINE, 'flex min-h-14.5 items-center gap-3 px-4 py-1.5 sm:px-5')}>
+                  {/* La ligne ouvre l'autorisation ; pour qui ne peut que lire, la fiche de l'عنصر */}
+                  {canAct ? (
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      aria-label={`${t('safety.consentEdit', { name })} — ${t(on ? 'safety.consentOk' : 'safety.consentNone')}`}
+                      onClick={() => setConsentFor(p)}
+                      className="focus-ring absolute inset-x-1 inset-y-0.5 cursor-pointer rounded-xl transition-colors active:bg-field pointer-fine:hover:bg-accent/50"
+                    />
+                  ) : null}
+                  <Avatar photo={p.photo} name={avatarName(p)} className="pointer-events-none relative" />
+                  <div className={cn('relative min-w-0 flex-1', canAct && 'pointer-events-none')}>
+                    <p aria-hidden={canAct || undefined} className="text-[1.0625rem] leading-snug font-medium [overflow-wrap:anywhere] sm:text-[0.9375rem]">
+                      <FileLink to={!canAct && links?.members && `/members/${p.member_id}`}>{name}</FileLink>
                     </p>
-                  )}
-                  <p className="text-xs text-muted-foreground">
-                    {p.consent_at ? (
-                      <>
-                        {t('safety.consentReceived', { date: fmtDate(p.consent_at), name: p.consent_by || '' })}
-                        {p.consent_has_scan && ` · ${t('safety.scanAttached')}`}
-                      </>
-                    ) : (
-                      <bdi>{p.group_name || ''}</bdi>
+                    {(on || p.group_name) && (
+                      <p className="text-[0.8125rem] leading-snug text-muted-foreground">
+                        <MetaParts
+                          parts={
+                            on
+                              ? [
+                                  t('safety.consentReceived', { date: fmtDate(p.consent_at), name: p.consent_by || '' }),
+                                  p.consent_has_scan && t('safety.scanAttached'),
+                                ]
+                              : [p.group_name]
+                          }
+                        />
+                      </p>
                     )}
-                  </p>
-                </div>
-                {p.consent_at ? (
-                  <Badge variant="success">{t('safety.consentOk')}</Badge>
-                ) : (
-                  <Badge variant="outline">{t('safety.consentNone')}</Badge>
-                )}
-                {canAct && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="w-9 px-0"
-                    aria-label={t('safety.consentEdit', { name: memberName(p) })}
-                    onClick={() => setConsentFor(p)}
-                  >
-                    <IconPencil />
-                  </Button>
-                )}
-              </li>
-            ))}
+                  </div>
+                  <PresenceTick on={on} className={cn('pointer-events-none', !on && !over && 'ring-warning')} />
+                  {!canAct && <span className="sr-only">{t(on ? 'safety.consentOk' : 'safety.consentNone')}</span>}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Card>
-
-      {/* ----- Santé : members.health ou قادة du camp ----- */}
-      {ev.health_visible && members.length > 0 && (
-        <Card>
-          <div className="px-4 pt-4 sm:px-5">
-            <h3 className="text-sm font-semibold">{t('safety.healthCampTitle')}</h3>
-            <p className="text-xs text-muted-foreground">
-              {[t('safety.healthAlerts', { count: alerts.length }), blank ? t('safety.healthBlank', { count: blank }) : null]
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
-          </div>
-          {alerts.length === 0 ? (
-            <EmptyState icon={<IconDroplet className="h-6 w-6" />} title={t('safety.noAlerts')} />
-          ) : (
-            <ul className="mt-2 divide-y divide-border">
-              {alerts.map((p) => (
-                <li key={p.id} className="space-y-1 px-4 py-3 sm:px-5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium">
-                      <bdi>{memberName(p)}</bdi>
-                    </span>
-                    {p.health.blood_type && (
-                      <Badge variant="outline" className="text-foreground">
-                        <IconDroplet className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span dir="ltr">{p.health.blood_type}</span>
-                      </Badge>
-                    )}
-                    {p.health.can_swim === false && <Badge variant="info">{t('safety.swimNo')}</Badge>}
-                  </div>
-                  <dl className="space-y-0.5 text-sm">
-                    {p.health.allergies && <HealthLine label={t('safety.allergies')} value={p.health.allergies} />}
-                    {p.health.treatment && <HealthLine label={t('safety.treatment')} value={p.health.treatment} />}
-                    {p.health.medical_notes && <HealthLine label={t('safety.medicalNotes')} value={p.health.medical_notes} />}
-                    {p.health.emergency_phone && (
-                      <HealthLine
-                        label={t('safety.emergencyPhone')}
-                        value={
-                          <a href={telHref(p.health.emergency_phone)} dir="ltr" className="tabular-nums text-primary hover:underline">
-                            {fmtPhone(p.health.emergency_phone)}
-                          </a>
-                        }
-                      />
-                    )}
-                  </dl>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      )}
 
       <HeadcountDialog
         ev={ev}
@@ -788,6 +846,7 @@ export function EventSafetyTab({ ev, setEv, canEdit, canMark, links }) {
         <ConsentDialog
           ev={ev}
           participant={consentFor}
+          file={links?.members}
           onClose={() => setConsentFor(null)}
           onSaved={({ participant, readiness }) =>
             setEv((e) => ({
@@ -799,37 +858,39 @@ export function EventSafetyTab({ ev, setEv, canEdit, canMark, links }) {
         />
       )}
       {canEdit && (
-        <ChecklistItemDialog ev={ev} state={itemDialog} onClose={() => setItemDialog(null)} onSaved={apply} />
+        <ChecklistItemDialog ev={ev} state={itemDialog} onClose={() => setItemDialog(null)} onSaved={apply} onRemove={remove} />
       )}
-    </div>
+    </>
   );
 }
 
-function HealthLine({ label, value }) {
+/** Un nom qui mène à sa fiche, pour qui peut l'ouvrir ; sinon le nom seul */
+function FileLink({ to, children }) {
+  if (!to) return <bdi>{children}</bdi>;
   return (
-    <div className="flex flex-wrap gap-x-1.5">
-      <dt className="text-muted-foreground">{label}:</dt>
-      <dd className="min-w-0 break-words font-medium">{value}</dd>
-    </div>
+    <Link to={to} className="focus-ring relative rounded-sm after:absolute after:-inset-x-2 after:-inset-y-3 hover:text-primary hover:underline">
+      <bdi>{children}</bdi>
+    </Link>
   );
 }
 
 export const itemLabel = (t, item) => (item.item ? t(`safety.item.${item.item}`) : item.label);
 
-function ConsentDialog({ ev, participant: p, onClose, onSaved }) {
+function ConsentDialog({ ev, participant: p, file, onClose, onSaved }) {
   const { t } = useTranslation();
   const toast = useToast();
   const [form, setForm] = useState(null);
   const [current, setCurrent] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const scanInput = useRef(null);
   if (p && current !== p.id) {
     setCurrent(p.id);
     setForm({ consent_at: p.consent_at || todayISO(), consent_by: p.consent_by || '', scan: undefined, scanName: '' });
     setError('');
   }
   if (!p && current !== null) setCurrent(null);
-  if (!p || !form) return null;
+  if (!form) return null;
 
   async function send(body) {
     setSaving(true);
@@ -868,94 +929,125 @@ function ConsentDialog({ ev, participant: p, onClose, onSaved }) {
   }
 
   return (
-    <Dialog open={!!p} onClose={onClose} title={t('safety.consentDialog')} description={memberName(p)} size="sm">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const body = { consent_at: form.consent_at, consent_by: form.consent_by || null };
-          if (form.scan !== undefined) body.scan = form.scan;
-          send(body);
-        }}
-        className="space-y-4"
-      >
-        <Field label={t('safety.consentDate')}>
-          {(props) => (
-            <DatePicker
-              {...props}
-              value={form.consent_at}
-              onChange={(v) => setForm((f) => ({ ...f, consent_at: v?.target ? v.target.value : v }))}
-              clearable={false}
-              required
-            />
-          )}
-        </Field>
-        <Field label={t('safety.consentBy')} hint={t('safety.consentByHint')}>
-          {(props) => (
-            <Input
-              {...props}
-              maxLength={120}
-              value={form.consent_by}
-              onChange={(e) => setForm((f) => ({ ...f, consent_by: e.target.value }))}
-            />
-          )}
-        </Field>
-        <Field label={t('safety.scan')} hint={t('safety.scanHint')}>
-          {(props) => (
-            <div className="space-y-2">
-              <input
+    <Dialog
+      open={!!p}
+      onClose={onClose}
+      title={t('safety.consentDialog')}
+      description={p && <bdi>{memberName(p)}</bdi>}
+      size="sm"
+      footer={
+        <FormFooter
+          form="event-consent-form"
+          error={error}
+          saving={saving}
+          onCancel={onClose}
+          start={
+            p?.consent_at && (
+              <Button
+                variant="destructive-ghost"
+                size="icon"
+                disabled={saving}
+                aria-label={t('safety.consentRemove')}
+                title={t('safety.consentRemove')}
+                onClick={() => send({ consent_at: null })}
+              >
+                <IconTrash />
+              </Button>
+            )
+          }
+        />
+      }
+    >
+      {p && (
+        <form
+          id="event-consent-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const body = { consent_at: form.consent_at, consent_by: form.consent_by || null };
+            if (form.scan !== undefined) body.scan = form.scan;
+            send(body);
+          }}
+          className="space-y-4"
+        >
+          <Field label={t('safety.consentDate')}>
+            {(props) => (
+              <DatePicker
                 {...props}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,application/pdf"
-                onChange={pickScan}
-                className="block w-full text-sm file:me-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-1.5 file:text-sm"
+                value={form.consent_at}
+                onChange={(v) => setForm((f) => ({ ...f, consent_at: v?.target ? v.target.value : v }))}
+                clearable={false}
+                required
               />
-              {p.consent_has_scan && form.scan === undefined && (
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={viewScan}>
-                    <IconFileText />
-                    {t('safety.viewScan')}
+            )}
+          </Field>
+          <Field label={t('safety.consentBy')} hint={t('safety.consentByHint')}>
+            {(props) => (
+              <Input
+                {...props}
+                maxLength={120}
+                value={form.consent_by}
+                onChange={(e) => setForm((f) => ({ ...f, consent_by: e.target.value }))}
+              />
+            )}
+          </Field>
+          <Field label={t('safety.scan')} hint={t('safety.scanHint')}>
+            {(props) => (
+              <div className="space-y-2">
+                {/* Le champ du navigateur parle la langue du téléphone, pas celle du site :
+                    un bouton l'ouvre, le nom du fichier choisi se lit à côté */}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <Button
+                    {...props}
+                    variant="secondary"
+                    aria-label={`${t('safety.scan')} — ${t('safety.pickScan')}`}
+                    onClick={() => scanInput.current?.click()}
+                  >
+                    <IconImage />
+                    {t('safety.pickScan')}
                   </Button>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setForm((f) => ({ ...f, scan: null }))}>
-                    <IconTrash />
-                    {t('safety.removeScan')}
-                  </Button>
+                  <p role="status" className="min-w-0 flex-1 basis-32 text-sm [overflow-wrap:anywhere]">
+                    <bdi>{form.scanName}</bdi>
+                  </p>
                 </div>
-              )}
-              {form.scan === null && <p className="text-xs text-muted-foreground">{t('safety.scanWillGo')}</p>}
-            </div>
+                <input ref={scanInput} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" hidden onChange={pickScan} />
+                {p.consent_has_scan && form.scan === undefined && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="secondary" size="sm" onClick={viewScan}>
+                      <IconFileText />
+                      {t('safety.viewScan')}
+                    </Button>
+                    <Button type="button" variant="destructive-ghost" size="sm" onClick={() => setForm((f) => ({ ...f, scan: null }))}>
+                      <IconTrash />
+                      {t('safety.removeScan')}
+                    </Button>
+                  </div>
+                )}
+                {form.scan === null && <p className="text-xs text-muted-foreground">{t('safety.scanWillGo')}</p>}
+              </div>
+            )}
+          </Field>
+          {file && (
+            <Link
+              to={`/members/${p.member_id}`}
+              className="focus-ring flex min-h-12 items-center justify-between gap-3 rounded-xl bg-field px-3.5 text-sm font-semibold transition-colors hover:bg-secondary"
+            >
+              {t('session.openFile')}
+              <IconArrow className="text-muted-foreground rtl:-scale-x-100" />
+            </Link>
           )}
-        </Field>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-          {p.consent_at ? (
-            <Button type="button" variant="ghost" className="text-destructive" disabled={saving} onClick={() => send({ consent_at: null })}>
-              {t('safety.consentRemove')}
-            </Button>
-          ) : (
-            <span />
-          )}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row">
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" variant="brand" loading={saving}>
-              {t('common.save')}
-            </Button>
-          </div>
-        </div>
-      </form>
+        </form>
+      )}
     </Dialog>
   );
 }
 
-function ChecklistItemDialog({ ev, state, onClose, onSaved }) {
+function ChecklistItemDialog({ ev, state, onClose, onSaved, onRemove }) {
   const { t } = useTranslation();
   const toast = useToast();
   const [form, setForm] = useState(null);
   const [key, setKey] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const open = !!state;
   const k = state ? state.item?.id ?? 'new' : null;
   if (k !== key) {
     setKey(k);
@@ -964,8 +1056,8 @@ function ChecklistItemDialog({ ev, state, onClose, onSaved }) {
       setError('');
     }
   }
-  if (!open || !form) return null;
-  const item = state.item;
+  if (!form) return null;
+  const item = state?.item;
 
   async function save(e) {
     e.preventDefault();
@@ -989,13 +1081,34 @@ function ChecklistItemDialog({ ev, state, onClose, onSaved }) {
 
   return (
     <Dialog
-      open={open}
+      open={!!state}
       onClose={onClose}
       title={item ? t('safety.editItem') : t('safety.addItem')}
       description={item?.item ? itemLabel(t, item) : undefined}
       size="sm"
+      footer={
+        <FormFooter
+          form="event-checklist-form"
+          error={error}
+          saving={saving}
+          onCancel={onClose}
+          start={
+            item && (
+              <Button
+                variant="destructive-ghost"
+                size="icon"
+                aria-label={t('safety.removeItemTitle')}
+                title={t('safety.removeItemTitle')}
+                onClick={() => onRemove(item)}
+              >
+                <IconTrash />
+              </Button>
+            )
+          }
+        />
+      }
     >
-      <form onSubmit={save} className="space-y-4">
+      <form id="event-checklist-form" onSubmit={save} className="space-y-4">
         {(!item || !item.item) && (
           <Field label={t('safety.itemLabel')}>
             {(p) => (
@@ -1021,15 +1134,6 @@ function ChecklistItemDialog({ ev, state, onClose, onSaved }) {
             </Select>
           )}
         </Field>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button type="button" variant="outline" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button type="submit" variant="brand" loading={saving}>
-            {t('common.save')}
-          </Button>
-        </div>
       </form>
     </Dialog>
   );

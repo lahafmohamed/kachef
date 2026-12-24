@@ -1,16 +1,7 @@
 import { Fragment } from 'react';
 import { fmtDate } from '../utils';
-import { MEETING_KIND_BADGE, gendered, isOverdue } from '../lib/meetings';
-import { Badge, cn, IconCheck, IconX } from './ui';
-
-/** What kind of meeting, as a tinted badge */
-export function MeetingKindBadge({ kind, t, className }) {
-  return (
-    <Badge variant={MEETING_KIND_BADGE[kind] || 'outline'} className={className}>
-      {t(`meeting.kind_${kind}`)}
-    </Badge>
-  );
-}
+import { gendered, isOverdue } from '../lib/meetings';
+import { cn, Sep, IconCheck, IconX } from './ui';
 
 /**
  * The round tick of a decision: empty while it is to be done, filled once done, crossed
@@ -20,18 +11,25 @@ export function MeetingKindBadge({ kind, t, className }) {
 export function DecisionCheck({ status, onToggle, label, busy = false }) {
   const done = status === 'done';
   const dropped = status === 'dropped';
+  // Drawn as the tick of the roll call (PresenceTick), a size smaller
   const mark = (
     <span
       className={cn(
-        'flex h-6 w-6 items-center justify-center rounded-full border-2 transition-[background-color,border-color,color] duration-150',
+        'relative grid size-6 place-items-center rounded-full transition-[box-shadow,color] duration-150',
         done
-          ? 'border-success bg-success text-success-foreground'
+          ? 'text-primary-foreground'
           : dropped
-            ? 'border-muted-foreground/30 bg-muted text-muted-foreground'
-            : 'border-muted-foreground/45 bg-card text-transparent group-hover:border-success group-hover:text-success/60'
+            ? 'bg-field text-muted-foreground'
+            : 'text-transparent ring-[1.5px] ring-inset ring-input group-hover:text-primary group-hover:ring-primary'
       )}
     >
-      {dropped ? <IconX className="h-3.5 w-3.5" strokeWidth={3} /> : <IconCheck className="h-3.5 w-3.5" strokeWidth={3} />}
+      <span
+        className={cn(
+          'absolute inset-0 rounded-full bg-primary transition-transform duration-200 ease-(--ease-out-soft)',
+          !done && 'scale-0'
+        )}
+      />
+      {dropped ? <IconX className="relative size-3.5" strokeWidth={2.6} /> : <IconCheck className="relative size-3.5" strokeWidth={2.6} />}
     </span>
   );
   if (!onToggle || dropped)
@@ -67,14 +65,18 @@ const WHOLE_FACTS = new Set(['due', 'done', 'dropped']);
 export function DecisionMeta({ d, t, today, extra = [] }) {
   const late = isOverdue(d, today);
   const facts = [
-    d.owner && <span key="owner">{d.owner}</span>,
+    d.owner && (
+      <span key="owner" className="font-medium text-foreground">
+        {d.owner}
+      </span>
+    ),
     d.status === 'open' && d.due_date && (
-      <span key="due" className={cn('tabular-nums', late && 'font-medium text-destructive')}>
+      <span key="due" className={cn('tabular-nums', late && 'font-semibold text-destructive')}>
         {late ? t('meeting.overdueSince', { date: fmtDate(d.due_date) }) : t('meeting.dueBy', { date: fmtDate(d.due_date) })}
       </span>
     ),
     d.status === 'done' && d.status_at && (
-      <span key="done" className="tabular-nums text-success">
+      <span key="done" className="tabular-nums">
         {t('meeting.doneOn', { date: fmtDate(d.status_at) })}
       </span>
     ),
@@ -85,10 +87,10 @@ export function DecisionMeta({ d, t, today, extra = [] }) {
   ].filter(Boolean);
   if (!facts.length) return null;
   return (
-    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+    <p className="mt-0.5 text-[0.8125rem] leading-snug text-muted-foreground">
       {facts.map((f, i) => (
         <Fragment key={i}>
-          {i > 0 && ' · '}
+          {i > 0 && <Sep />}
           <bdi className={cn('whitespace-nowrap', !WHOLE_FACTS.has(f.key) && 'max-sm:whitespace-normal')}>{f}</bdi>
         </Fragment>
       ))}

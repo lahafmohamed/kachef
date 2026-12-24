@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { api, getToken } from '../api';
 import { useAuth } from '../auth';
 import { Popover, PopoverContent, PopoverTrigger } from './shadcn/popover';
-import { cn, Spinner } from './ui';
+import { Avatar, MetaParts, Spinner, cn } from './ui';
 
 /*
  * «En ligne»: who has the app open right now, and on which page. Every account's app
@@ -153,7 +153,6 @@ function fmtStay(ms, lng, t) {
   return t('presence.since', { time });
 }
 
-const initialsOf = (name) => name.slice(0, 2).toUpperCase();
 
 /**
  * The admin's «en ligne» pill: a dot and how many other accounts have the app open.
@@ -170,6 +169,8 @@ export function PresenceButton({ navItems, side = 'bottom', className }) {
   if (!isAdmin) return null;
 
   const count = list?.length ?? 0;
+  // Nobody else has the app open: nothing to show, and «0» on its own said nothing
+  if (count === 0 && !open) return null;
   const label = t('presence.open', { count });
   const areaOf = (path) => {
     const item = navItems
@@ -191,11 +192,8 @@ export function PresenceButton({ navItems, side = 'bottom', className }) {
             className
           )}
         >
-          <span
-            aria-hidden="true"
-            className={cn('h-2 w-2 shrink-0 rounded-full', count > 0 ? 'bg-success' : 'bg-muted-foreground/40')}
-          />
-          <span aria-hidden="true">{list === null ? '–' : count}</span>
+          <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', count > 0 ? 'bg-success' : 'bg-muted-foreground/40')} />
+          <span aria-hidden="true">{count}</span>
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -206,11 +204,10 @@ export function PresenceButton({ navItems, side = 'bottom', className }) {
         // Never wider than a 320px phone, less the edge it keeps from the screen
         className="w-[min(20rem,calc(100vw-1rem))] p-1.5"
       >
-        <div className="flex items-baseline justify-between gap-2 px-2.5 pb-2 pt-1.5">
-          <span className="text-sm font-semibold">{t('presence.title')}</span>
-          <span className="text-xs tabular-nums text-muted-foreground">{list === null ? '' : count}</span>
+        <div className="flex items-baseline justify-between gap-3 px-2.5 pb-1.5 pt-2">
+          <span className="text-base font-semibold">{t('presence.title')}</span>
+          <span className="text-sm tabular-nums text-muted-foreground">{list === null ? '' : count}</span>
         </div>
-        <div role="separator" className="-mx-1.5 mb-1.5 h-px bg-border" />
         {list === null ? (
           <div className="flex justify-center px-2.5 py-6 text-muted-foreground">
             <Spinner />
@@ -218,43 +215,39 @@ export function PresenceButton({ navItems, side = 'bottom', className }) {
         ) : count === 0 ? (
           <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">{t('presence.empty')}</p>
         ) : (
-          <ul className="max-h-[min(24rem,var(--radix-popover-content-available-height))] space-y-0.5 overflow-y-auto">
-            {list.map((p) => {
-              const area = areaOf(p.path);
-              const where = p.title ? `${area} · ${p.title}` : area;
-              return (
-                <li key={p.user_id}>
-                  <Link
-                    to={p.path}
-                    onClick={() => setOpen(false)}
-                    className="focus-ring flex min-h-12 items-center gap-3 rounded-lg px-2.5 py-2 transition-colors hover:bg-accent hover:text-accent-foreground"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground"
-                    >
-                      {initialsOf(p.name)}
-                      <span className="absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full bg-success ring-2 ring-popover" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-baseline justify-between gap-2">
-                        <span dir="auto" className="truncate text-sm font-medium">{p.name}</span>
-                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                          {fmtStay(p.on_page_ms, i18n.language, t)}
-                        </span>
+          <ul className="max-h-[min(24rem,var(--radix-popover-content-available-height))] overflow-y-auto">
+            {list.map((p) => (
+              <li key={p.user_id}>
+                <Link
+                  to={p.path}
+                  onClick={() => setOpen(false)}
+                  className="focus-ring flex items-start gap-3 rounded-xl px-2.5 py-2 transition-colors hover:bg-accent hover:text-accent-foreground"
+                >
+                  <span className="relative shrink-0">
+                    <Avatar name={p.name} />
+                    <span aria-hidden="true" className="absolute -bottom-0.5 -end-0.5 size-3 rounded-full bg-success ring-2 ring-popover" />
+                  </span>
+                  <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]">
+                    <span className="flex items-baseline gap-3">
+                      <span className="min-w-0 flex-1 text-[0.9375rem] font-medium">
+                        <bdi>{p.name}</bdi>
                       </span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {where}
-                        {p.devices > 1 && ` · ${t('presence.devices', { count: p.devices })}`}
+                      <span className="shrink-0 text-[0.8125rem] tabular-nums text-muted-foreground">
+                        {fmtStay(p.on_page_ms, i18n.language, t)}
                       </span>
                     </span>
-                  </Link>
-                </li>
-              );
-            })}
+                    <span className="mt-0.5 block text-[0.8125rem] text-muted-foreground">
+                      <MetaParts
+                        parts={[areaOf(p.path), p.title, p.devices > 1 && t('presence.devices', { count: p.devices })]}
+                      />
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
           </ul>
         )}
-        <p className="px-2.5 pb-1 pt-2 text-xs text-muted-foreground">{t('presence.hint')}</p>
+        <p className="px-2.5 pb-1.5 pt-2 text-[0.8125rem] leading-snug text-muted-foreground">{t('presence.hint')}</p>
       </PopoverContent>
     </Popover>
   );

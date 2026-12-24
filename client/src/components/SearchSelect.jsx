@@ -135,7 +135,7 @@ export default function SearchSelect({
       aria-expanded={open}
       aria-label={ariaLabel}
       className={cn(
-        'focus-ring flex h-11 w-full items-center justify-between gap-2 rounded-lg border border-input bg-card px-3.5 text-sm shadow-xs',
+        'focus-ring flex h-11 w-full items-center justify-between gap-2 rounded-lg border border-input bg-card px-3.5 text-base sm:text-sm',
         'transition-colors hover:border-primary hover:bg-card disabled:cursor-not-allowed disabled:opacity-50 sm:h-10',
         className
       )}
@@ -181,7 +181,7 @@ export default function SearchSelect({
               onKeyDown={onKeyDown}
               placeholder={searchPlaceholder}
               autoComplete="off"
-              className="h-10 ps-9"
+              className="ps-9"
             />
           </div>
           <div ref={listRef} id={listId} role="listbox" aria-label={ariaLabel || placeholder || t('common.search')} className="mt-1.5 max-h-60 overflow-y-auto">
@@ -208,7 +208,8 @@ export default function SearchSelect({
                     !r.value && 'text-muted-foreground'
                   )}
                 >
-                  <span className="truncate">{r.label}</span>
+                  {/* A long name takes a second line: cut, two of them read the same */}
+                  <span className="min-w-0 leading-snug [overflow-wrap:anywhere]">{r.label}</span>
                   {r.value === current && r.value !== '' && (
                     <IconCheck className="shrink-0 text-primary" />
                   )}

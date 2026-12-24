@@ -19,10 +19,7 @@ export default function FilterChips({ chips, onClearAll }) {
           type="button"
           onClick={c.clear}
           aria-label={t('common.removeFilter', { label: c.label ? `${c.label}: ${c.value}` : c.value })}
-          // Hover deepens the edge, not the fill: a darker teal wash took the 12px
-          // label under 4.5:1, as did dimming the filter's name (now set lighter
-          // in weight instead, full colour)
-          className="focus-ring inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-primary/25 bg-primary-soft ps-3 pe-2 text-xs font-medium text-primary transition-colors hover:border-primary/60 sm:h-8"
+          className="focus-ring inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg bg-primary-soft ps-3.5 pe-2.5 text-[0.8125rem] font-semibold text-accent-foreground transition-shadow hover:inset-ring hover:inset-ring-primary/40 sm:h-8.5 sm:rounded-md"
         >
           <span className="max-w-72 truncate">
             {c.label && <span className="font-normal">{c.label}: </span>}
